@@ -1,0 +1,903 @@
+module c3slc::spirv;
+import std::collections::list;
+import c3slc::check @public, c3slc::ir @public;
+
+struct PointerType {
+    uint storage;
+    uint pointee;
+    uint id;
+}
+
+struct ConstantEntry {
+    uint type;
+    ulong bits;
+    bool is_null;
+    uint id;
+}
+
+struct FunctionType {
+    uint result;
+    uint params_start;
+    uint params_count;
+    uint id;
+}
+
+struct LoopLabels {
+    uint merge;
+    uint next;
+}
+
+<* One leaf member of the flat push block: its type, and its offset in the push struct. *>
+struct PushMember {
+    TypeId type;
+    uint offset;
+}
+
+<* The state of one SPIR-V module: the words of each section, and the ids that it already declared. All
+   lists use the temporary allocator. *>
+struct Writer {
+    ir::Module* program;
+    TypeTable* types;
+    uint next_id;
+    List{uint} capabilities;
+    List{uint} names;
+    List{uint} decorations;
+    List{uint} globals;
+    List{uint} code;
+    List{uint} plain_types;
+    List{uint} explicit_types;
+    List{PointerType} pointers;
+    List{ConstantEntry} constants;
+    List{FunctionType} function_types;
+    List{uint} function_type_params;
+    List{uint} interface_variables;
+    List{uint} function_ids;
+    List{uint} builtin_inputs;
+    uint push_variable;
+    List{PushMember} push_members;
+    ir::Function* function;
+    List{uint} values;
+    List{uint} slot_variables;
+    List{uint} param_ids;
+    List{LoopLabels} loops;
+    bool terminated;
+}
+
+<* The SPIR-V module of one entry point: the entry function and the functions that it calls.
+   @param [&in] program : "The IR."
+   @param entry : "The index of an entry point function in `program.functions`."
+   @return "The words of the module, in the temporary allocator." *>
+fn uint[] write_entry_point(ir::Module* program, uint entry) {
+    Writer writer = { .program = program, .types = program.types, .next_id = 1 };
+    writer.init_lists();
+    writer.add_capability(CAPABILITY_SHADER);
+    writer.add_capability(CAPABILITY_PHYSICAL_STORAGE_BUFFER_ADDRESSES);
+    List{uint} order;
+    order.tinit();
+    writer.collect_calls(entry, &order);
+    foreach (index : order) writer.function_ids.set(index, writer.new_id());
+    foreach (index : order) writer.write_function(index, index == entry);
+    return writer.assemble(entry);
+}
+
+fn void Writer.init_lists(&self) {
+    self.capabilities.tinit();
+    self.names.tinit();
+    self.decorations.tinit();
+    self.globals.tinit();
+    self.code.tinit();
+    self.plain_types.tinit();
+    self.explicit_types.tinit();
+    self.pointers.tinit();
+    self.constants.tinit();
+    self.function_types.tinit();
+    self.function_type_params.tinit();
+    self.interface_variables.tinit();
+    self.function_ids.tinit();
+    self.builtin_inputs.tinit();
+    self.push_members.tinit();
+    self.values.tinit();
+    self.slot_variables.tinit();
+    self.param_ids.tinit();
+    self.loops.tinit();
+    foreach (f : self.program.functions) self.function_ids.push(0);
+    for (uint i = 0; i < 8; i++) self.builtin_inputs.push(0);
+}
+
+<* Add `function` and every function that it calls, directly or not, to `order`, each one time. *>
+fn void Writer.collect_calls(&self, uint function, List{uint}* order) {
+    foreach (index : *order) {
+        if (index == function) return;
+    }
+    order.push(function);
+    ir::Function* f = self.program.functions.get_ref((sz)function);
+    foreach (&inst : f.insts) {
+        if (inst.op == CALL) self.collect_calls(inst.a, order);
+    }
+}
+
+fn uint Writer.new_id(&self) => self.next_id++;
+
+fn void Writer.add_capability(&self, uint capability) {
+    foreach (existing : self.capabilities) {
+        if (existing == capability) return;
+    }
+    self.capabilities.push(capability);
+}
+
+// --- Encoding ---
+
+fn void emit(List{uint}* section, ushort op, uint[] operands) {
+    section.push(((uint)(operands.len + 1) << 16) | op);
+    foreach (word : operands) section.push(word);
+}
+
+<* The words of a literal string: UTF-8, ended by a zero byte, padded to a whole word. *>
+fn void add_string(List{uint}* words, String text) {
+    uint word = 0;
+    usz index = 0;
+    foreach (c : text) {
+        word |= (uint)c << (8 * (index % 4));
+        index++;
+        if (index % 4 == 0) {
+            words.push(word);
+            word = 0;
+        }
+    }
+    words.push(word);
+}
+
+fn void emit_with_string(List{uint}* section, ushort op, uint[] before, String text, uint[] after = {}) {
+    List{uint} operands;
+    operands.tinit();
+    foreach (word : before) operands.push(word);
+    add_string(&operands, text);
+    foreach (word : after) operands.push(word);
+    emit(section, op, operands.array_view());
+}
+
+fn void Writer.name(&self, uint id, String text) {
+    if (text.len > 0) emit_with_string(
+        section: &self.names,
+        op:      OP_NAME,
+        before:  { id },
+        text:    text,
+    );
+}
+
+// --- Types ---
+
+<* The type that SPIR-V sees: the backing type of a typedef, an enum, a constdef, or a bitstruct, and `ulong`
+   for a `GpuPtr`. *>
+fn TypeId Writer.flat(&self, TypeId type) {
+    while (true) {
+        TypeInfo* info = self.types.get(type);
+        switch (info.kind) {
+            case TYPEDEF:
+            case ENUM:
+            case CONSTDEF:
+            case BITSTRUCT:
+                type = info.element;
+            case STRUCT:
+                return info.is_gpu_ptr ? check::ULONG_TYPE : type;
+            default:
+                return type;
+        }
+    }
+}
+
+fn bool Writer.is_composite(&self, TypeId type) {
+    TypeKind kind = self.types.kind(self.flat(type));
+    return kind == STRUCT || kind == ARRAY;
+}
+
+<* The SPIR-V type of `type`. With `explicit_layout`, a struct or an array has the C3 layout as `Offset` and
+   `ArrayStride` decorations, for GPU memory and the push block. *>
+fn uint Writer.type_id(&self, TypeId type, bool explicit_layout = false) {
+    type = self.flat(type);
+    TypeInfo info = *self.types.get(type);
+    bool layout = explicit_layout && (info.kind == STRUCT || info.kind == ARRAY);
+    List{uint}* cache = layout ? &self.explicit_types : &self.plain_types;
+    while (cache.len() <= (sz)type) cache.push(0);
+    if ((*cache)[(sz)type] != 0) return (*cache)[(sz)type];
+    uint id;
+    switch (info.kind) {
+        case VOID:
+            id = self.new_id();
+            emit(&self.globals, OP_TYPE_VOID, { id });
+        case BOOL:
+            id = self.new_id();
+            emit(&self.globals, OP_TYPE_BOOL, { id });
+        case INTEGER:
+            id = self.new_id();
+            uint width = info.size * 8;
+            if (width == 8) self.add_capability(CAPABILITY_INT8);
+            if (width == 16) self.add_capability(CAPABILITY_INT16);
+            if (width == 64) self.add_capability(CAPABILITY_INT64);
+            emit(&self.globals, OP_TYPE_INT, { id, width, info.is_signed ? 1 : 0 });
+        case FLOAT:
+            id = self.new_id();
+            uint width = info.size * 8;
+            if (width == 16) self.add_capability(CAPABILITY_FLOAT16);
+            if (width == 64) self.add_capability(CAPABILITY_FLOAT64);
+            emit(&self.globals, OP_TYPE_FLOAT, { id, width });
+        case VECTOR:
+            uint element = self.type_id(info.element);
+            id = self.new_id();
+            emit(&self.globals, OP_TYPE_VECTOR, { id, element, info.length });
+        case ARRAY:
+            uint element = self.type_id(info.element, layout);
+            uint length = self.uint_constant(info.length);
+            id = self.new_id();
+            emit(&self.globals, OP_TYPE_ARRAY, { id, element, length });
+            if (layout) {
+                uint stride = self.types.get(info.element).size;
+                emit(&self.decorations, OP_DECORATE, { id, DECORATION_ARRAY_STRIDE, stride });
+            }
+        case STRUCT:
+            MemberInfo[] members = self.types.members_of(type);
+            List{uint} operands;
+            operands.tinit();
+            operands.push(0);
+            foreach (member : members) operands.push(self.type_id(member.type, layout));
+            id = self.new_id();
+            operands.set(0, id);
+            emit(&self.globals, OP_TYPE_STRUCT, operands.array_view());
+            self.name(id, layout ? string::tformat("%s_layout", info.name) : info.name);
+            foreach (index, member : members) {
+                if (layout) {
+                    emit(&self.decorations, OP_MEMBER_DECORATE, { id, (uint)index, DECORATION_OFFSET, member.offset });
+                }
+                emit_with_string(
+                    section: &self.names,
+                    op:      OP_MEMBER_NAME,
+                    before:  { id, (uint)index },
+                    text:    member.name,
+                );
+            }
+        default:
+            unreachable("the writer got a type that the checker does not allow in a shader");
+    }
+    cache.set((sz)type, id);
+    return id;
+}
+
+fn uint Writer.pointer_id(&self, uint storage, uint pointee) {
+    foreach (entry : self.pointers) {
+        if (entry.storage == storage && entry.pointee == pointee) return entry.id;
+    }
+    uint id = self.new_id();
+    emit(&self.globals, OP_TYPE_POINTER, { id, storage, pointee });
+    self.pointers.push({ storage, pointee, id });
+    return id;
+}
+
+fn uint Writer.function_type_id(&self, uint result, uint[] params) {
+    foreach (entry : self.function_types) {
+        if (entry.result != result || entry.params_count != params.len) continue;
+        bool same = true;
+        foreach (index, param : params) {
+            if (self.function_type_params[(sz)entry.params_start + index] != param) same = false;
+        }
+        if (same) return entry.id;
+    }
+    uint id = self.new_id();
+    List{uint} operands;
+    operands.tinit();
+    operands.push(id);
+    operands.push(result);
+    foreach (param : params) operands.push(param);
+    emit(&self.globals, OP_TYPE_FUNCTION, operands.array_view());
+    uint start = (uint)self.function_type_params.len();
+    foreach (param : params) self.function_type_params.push(param);
+    self.function_types.push({ result, start, (uint)params.len, id });
+    return id;
+}
+
+<* Add the capabilities that 8-bit and 16-bit values in GPU memory or in the push block need. *>
+fn void Writer.note_storage(&self, TypeId type, bool push) {
+    type = self.flat(type);
+    TypeInfo info = *self.types.get(type);
+    switch (info.kind) {
+        case INTEGER:
+        case FLOAT:
+            if (info.size == 1) {
+                self.add_capability(push ? CAPABILITY_STORAGE_PUSH_CONSTANT8 : CAPABILITY_STORAGE_BUFFER8_BIT_ACCESS);
+            }
+            if (info.size == 2) {
+                self.add_capability(push ? CAPABILITY_STORAGE_PUSH_CONSTANT16 : CAPABILITY_STORAGE_BUFFER16_BIT_ACCESS);
+            }
+        case VECTOR:
+        case ARRAY:
+            self.note_storage(info.element, push);
+        case STRUCT:
+            foreach (member : self.types.members_of(type)) self.note_storage(member.type, push);
+        default:
+            break;
+    }
+}
+
+// --- Constants ---
+
+fn uint Writer.constant_bits(&self, uint type, ulong bits, bool is_null) {
+    foreach (entry : self.constants) {
+        if (entry.type == type && entry.bits == bits && entry.is_null == is_null) return entry.id;
+    }
+    return 0;
+}
+
+fn uint Writer.uint_constant(&self, uint value) {
+    return self.constant_id(check::UINT_TYPE, check::int_value(value));
+}
+
+fn uint Writer.constant_id(&self, TypeId type, ConstValue value) {
+    type = self.flat(type);
+    TypeInfo info = *self.types.get(type);
+    uint type_id = self.type_id(type);
+    ulong bits;
+    switch (info.kind) {
+        case BOOL:
+            bits = value.boolean ? 1 : 0;
+        case INTEGER:
+            bits = (ulong)value.integer;
+            if (info.size < 8) bits &= ((ulong)1 << (info.size * 8)) - 1;
+        case FLOAT:
+            switch (info.size) {
+                case 2: bits = half_bits((float)value.real);
+                case 4: bits = bitcast((float)value.real, uint);
+                default: bits = bitcast(value.real, ulong);
+            }
+        default:
+            unreachable("a constant of this type does not exist");
+    }
+    uint found = self.constant_bits(type_id, bits, false);
+    if (found != 0) return found;
+    uint id = self.new_id();
+    if (info.kind == BOOL) {
+        emit(&self.globals, value.boolean ? OP_CONSTANT_TRUE : OP_CONSTANT_FALSE, { type_id, id });
+    } else if (info.size == 8) {
+        emit(&self.globals, OP_CONSTANT, { type_id, id, (uint)bits, (uint)(bits >> 32) });
+    } else {
+        ulong word = bits;
+        if (info.kind == INTEGER && info.is_signed && info.size < 4 && (bits >> (info.size * 8 - 1)) != 0) {
+            word |= ~(((ulong)1 << (info.size * 8)) - 1);
+        }
+        emit(&self.globals, OP_CONSTANT, { type_id, id, (uint)word });
+    }
+    self.constants.push({ type_id, bits, false, id });
+    return id;
+}
+
+fn uint Writer.null_id(&self, TypeId type) {
+    uint type_id = self.type_id(type);
+    uint found = self.constant_bits(type_id, 0, true);
+    if (found != 0) return found;
+    uint id = self.new_id();
+    emit(&self.globals, OP_CONSTANT_NULL, { type_id, id });
+    self.constants.push({ type_id, 0, true, id });
+    return id;
+}
+
+<* The IEEE half-precision bits of `value`, rounded to the nearest value. *>
+fn ushort half_bits(float value) {
+    uint bits = bitcast(value, uint);
+    uint sign = (bits >> 16) & 0x8000;
+    int exponent = (int)((bits >> 23) & 0xff) - 127 + 15;
+    uint mantissa = bits & 0x7fffff;
+    if (((bits >> 23) & 0xff) == 0xff) return (ushort)(sign | 0x7c00 | (mantissa != 0 ? 0x200 : 0));
+    if (exponent >= 31) return (ushort)(sign | 0x7c00);
+    if (exponent <= 0) {
+        if (exponent < -10) return (ushort)sign;
+        mantissa |= 0x800000;
+        uint shift = (uint)(14 - exponent);
+        uint half = mantissa >> shift;
+        if ((mantissa >> (shift - 1)) & 1) half++;
+        return (ushort)(sign | half);
+    }
+    uint result = sign | ((uint)exponent << 10) | (mantissa >> 13);
+    if (mantissa & 0x1000) result++;
+    return (ushort)result;
+}
+
+// --- Functions ---
+
+fn void Writer.write_function(&self, uint index, bool entry) {
+    ir::Function* f = self.program.functions.get_ref((sz)index);
+    self.function = f;
+    uint result = self.type_id(entry ? check::VOID_TYPE : f.result);
+    List{uint} param_types;
+    param_types.tinit();
+    if (!entry) {
+        foreach (&param : f.params) param_types.push(self.type_id(param.type));
+    }
+    uint function_type = self.function_type_id(result, param_types.array_view());
+    uint id = self.function_ids[(sz)index];
+    self.name(id, f.name);
+    emit(&self.code, OP_FUNCTION, { result, id, 0, function_type });
+    self.param_ids.clear();
+    foreach (index2, type : param_types) {
+        uint param = self.new_id();
+        emit(&self.code, OP_FUNCTION_PARAMETER, { type, param });
+        self.name(param, f.params[index2].name);
+        self.param_ids.push(param);
+    }
+    emit(&self.code, OP_LABEL, { self.new_id() });
+    self.slot_variables.clear();
+    foreach (&slot : f.slots) {
+        uint pointer = self.pointer_id(STORAGE_CLASS_FUNCTION, self.type_id(slot.type));
+        uint variable = self.new_id();
+        emit(&self.code, OP_VARIABLE, { pointer, variable, STORAGE_CLASS_FUNCTION });
+        self.name(variable, slot.name);
+        self.slot_variables.push(variable);
+    }
+    self.values.clear();
+    foreach (i : f.insts) self.values.push(0);
+    self.terminated = false;
+    self.write_block(f.body);
+    if (!self.terminated) {
+        if (entry || f.result == check::VOID_TYPE) {
+            emit(&self.code, OP_RETURN, {});
+        } else {
+            emit(&self.code, OP_UNREACHABLE, {});
+        }
+    }
+    emit(&self.code, OP_FUNCTION_END, {});
+}
+
+fn void Writer.label(&self, uint id) {
+    emit(&self.code, OP_LABEL, { id });
+    self.terminated = false;
+}
+
+fn void Writer.branch(&self, uint target) {
+    if (self.terminated) return;
+    emit(&self.code, OP_BRANCH, { target });
+    self.terminated = true;
+}
+
+fn void Writer.write_block(&self, BlockId block) {
+    ir::Function* f = self.function;
+    ItemId id = f.block(block).first;
+    while (id != ir::NO_ITEM) {
+        Item item = *f.item(id);
+        id = item.next;
+        switch (item.kind) {
+            case INST:
+                self.write_inst(item.value);
+            case IF:
+                uint then_label = self.new_id();
+                uint merge = self.new_id();
+                uint else_label = item.second != ir::NO_BLOCK ? self.new_id() : merge;
+                emit(&self.code, OP_SELECTION_MERGE, { merge, 0 });
+                emit(&self.code, OP_BRANCH_CONDITIONAL, { self.value(item.value), then_label, else_label });
+                self.label(then_label);
+                self.write_block(item.first);
+                self.branch(merge);
+                if (item.second != ir::NO_BLOCK) {
+                    self.label(else_label);
+                    self.write_block(item.second);
+                    self.branch(merge);
+                }
+                self.label(merge);
+            case LOOP:
+                uint header = self.new_id();
+                uint test = self.new_id();
+                uint body = self.new_id();
+                uint next = self.new_id();
+                uint merge = self.new_id();
+                self.branch(header);
+                self.label(header);
+                emit(&self.code, OP_LOOP_MERGE, { merge, next, 0 });
+                self.branch(test);
+                self.label(test);
+                self.write_block(item.first);
+                if (item.value != ir::NO_VALUE) {
+                    emit(&self.code, OP_BRANCH_CONDITIONAL, { self.value(item.value), body, merge });
+                    self.terminated = true;
+                } else {
+                    self.branch(body);
+                }
+                self.loops.push({ merge, next });
+                self.label(body);
+                self.write_block(item.second);
+                self.branch(next);
+                self.label(next);
+                self.write_block(item.third);
+                self.loops.pop()!!;
+                if (item.back != ir::NO_VALUE) {
+                    emit(&self.code, OP_BRANCH_CONDITIONAL, { self.value(item.back), header, merge });
+                    self.terminated = true;
+                } else {
+                    self.branch(header);
+                }
+                self.label(merge);
+            case BREAK:
+                self.branch(self.loops[^1].merge);
+            case CONTINUE:
+                self.branch(self.loops[^1].next);
+            case RETURN:
+                if (item.value != ir::NO_VALUE) {
+                    emit(&self.code, OP_RETURN_VALUE, { self.value(item.value) });
+                } else {
+                    emit(&self.code, OP_RETURN, {});
+                }
+                self.terminated = true;
+        }
+    }
+}
+
+fn uint Writer.value(&self, ValueId id) => self.values[(sz)id];
+
+fn uint Writer.value_type(&self, ValueId id) => self.type_id(self.function.type_of(id));
+
+<* Write one instruction of the IR and record the SPIR-V id of its value. *>
+fn void Writer.write_inst(&self, ValueId id) {
+    ir::Function* f = self.function;
+    Inst inst = *f.inst(id);
+    uint[] args = f.args_of(&inst);
+    uint result;
+    switch (inst.op) {
+        case CONSTANT:
+            result = self.constant_id(inst.type, self.program.constants[(sz)inst.a]);
+        case ZERO:
+            result = self.null_id(inst.type);
+        case PARAM:
+            result = self.param_ids[(sz)inst.a];
+        case INPUT:
+            result = self.input(inst.a);
+        case LOAD:
+            uint pointer = self.slot_pointer(inst.a, inst.type, args);
+            result = self.op(OP_LOAD, self.type_id(inst.type), { pointer });
+        case STORE:
+            uint pointer = self.slot_pointer(inst.a, f.type_of((ValueId)inst.b), args);
+            emit(&self.code, OP_STORE, { pointer, self.value((ValueId)inst.b) });
+        case GPU_LOAD:
+            self.note_storage(inst.type, false);
+            uint layout = self.type_id(inst.type, true);
+            uint pointer_type = self.pointer_id(STORAGE_CLASS_PHYSICAL_STORAGE_BUFFER, layout);
+            uint pointer = self.op(OP_CONVERT_U_TO_PTR, pointer_type, { self.value((ValueId)inst.a) });
+            result = self.op(OP_LOAD, layout, { pointer, MEMORY_ACCESS_ALIGNED, inst.b });
+            if (self.is_composite(inst.type)) result = self.op(OP_COPY_LOGICAL, self.type_id(inst.type), { result });
+        case GPU_STORE:
+            TypeId type = f.type_of((ValueId)inst.b);
+            self.note_storage(type, false);
+            uint layout = self.type_id(type, true);
+            uint value = self.value((ValueId)inst.b);
+            if (self.is_composite(type)) value = self.op(OP_COPY_LOGICAL, layout, { value });
+            uint pointer_type = self.pointer_id(STORAGE_CLASS_PHYSICAL_STORAGE_BUFFER, layout);
+            uint pointer = self.op(OP_CONVERT_U_TO_PTR, pointer_type, { self.value((ValueId)inst.a) });
+            emit(&self.code, OP_STORE, { pointer, value, MEMORY_ACCESS_ALIGNED, inst.c });
+        case ADD:
+        case SUB:
+        case MUL:
+        case DIV:
+        case REM:
+        case BIT_AND:
+        case BIT_OR:
+        case BIT_XOR:
+        case SHL:
+        case SHR:
+            result = self.op(self.arithmetic_op(inst.op, inst.type), self.type_id(inst.type),
+                { self.value((ValueId)inst.a), self.value((ValueId)inst.b) });
+        case EQ:
+        case NE:
+        case LT:
+        case LE:
+        case GT:
+        case GE:
+            result = self.comparison(inst.op, (ValueId)inst.a, (ValueId)inst.b);
+        case NEG:
+            ushort op = self.component_kind(inst.type) == FLOAT ? OP_F_NEGATE : OP_S_NEGATE;
+            result = self.op(op, self.type_id(inst.type), { self.value((ValueId)inst.a) });
+        case BIT_NOT:
+            result = self.op(OP_NOT, self.type_id(inst.type), { self.value((ValueId)inst.a) });
+        case NOT:
+            result = self.op(OP_LOGICAL_NOT, self.type_id(inst.type), { self.value((ValueId)inst.a) });
+        case CONVERT:
+            result = self.convert(self.value((ValueId)inst.a), f.type_of((ValueId)inst.a), inst.type);
+        case SPLAT:
+            uint length = self.types.get(self.flat(inst.type)).length;
+            uint scalar = self.value((ValueId)inst.a);
+            uint[4] parts = { scalar, scalar, scalar, scalar };
+            result = self.op(OP_COMPOSITE_CONSTRUCT, self.type_id(inst.type), parts[:length]);
+        case EXTRACT:
+            result = self.op(OP_COMPOSITE_EXTRACT, self.type_id(inst.type), { self.value((ValueId)inst.a), inst.b });
+        case EXTRACT_DYNAMIC:
+            result = self.op(OP_VECTOR_EXTRACT_DYNAMIC, self.type_id(inst.type),
+                { self.value((ValueId)inst.a), self.value((ValueId)inst.b) });
+        case SHUFFLE:
+            List{uint} operands;
+            operands.tinit();
+            operands.push(self.value((ValueId)inst.a));
+            operands.push(self.value((ValueId)inst.b));
+            foreach (component : args) operands.push(component);
+            result = self.op(OP_VECTOR_SHUFFLE, self.type_id(inst.type), operands.array_view());
+        case CONSTRUCT:
+            if (self.types.get(inst.type).is_gpu_ptr) {
+                result = self.value((ValueId)args[0]);
+                break;
+            }
+            List{uint} operands;
+            operands.tinit();
+            foreach (arg : args) operands.push(self.value((ValueId)arg));
+            result = self.op(OP_COMPOSITE_CONSTRUCT, self.type_id(inst.type), operands.array_view());
+        case CALL:
+            List{uint} operands;
+            operands.tinit();
+            operands.push(self.function_ids[(sz)inst.a]);
+            foreach (arg : args) operands.push(self.value((ValueId)arg));
+            result = self.op(OP_FUNCTION_CALL, self.type_id(inst.type), operands.array_view());
+        case NONE:
+            unreachable("an empty instruction");
+    }
+    self.values.set((sz)id, result);
+}
+
+<* Emit an instruction with a result type and a result id; the result id goes after the type. *>
+fn uint Writer.op(&self, ushort op, uint type, uint[] operands) {
+    uint id = self.new_id();
+    List{uint} words;
+    words.tinit();
+    words.push(type);
+    words.push(id);
+    foreach (word : operands) words.push(word);
+    emit(&self.code, op, words.array_view());
+    return id;
+}
+
+fn uint Writer.slot_pointer(&self, uint slot, TypeId type, uint[] path) {
+    uint variable = self.slot_variables[(sz)slot];
+    if (path.len == 0) return variable;
+    List{uint} operands;
+    operands.tinit();
+    operands.push(variable);
+    foreach (step : path) operands.push(self.value((ValueId)step));
+    uint pointer_type = self.pointer_id(STORAGE_CLASS_FUNCTION, self.type_id(type));
+    return self.op(OP_ACCESS_CHAIN, pointer_type, operands.array_view());
+}
+
+// --- Operations ---
+
+<* The scalar kind of a type or of the components of a vector type: BOOL, INTEGER, or FLOAT. *>
+fn TypeKind Writer.component_kind(&self, TypeId type) {
+    return self.types.kind(self.flat(self.types.scalar_of(self.flat(type))));
+}
+
+fn bool Writer.component_signed(&self, TypeId type) {
+    return self.types.get(self.flat(self.types.scalar_of(self.flat(type)))).is_signed;
+}
+
+fn ushort Writer.arithmetic_op(&self, Op op, TypeId type) {
+    TypeKind kind = self.component_kind(type);
+    bool signed = self.component_signed(type);
+    bool real = kind == FLOAT;
+    switch (op) {
+        case ADD: return real ? OP_F_ADD : OP_I_ADD;
+        case SUB: return real ? OP_F_SUB : OP_I_SUB;
+        case MUL: return real ? OP_F_MUL : OP_I_MUL;
+        case DIV: return real ? OP_F_DIV : signed ? OP_S_DIV : OP_U_DIV;
+        case REM: return real ? OP_F_REM : signed ? OP_S_REM : OP_U_MOD;
+        case BIT_AND: return kind == BOOL ? OP_LOGICAL_AND : OP_BITWISE_AND;
+        case BIT_OR: return kind == BOOL ? OP_LOGICAL_OR : OP_BITWISE_OR;
+        case BIT_XOR: return kind == BOOL ? OP_LOGICAL_NOT_EQUAL : OP_BITWISE_XOR;
+        case SHL: return OP_SHIFT_LEFT_LOGICAL;
+        case SHR: return signed ? OP_SHIFT_RIGHT_ARITHMETIC : OP_SHIFT_RIGHT_LOGICAL;
+        default: unreachable("not an arithmetic operation");
+    }
+}
+
+<* A comparison. Two vectors are equal when all their components are equal (C3 `==` on vectors). *>
+fn uint Writer.comparison(&self, Op op, ValueId a, ValueId b) {
+    TypeId type = self.function.type_of(a);
+    TypeKind kind = self.component_kind(type);
+    bool signed = self.component_signed(type);
+    ushort code;
+    switch (kind) {
+        case FLOAT:
+            switch (op) {
+                case EQ: code = OP_F_ORD_EQUAL;
+                case NE: code = OP_F_UNORD_NOT_EQUAL;
+                case LT: code = OP_F_ORD_LESS_THAN;
+                case LE: code = OP_F_ORD_LESS_THAN_EQUAL;
+                case GT: code = OP_F_ORD_GREATER_THAN;
+                default: code = OP_F_ORD_GREATER_THAN_EQUAL;
+            }
+        case BOOL:
+            code = op == EQ ? OP_LOGICAL_EQUAL : OP_LOGICAL_NOT_EQUAL;
+        default:
+            switch (op) {
+                case EQ: code = OP_I_EQUAL;
+                case NE: code = OP_I_NOT_EQUAL;
+                case LT: code = signed ? OP_S_LESS_THAN : OP_U_LESS_THAN;
+                case LE: code = signed ? OP_S_LESS_THAN_EQUAL : OP_U_LESS_THAN_EQUAL;
+                case GT: code = signed ? OP_S_GREATER_THAN : OP_U_GREATER_THAN;
+                default: code = signed ? OP_S_GREATER_THAN_EQUAL : OP_U_GREATER_THAN_EQUAL;
+            }
+    }
+    TypeInfo* info = self.types.get(self.flat(type));
+    if (info.kind != VECTOR) return self.op(code, self.type_id(check::BOOL_TYPE), { self.value(a), self.value(b) });
+    uint bools = self.type_id(self.types.vector(check::BOOL_TYPE, info.length));
+    uint each = self.op(code, bools, { self.value(a), self.value(b) });
+    return self.op(op == EQ ? OP_ALL : OP_ANY, self.type_id(check::BOOL_TYPE), { each });
+}
+
+<* The integer type with `bytes` bytes and the signedness `signed`, as a vector of `length` when it is not 0. *>
+fn TypeId Writer.integer_type(&self, uint bytes, bool signed, uint length) {
+    TypeId scalar;
+    switch (bytes) {
+        case 1: scalar = signed ? check::ICHAR_TYPE : check::CHAR_TYPE;
+        case 2: scalar = signed ? check::SHORT_TYPE : check::USHORT_TYPE;
+        case 4: scalar = signed ? check::INT_TYPE : check::UINT_TYPE;
+        default: scalar = signed ? check::LONG_TYPE : check::ULONG_TYPE;
+    }
+    return length == 0 ? scalar : self.types.vector(scalar, length);
+}
+
+<* Convert a value between two numeric or bool types with the same number of components, or between an array
+   and a vector with the same elements. *>
+fn uint Writer.convert(&self, uint value, TypeId from, TypeId to) {
+    uint target = self.type_id(to);
+    if (self.type_id(from) == target) return value;
+    TypeInfo source = *self.types.get(self.flat(from));
+    TypeInfo goal = *self.types.get(self.flat(to));
+    if (source.kind == ARRAY || goal.kind == ARRAY) {
+        List{uint} parts;
+        parts.tinit();
+        uint element = self.type_id(source.element);
+        for (uint i = 0; i < source.length; i++) parts.push(self.op(OP_COMPOSITE_EXTRACT, element, { value, i }));
+        return self.op(OP_COMPOSITE_CONSTRUCT, target, parts.array_view());
+    }
+    uint length = goal.kind == VECTOR ? goal.length : 0;
+    TypeKind from_kind = self.component_kind(from);
+    TypeKind to_kind = self.component_kind(to);
+    TypeInfo from_scalar = *self.types.get(self.flat(self.types.scalar_of(self.flat(from))));
+    TypeInfo to_scalar = *self.types.get(self.flat(self.types.scalar_of(self.flat(to))));
+    switch {
+        case from_kind == BOOL:
+            TypeId scalar = self.types.scalar_of(self.flat(to));
+            ConstValue unit = to_kind == FLOAT ? check::float_value(1) : check::int_value(1);
+            uint one = self.constant_id(scalar, unit);
+            uint zero = self.null_id(scalar);
+            if (length > 0) {
+                uint[4] ones = { one, one, one, one };
+                uint[4] zeros = { zero, zero, zero, zero };
+                one = self.op(OP_COMPOSITE_CONSTRUCT, target, ones[:length]);
+                zero = self.op(OP_COMPOSITE_CONSTRUCT, target, zeros[:length]);
+            }
+            return self.op(OP_SELECT, target, { value, one, zero });
+        case to_kind == BOOL:
+            ushort op = from_kind == FLOAT ? OP_F_UNORD_NOT_EQUAL : OP_I_NOT_EQUAL;
+            return self.op(op, target, { value, self.null_id(from) });
+        case from_kind == INTEGER && to_kind == INTEGER:
+            if (from_scalar.size != to_scalar.size) {
+                TypeId step = self.integer_type(to_scalar.size, from_scalar.is_signed, length);
+                ushort op = from_scalar.is_signed ? OP_S_CONVERT : OP_U_CONVERT;
+                value = self.op(op, self.type_id(step), { value });
+                if (self.type_id(step) == target) return value;
+            }
+            return self.op(OP_BITCAST, target, { value });
+        case from_kind == INTEGER:
+            return self.op(from_scalar.is_signed ? OP_CONVERT_S_TO_F : OP_CONVERT_U_TO_F, target, { value });
+        case to_kind == INTEGER:
+            return self.op(to_scalar.is_signed ? OP_CONVERT_F_TO_S : OP_CONVERT_F_TO_U, target, { value });
+        default:
+            return self.op(OP_F_CONVERT, target, { value });
+    }
+}
+
+// --- Entry point inputs ---
+
+fn uint builtin_decoration(BuiltinValue value) {
+    switch (value) {
+        case GLOBAL_INVOCATION_ID: return BUILT_IN_GLOBAL_INVOCATION_ID;
+        case LOCAL_INVOCATION_ID: return BUILT_IN_LOCAL_INVOCATION_ID;
+        case LOCAL_INVOCATION_INDEX: return BUILT_IN_LOCAL_INVOCATION_INDEX;
+        case WORK_GROUP_ID: return BUILT_IN_WORKGROUP_ID;
+        case NUM_WORK_GROUPS: return BUILT_IN_NUM_WORKGROUPS;
+        default: unreachable("not a built-in value");
+    }
+}
+
+<* The value of parameter `index` of the entry point: a built-in value, or the push block. *>
+fn uint Writer.input(&self, uint index) {
+    ir::Param param = self.function.params[(sz)index];
+    if (param.role == BUILTIN) {
+        uint variable = self.builtin_inputs[(sz)param.builtin.ordinal];
+        uint type = self.type_id(param.type);
+        if (variable == 0) {
+            variable = self.new_id();
+            uint pointer = self.pointer_id(STORAGE_CLASS_INPUT, type);
+            emit(&self.globals, OP_VARIABLE, { pointer, variable, STORAGE_CLASS_INPUT });
+            emit(&self.decorations, OP_DECORATE, { variable, DECORATION_BUILT_IN, builtin_decoration(param.builtin) });
+            self.name(variable, param.name);
+            self.interface_variables.push(variable);
+            self.builtin_inputs.set((sz)param.builtin.ordinal, variable);
+        }
+        return self.op(OP_LOAD, type, { variable });
+    }
+    if (self.push_variable == 0) self.declare_push_block(param.type, param.name);
+    uint leaf = 0;
+    return self.push_value(param.type, &leaf);
+}
+
+<* Collect the leaf members of a push struct, in order: a member that is a struct is replaced by its members
+   (language, section 8.1). *>
+fn void Writer.flatten_push(&self, TypeId type, uint offset) {
+    TypeId flat = self.flat(type);
+    if (self.types.kind(flat) != STRUCT) {
+        self.push_members.push({ type, offset });
+        return;
+    }
+    foreach (member : self.types.members_of(flat)) self.flatten_push(member.type, offset + member.offset);
+}
+
+fn void Writer.declare_push_block(&self, TypeId type, String name) {
+    self.flatten_push(type, 0);
+    self.note_storage(type, true);
+    List{uint} operands;
+    operands.tinit();
+    operands.push(0);
+    foreach (member : self.push_members) operands.push(self.type_id(member.type, true));
+    uint block = self.new_id();
+    operands.set(0, block);
+    emit(&self.globals, OP_TYPE_STRUCT, operands.array_view());
+    emit(&self.decorations, OP_DECORATE, { block, DECORATION_BLOCK });
+    foreach (index, member : self.push_members) {
+        emit(&self.decorations, OP_MEMBER_DECORATE, { block, (uint)index, DECORATION_OFFSET, member.offset });
+    }
+    self.name(block, string::tformat("%s_push_block", self.types.name(type)));
+    uint variable = self.new_id();
+    uint pointer = self.pointer_id(STORAGE_CLASS_PUSH_CONSTANT, block);
+    emit(&self.globals, OP_VARIABLE, { pointer, variable, STORAGE_CLASS_PUSH_CONSTANT });
+    self.name(variable, name);
+    self.interface_variables.push(variable);
+    self.push_variable = variable;
+}
+
+<* The value of a push struct, made from the leaf members of the push block from `*leaf` on. *>
+fn uint Writer.push_value(&self, TypeId type, uint* leaf) {
+    TypeId flat = self.flat(type);
+    if (self.types.kind(flat) == STRUCT) {
+        List{uint} parts;
+        parts.tinit();
+        foreach (member : self.types.members_of(flat)) parts.push(self.push_value(member.type, leaf));
+        return self.op(OP_COMPOSITE_CONSTRUCT, self.type_id(flat), parts.array_view());
+    }
+    uint index = (*leaf)++;
+    uint layout = self.type_id(type, true);
+    uint pointer = self.op(OP_ACCESS_CHAIN, self.pointer_id(STORAGE_CLASS_PUSH_CONSTANT, layout),
+        { self.push_variable, self.uint_constant(index) });
+    uint value = self.op(OP_LOAD, layout, { pointer });
+    if (self.is_composite(type)) value = self.op(OP_COPY_LOGICAL, self.type_id(type), { value });
+    return value;
+}
+
+// --- The module ---
+
+fn uint[] Writer.assemble(&self, uint entry) {
+    ir::Function* f = self.program.functions.get_ref((sz)entry);
+    List{uint} words;
+    words.tinit();
+    words.push(MAGIC);
+    words.push(VERSION_1_6);
+    words.push(0);
+    words.push(self.next_id);
+    words.push(0);
+    foreach (capability : self.capabilities) emit(&words, OP_CAPABILITY, { capability });
+    emit(&words, OP_MEMORY_MODEL, { ADDRESSING_MODEL_PHYSICAL_STORAGE_BUFFER64, MEMORY_MODEL_GLSL450 });
+    uint id = self.function_ids[(sz)entry];
+    emit_with_string(
+        section: &words,
+        op:      OP_ENTRY_POINT,
+        before:  { EXECUTION_MODEL_GL_COMPUTE, id },
+        text:    f.name,
+        after:   self.interface_variables.array_view(),
+    );
+    uint[3] size = f.local_size;
+    emit(&words, OP_EXECUTION_MODE, { id, EXECUTION_MODE_LOCAL_SIZE, size[0], size[1], size[2] });
+    foreach (word : self.names) words.push(word);
+    foreach (word : self.decorations) words.push(word);
+    foreach (word : self.globals) words.push(word);
+    foreach (word : self.code) words.push(word);
+    return words.array_view();
+}

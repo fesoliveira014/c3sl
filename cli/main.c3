@@ -1,6 +1,6 @@
 module c3slc::cli;
 import std::io, std::collections::list;
-import c3slc;
+import c3slc, c3slc::ir;
 
 const int EXIT_SUCCESS = 0;
 const int EXIT_FAILURE = 1;
@@ -9,11 +9,13 @@ const int EXIT_USAGE = 2;
 const String USAGE = `usage: c3slc [options] <file>...
 
 Options:
+  -o <dir>         Write the output files to <dir>. The default is the current directory.
   -I <dir>         Search <dir> and its subdirectories for imported modules.
   --check          Parse and check the input files and the files that they import. Write nothing.
   --list-modules   List the files that the input files import, directly or not.
   --dump-tokens    Write the tokens of each input file.
   --dump-tree      Write the syntax tree of each input file.
+  --dump-ir        Check the input files and write the c3sl IR of their functions.
   --version        Write the version and stop.
   -h, --help       Write this text and stop.`;
 
@@ -23,6 +25,7 @@ enum Mode {
     LIST_MODULES,
     DUMP_TOKENS,
     DUMP_TREE,
+    DUMP_IR,
     VERSION,
     HELP,
 }
@@ -31,12 +34,13 @@ struct Arguments {
     Mode mode;
     List{String} inputs;
     List{String} search_dirs;
+    String output_dir;
 }
 
 faultdef INVALID_ARGUMENTS;
 
 fn int main(String[] args) {
-    Arguments arguments;
+    Arguments arguments = { .output_dir = "." };
     arguments.inputs.init(mem);
     arguments.search_dirs.init(mem);
     defer {
@@ -69,6 +73,12 @@ fn void? parse_arguments(String[] args, Arguments* arguments) {
     for (usz i = 0; i < args.len; i++) {
         String arg = args[i];
         switch {
+            case arg == "-o":
+                if (i + 1 >= args.len) {
+                    io::eprintfn("c3slc: '-o' must be followed by a directory");
+                    return INVALID_ARGUMENTS~;
+                }
+                arguments.output_dir = args[++i];
             case arg == "-I":
                 if (i + 1 >= args.len) {
                     io::eprintfn("c3slc: '-I' must be followed by a directory");
@@ -85,6 +95,8 @@ fn void? parse_arguments(String[] args, Arguments* arguments) {
                 arguments.mode = DUMP_TOKENS;
             case arg == "--dump-tree":
                 arguments.mode = DUMP_TREE;
+            case arg == "--dump-ir":
+                arguments.mode = DUMP_IR;
             case arg == "--version":
                 arguments.mode = VERSION;
             case arg == "-h" || arg == "--help":
@@ -123,9 +135,13 @@ fn int run(Arguments* arguments) {
             } else {
                 failure = @catch(c3slc::parse_modules(&compilation));
                 if (!failure) failure = @catch(c3slc::check_modules(&compilation));
+                if (!failure && arguments.mode == DUMP_IR) {
+                    c3slc::lower_modules(&compilation);
+                    failure = @catch(ir::write_module(&compilation.program, io::stdout()));
+                }
                 if (!failure && arguments.mode == COMPILE) {
-                    io::eprintfn("c3slc: the compiler checks modules, but it does not write SPIR-V yet");
-                    return EXIT_FAILURE;
+                    c3slc::lower_modules(&compilation);
+                    failure = @catch(c3slc::write_spirv(&compilation, arguments.output_dir));
                 }
             }
         }
@@ -140,7 +156,11 @@ fn int run(Arguments* arguments) {
             case c3slc::SEARCH_DIR_NOT_FOUND:
                 io::eprintfn("c3slc: no directory '%s'", compilation.failed_path);
             default:
-                io::eprintfn("c3slc: %s", failure);
+                if (compilation.failed_path) {
+                    io::eprintfn("c3slc: cannot write '%s': %s", compilation.failed_path, failure);
+                } else {
+                    io::eprintfn("c3slc: %s", failure);
+                }
         }
         return EXIT_FAILURE;
     }

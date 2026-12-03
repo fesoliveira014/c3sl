@@ -322,7 +322,7 @@ has the measurements.
 | `enum Kind : uint { A, B }` | An integer of the backing type. The value is the ordinal. Name inference works as in C3 (`kind == POINT`). Associated values are not available. |
 | `constdef Flags : uint { A = 1, B = 4 }` | Named constants of the backing type. |
 | `bitstruct Bits : uint { bool a : 0; uint b : 8..15; }` | An integer of the backing type. Field access becomes shift and mask operations. `@bigendian` is not available. |
-| `typedef Id = uint;` | A distinct type with the layout of `uint`. Conversions need a cast, as in C3. |
+| `typedef Id = uint;` | A distinct type with the layout of `uint`. Conversions need a cast, as in C3. Arithmetic works on two values of the type, or on one value and a constant that fits `uint`; the result has the type `Id`. A comparison needs two values of the type. These are the rules of `c3c` 0.8.6, checked by `test/data/conformance/codegen_bodies.txt`. |
 | `alias Vec3f = float[<3>];` | Another name for the same type. |
 | `const uint N = 16;` | A constant. It can be used in attribute arguments and array sizes. |
 
@@ -1401,3 +1401,14 @@ Deferred items, with no design yet:
 - A compile-time check that every invocation of a workgroup reaches each
   `workgroup_barrier` call.
 - A barrier for one subgroup, and the subgroup rotate operations.
+- Shaders for devices without the `shaderInt64` feature. A `GpuPtr` is a
+  64-bit integer, so every c3sl shader declares the `Int64` capability.
+  Vulkan 1.3 does not require `shaderInt64`. `gpu.c3l` requires it, so this
+  limits only other users. A 32-bit form looks possible: `spirv-val` accepts
+  a module without `Int64` that reads an address as two 32-bit halves, makes
+  a pointer with `OpBitcast`, and selects an element with
+  `OpPtrAccessChain`. Three parts have no design yet: arithmetic on a
+  `GpuAddress` (`ptr.address + 4`), which needs a 64-bit addition made from
+  32-bit operations (`OpIAddCarry`); `long` and `ulong` values in other
+  shader code; and how a build asks for this form (section 14). If the form
+  is not possible, section 14 must say that c3sl needs `shaderInt64`.

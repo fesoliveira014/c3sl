@@ -268,6 +268,60 @@ That keeps a later Shokado backend a direct translation.
 SPIR-V when they build a pipeline. A build can also run `spirv-opt` on the
 output as a separate step.
 
+### The c3sl IR
+
+A function of the IR has *slots*, *values*, and *blocks*:
+
+- A **slot** is a local variable or a parameter. It has a type and is
+  memory: a load reads it, and a store writes it. A path of member and
+  element indexes selects a part of a slot.
+- A **value** is the result of one instruction, such as an addition, a load,
+  or a call. Each value has a type and is written one time. A value is used
+  only in its own block or in a block nested in it. A value that two paths of
+  control flow make goes through a slot.
+- A **block** is a list of items. An item is an instruction, an `if` region,
+  a loop region, `break`, `continue`, or `return`. An `if` region has a
+  condition and one or two blocks. A loop region has a condition block, a
+  body block, and a continue block, and an optional condition at the end of
+  the continue block for `do`-`while`.
+
+The types are the types of the checker. The lowering stage makes these
+decisions, so the SPIR-V writer does not see them:
+
+- A `GpuPtr` is a 64-bit unsigned value. `ptr[i]` computes the address of
+  element `i`. Only the selected part of an element is read or written:
+  `ptr[i].a.y = 1` writes one value at the address of `y`. A write through a
+  swizzle of more than one component writes each component.
+- `&&`, `||`, and `?:` evaluate only the operands that C3 evaluates. Each
+  becomes an `if` region that writes a slot.
+- A local without an initializer starts at zero, as in C3.
+- Implicit conversions are explicit instructions.
+
+`c3slc --dump-ir` writes the IR of each function.
+
+### SPIR-V types for GPU memory
+
+Vulkan does not allow explicit layout decorations (`Offset`, `ArrayStride`)
+on the type of a variable in `Function` storage. `spirv-val` reports
+`VUID-StandaloneSpirv-None-10684` for such a variable. So the writer makes
+two SPIR-V types for each struct and each array: one with the C3 layout for
+GPU memory and the push block, and one without decorations for values and
+local variables. `OpCopyLogical` converts between them after a load from GPU
+memory and before a store. I checked both facts with `spirv-val` for Vulkan
+1.3 and the scalar block layout.
+
+A load or a store in GPU memory converts the address with
+`OpConvertUToPtr`. It has the `Aligned` operand with the alignment that the
+checker knows for that address.
+
+Every module uses the `PhysicalStorageBuffer64` addressing model. The
+`VK_VERSION_1_3` block of `vk.xml` requires the `bufferDeviceAddress`
+feature, so this costs nothing. A `GpuPtr` is a 64-bit integer, so most
+modules also declare the `Int64` capability. Vulkan 1.3 does not require
+`shaderInt64`, but `gpu.c3l` refuses a device without it
+(`gpu/internal/vk/device.c3`). A form for devices without `shaderInt64` is
+a deferred item (language definition, section 17).
+
 ### Module variables and local pointers
 
 A `tlocal` variable maps to an `OpVariable` with the `Private` storage class.
@@ -386,6 +440,10 @@ For each shader module `c3slc` writes:
   workgroup variables, the subgroup operation groups, and the Vulkan features
   that it needs.
 - **A dependency file**, so a build tool can tell when a shader is stale.
+
+Today `c3slc` writes only the SPIR-V files. The option `-o <dir>` names the
+directory for them; the default is the current directory. The generated
+binding, the reflection data, and the dependency file do not exist yet.
 
 For example, `triangle.c3sl` declares `module demo::triangle;` and has the
 entry points `vertex` and `fragment`. It imports the shared file
@@ -598,7 +656,11 @@ when it has code.
   `test/data/conformance/*.txt` in the body of a compute entry point. It
   checks the shader with `c3slc --check` and with `c3c`. The two results must
   agree. A line that starts with `reject:` is valid C3 that c3sl rejects on
-  purpose, and it names the reason.
+  purpose, and it names the reason. Text before `@@` on a line goes before
+  the entry point, for a case that needs its own declarations. When both
+  compilers accept a case, the script also compiles it with `c3slc` and runs
+  `spirv-val` on each SPIR-V file. `codegen_bodies.txt` holds the cases that
+  exist for code generation.
 - **Shared memory.** A test shader with a workgroup variable, an atomic
   operation, and a barrier runs with more than one workgroup. The result must
   match the result that the host computes.

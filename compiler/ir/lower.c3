@@ -1,0 +1,781 @@
+module c3slc::ir;
+import std::collections::list;
+import c3slc, c3slc::check @public, c3slc::syntax @public;
+
+const uint MAX_PATH = 16;
+
+enum PlaceKind {
+    SLOT,
+    GPU,
+    VALUE,
+}
+
+<* Something that an expression can read and, when it is assignable, write. SLOT: a part of a slot,
+   selected by `path` (index values). GPU: GPU memory at `address` + `offset`, aligned to `align`. VALUE: the
+   value `value`. `type` is the type of the selected part. `swizzle` selects components of a vector part, as
+   in `ExprFacts.index` of a SWIZZLE, or is 0. *>
+struct Place {
+    PlaceKind kind;
+    TypeId type;
+    SlotId slot;
+    uint[MAX_PATH] path;
+    uint path_count;
+    ValueId address;
+    ulong offset;
+    uint align;
+    ValueId value;
+    uint swizzle;
+}
+
+struct Lowerer {
+    Checker* checker;
+    TypeTable* types;
+    Module* program;
+    List{uint} function_map;
+    uint function;
+    uint file;
+    FunctionInfo info;
+    BlockId block;
+    bool terminated;
+}
+
+<* Lower every function that the checker checked. Call it only when the checker found no error.
+   @param [&inout] checker : "A checker after check_program."
+   @param allocator : "Allocator for the IR."
+   @return "The IR. Destroy it with destroy_module." *>
+fn Module lower_program(Checker* checker, Allocator allocator) {
+    Module program = create_module(allocator, &checker.types);
+    @pool() {
+        Lowerer lowerer = { .checker = checker, .types = &checker.types, .program = &program };
+        lowerer.function_map.tinit();
+        foreach (&info : checker.functions) {
+            uint mapped = 0;
+            if (info.checked) {
+                Symbol symbol = checker.symbols[info.symbol];
+                mapped = program.add_function(symbol.name, checker.modules[symbol.module_id].name, info.result) + 1;
+            }
+            lowerer.function_map.push(mapped);
+        }
+        for (sz index = 0; index < lowerer.function_map.len(); index++) {
+            uint mapped = lowerer.function_map[index];
+            if (mapped != 0) lowerer.lower_function((uint)index, mapped - 1);
+        }
+    };
+    return program;
+}
+
+fn Function* Lowerer.current(&self) => self.program.functions.get_ref((sz)self.function);
+
+fn SyntaxTree* Lowerer.tree(&self) => self.checker.tree(self.file);
+
+fn ExprFacts* Lowerer.facts(&self, ExprId id) => self.checker.facts(self.file, id);
+
+fn ValueId Lowerer.emit(&self, Inst inst, uint[] args = {}) => self.current().emit(self.block, inst, args);
+
+fn ItemId Lowerer.add_item(&self, Item item) => self.current().add_item(self.block, item);
+
+fn void Lowerer.lower_function(&self, uint function, uint target) {
+    self.info = self.checker.functions[function];
+    self.function = target;
+    self.file = self.info.decl.file;
+    Function* ir = self.current();
+    ir.stage = self.info.stage;
+    ir.local_size = self.info.local_size;
+    self.block = ir.body;
+    self.terminated = false;
+    for (uint i = 0; i < self.info.locals_count; i++) {
+        LocalInfo local = self.checker.locals[(sz)(self.info.locals_start + i)];
+        ir.add_slot(local.name, local.type);
+    }
+    uint local = 0;
+    for (uint i = 0; i < self.info.params_count; i++) {
+        ParamInfo param = self.checker.params[(sz)(self.info.params_start + i)];
+        ir.params.push({ .name = param.name, .type = param.type, .role = param.role, .builtin = param.builtin });
+        if (param.name.len == 0) continue;
+        Op op = self.info.stage == NONE ? Op.PARAM : Op.INPUT;
+        ValueId value = self.emit({ .op = op, .type = param.type, .a = i });
+        self.store_slot((SlotId)local, value);
+        local++;
+    }
+    Decl decl = *self.tree().decl(self.info.decl.decl);
+    if (decl.flags.short_body) {
+        ValueId value = self.lower_expr(decl.value);
+        self.add_item({ .kind = RETURN, .value = self.info.result == check::VOID_TYPE ? NO_VALUE : value });
+        return;
+    }
+    self.lower_stmt(decl.body);
+    if (!self.terminated && self.info.result == check::VOID_TYPE) self.add_item({ .kind = RETURN });
+}
+
+// --- Small helpers ---
+
+fn ValueId Lowerer.constant(&self, TypeId type, ConstValue value) {
+    TypeInfo* info = self.types.get(self.types.flat(type));
+    if (info.kind == VECTOR) {
+        ValueId scalar = self.constant(info.element, value);
+        return self.emit({ .op = SPLAT, .type = type, .a = (uint)scalar });
+    }
+    return self.emit({ .op = CONSTANT, .type = type, .a = (uint)self.program.add_constant(value) });
+}
+
+fn ValueId Lowerer.uint_constant(&self, ulong value, TypeId type = check::UINT_TYPE) {
+    return self.emit({ .op = CONSTANT, .type = type, .a = self.program.add_constant(check::int_value(value)) });
+}
+
+fn ValueId Lowerer.zero(&self, TypeId type) => self.emit({ .op = ZERO, .type = type });
+
+fn void Lowerer.store_slot(&self, SlotId slot, ValueId value) {
+    self.emit({ .op = STORE, .type = check::VOID_TYPE, .a = (uint)slot, .b = (uint)value });
+}
+
+fn ValueId Lowerer.load_slot(&self, SlotId slot) {
+    return self.emit({ .op = LOAD, .type = self.current().slots[(sz)slot].type, .a = (uint)slot });
+}
+
+fn SlotId Lowerer.temporary(&self, TypeId type) => self.current().add_slot("", type);
+
+fn ValueId Lowerer.binary(&self, Op op, TypeId type, ValueId a, ValueId b) {
+    return self.emit({ .op = op, .type = type, .a = (uint)a, .b = (uint)b });
+}
+
+<* The type that a conversion works on: the backing type of a typedef, an enum, a constdef, or a bitstruct. *>
+fn TypeId Lowerer.base(&self, TypeId type) => self.checker.cast_base(type);
+
+fn uint lowest_bit(ulong value) => value == 0 ? 0 : (uint)(value & (~value + 1));
+
+fn uint min_align(uint align, ulong offset) {
+    uint low = lowest_bit(offset);
+    return low == 0 || low >= align ? align : low;
+}
+
+<* `value`, which has the type `from`, converted to `to`. A scalar becomes a vector with the value in each
+   component. *>
+fn ValueId Lowerer.convert(&self, ValueId value, TypeId from, TypeId to) {
+    if (value == NO_VALUE || from == to || to == check::VOID_TYPE || to == check::POISON_TYPE) return value;
+    TypeId from_base = self.base(from);
+    TypeId to_base = self.base(to);
+    if (from_base == to_base) return value;
+    TypeInfo* target = self.types.get(to_base);
+    TypeKind source_kind = self.types.kind(from_base);
+    if (target.kind == VECTOR && source_kind != VECTOR && source_kind != ARRAY) {
+        ValueId scalar = self.convert(value, from, target.element);
+        return self.emit({ .op = SPLAT, .type = to, .a = (uint)scalar });
+    }
+    return self.emit({ .op = CONVERT, .type = to, .a = (uint)value });
+}
+
+<* A value of `type` used as a condition, as a bool: an integer is true when it is not 0. *>
+fn ValueId Lowerer.condition(&self, ExprId id) {
+    ValueId value = self.lower_expr(id);
+    TypeId type = self.facts(id).target;
+    if (self.base(type) == check::BOOL_TYPE) return value;
+    return self.binary(
+        op:   NE,
+        type: check::BOOL_TYPE,
+        a:    value,
+        b:    self.zero(type),
+    );
+}
+
+// --- Statements ---
+
+fn void Lowerer.lower_stmt(&self, StmtId id) {
+    if (id == syntax::NO_STMT || self.terminated) return;
+    SyntaxTree* tree = self.tree();
+    Stmt stmt = *tree.stmt(id);
+    switch (stmt.kind) {
+        case BLOCK:
+            foreach (child : tree.ids(stmt.list)) self.lower_stmt((StmtId)child);
+        case EXPR:
+            self.lower_expr(stmt.a);
+        case LOCAL:
+            self.lower_local(id, stmt);
+        case IF:
+            ValueId condition = self.condition(stmt.a);
+            Function* ir = self.current();
+            BlockId then_block = ir.add_block();
+            BlockId else_block = stmt.other != syntax::NO_STMT ? ir.add_block() : NO_BLOCK;
+            self.add_item({ .kind = IF, .value = condition, .first = then_block, .second = else_block });
+            self.lower_in(then_block, stmt.body);
+            if (else_block != NO_BLOCK) self.lower_in(else_block, stmt.other);
+        case WHILE:
+            self.lower_loop(
+                condition: stmt.a,
+                body:      stmt.body,
+                steps:     {},
+                at_end:    false,
+            );
+        case DO_WHILE:
+            self.lower_loop(
+                condition: stmt.a,
+                body:      stmt.body,
+                steps:     {},
+                at_end:    true,
+            );
+        case FOR:
+            foreach (init : tree.ids(stmt.list)) self.lower_stmt((StmtId)init);
+            self.lower_loop(
+                condition: stmt.a,
+                body:      stmt.body,
+                steps:     tree.ids(stmt.steps),
+                at_end:    false,
+            );
+        case RETURN:
+            ValueId value = stmt.a != syntax::NO_EXPR ? self.lower_expr(stmt.a) : NO_VALUE;
+            self.add_item({ .kind = RETURN, .value = value });
+            self.terminated = true;
+        case BREAK:
+            self.add_item({ .kind = BREAK });
+            self.terminated = true;
+        case CONTINUE:
+            self.add_item({ .kind = CONTINUE });
+            self.terminated = true;
+        default:
+            break;
+    }
+}
+
+<* Lower a statement into another block, then continue in the current one. *>
+fn void Lowerer.lower_in(&self, BlockId block, StmtId id) {
+    BlockId saved = self.block;
+    self.block = block;
+    self.terminated = false;
+    self.lower_stmt(id);
+    self.block = saved;
+    self.terminated = false;
+}
+
+fn void Lowerer.lower_local(&self, StmtId id, Stmt stmt) {
+    uint first = self.checker.files[self.file].stmt_locals[(sz)id] - self.info.locals_start;
+    uint count = 1 + stmt.steps.count;
+    for (uint i = 0; i < count; i++) {
+        SlotId slot = (SlotId)(first + i);
+        TypeId type = self.current().slots[(sz)slot].type;
+        ValueId value = i == 0 && stmt.a != syntax::NO_EXPR ? self.lower_expr(stmt.a) : self.zero(type);
+        self.store_slot(slot, value);
+    }
+}
+
+<* Lower a loop. `condition` is tested before each pass, or after it when `at_end` is true. *>
+fn void Lowerer.lower_loop(&self, ExprId condition, StmtId body, uint[] steps, bool at_end) {
+    Function* ir = self.current();
+    BlockId condition_block = ir.add_block();
+    BlockId body_block = ir.add_block();
+    BlockId continue_block = ir.add_block();
+    ItemId item = self.add_item({
+        .kind = LOOP,
+        .first = condition_block,
+        .second = body_block,
+        .third = continue_block,
+    });
+    BlockId saved = self.block;
+    ValueId test = NO_VALUE;
+    ValueId back = NO_VALUE;
+    if (!at_end && condition != syntax::NO_EXPR) {
+        self.block = condition_block;
+        test = self.condition(condition);
+    }
+    self.lower_in(body_block, body);
+    self.block = continue_block;
+    self.terminated = false;
+    foreach (step : steps) self.lower_expr((ExprId)step);
+    if (at_end) back = self.condition(condition);
+    Item* loop = self.current().item(item);
+    loop.value = test;
+    loop.back = back;
+    self.block = saved;
+    self.terminated = false;
+}
+
+// --- Expressions ---
+
+<* The value of an expression after its implicit conversion. *>
+fn ValueId Lowerer.lower_expr(&self, ExprId id) {
+    ExprFacts facts = *self.facts(id);
+    ConstValue* value = self.checker.constant_of(self.file, id);
+    if (value && facts.target != check::VOID_TYPE) {
+        return self.constant(facts.target, self.checker.convert_value(*value, facts.type, facts.target));
+    }
+    ValueId result = self.lower_value(id, facts);
+    return self.convert(result, facts.type, facts.target);
+}
+
+<* The value of an expression before its implicit conversion. *>
+fn ValueId Lowerer.lower_value(&self, ExprId id, ExprFacts facts) {
+    Expr expr = *self.tree().expr(id);
+    switch (expr.kind) {
+        case PAREN:
+            return self.lower_expr(expr.a);
+        case NAME:
+        case MEMBER:
+        case INDEX:
+            Place place = self.place(id);
+            return self.read(&place);
+        case UNARY:
+            return self.lower_unary(id, expr, facts);
+        case POSTFIX:
+            return self.increment(expr.a, expr.op, false);
+        case BINARY:
+            return self.lower_binary(expr, facts);
+        case ASSIGN:
+            return self.lower_assign(expr);
+        case TERNARY:
+            SlotId slot = self.temporary(facts.type);
+            ValueId condition = self.condition(expr.a);
+            Function* ir = self.current();
+            BlockId then_block = ir.add_block();
+            BlockId else_block = ir.add_block();
+            self.add_item({ .kind = IF, .value = condition, .first = then_block, .second = else_block });
+            BlockId saved = self.block;
+            self.block = then_block;
+            self.store_slot(slot, self.lower_expr(expr.b));
+            self.block = else_block;
+            self.store_slot(slot, self.lower_expr(expr.c));
+            self.block = saved;
+            return self.load_slot(slot);
+        case CALL:
+            return self.lower_call(id, expr, facts);
+        case CAST:
+            ValueId value = self.lower_expr(expr.a);
+            if (facts.type == check::VOID_TYPE) return NO_VALUE;
+            return self.cast(value, self.facts(expr.a).target, facts.type);
+        case INIT_LIST:
+            return self.lower_init_list(expr, facts.type);
+        default:
+            unreachable("the checker accepted an expression that the lowering does not know");
+    }
+}
+
+fn ValueId Lowerer.cast(&self, ValueId value, TypeId from, TypeId to) {
+    if (self.base(from) == self.base(to)) return value;
+    return self.emit({ .op = CONVERT, .type = to, .a = (uint)value });
+}
+
+fn ValueId Lowerer.lower_unary(&self, ExprId id, Expr expr, ExprFacts facts) {
+    switch (expr.op) {
+        case PLUS_PLUS:
+        case MINUS_MINUS:
+            return self.increment(expr.a, expr.op, true);
+        case BANG:
+            return self.emit({ .op = NOT, .type = check::BOOL_TYPE, .a = (uint)self.condition(expr.a) });
+        case MINUS:
+            return self.emit({ .op = NEG, .type = facts.type, .a = (uint)self.lower_expr(expr.a) });
+        case TILDE:
+            return self.emit({ .op = BIT_NOT, .type = facts.type, .a = (uint)self.lower_expr(expr.a) });
+        default:
+            return self.lower_expr(expr.a);
+    }
+}
+
+<* `++` or `--` on the place of `operand`. The result is the new value, or the old one for a postfix operator. *>
+fn ValueId Lowerer.increment(&self, ExprId operand, TokenKind op, bool prefix) {
+    TypeId type = self.facts(operand).type;
+    Place place = self.place(operand);
+    self.fix_address(&place);
+    ValueId old = self.read(&place);
+    ValueId one = self.constant(type, self.checker.convert_value(check::int_value(1), check::INT_TYPE, type));
+    ValueId value = self.binary(
+        op:   op == PLUS_PLUS ? Op.ADD : Op.SUB,
+        type: type,
+        a:    old,
+        b:    one,
+    );
+    self.write(&place, value);
+    return prefix ? value : old;
+}
+
+fn Op binary_op(TokenKind kind) {
+    switch (kind) {
+        case PLUS: case PLUS_ASSIGN: return ADD;
+        case MINUS: case MINUS_ASSIGN: return SUB;
+        case STAR: case STAR_ASSIGN: return MUL;
+        case SLASH: case SLASH_ASSIGN: return DIV;
+        case PERCENT: case PERCENT_ASSIGN: return REM;
+        case AMP: case AMP_ASSIGN: return BIT_AND;
+        case BAR: case BAR_ASSIGN: return BIT_OR;
+        case CARET: case CARET_ASSIGN: return BIT_XOR;
+        case SHL: case SHL_ASSIGN: return SHL;
+        case SHR: case SHR_ASSIGN: return SHR;
+        case EQUAL: return EQ;
+        case NOT_EQUAL: return NE;
+        case LESS: return LT;
+        case LESS_EQUAL: return LE;
+        case GREATER: return GT;
+        case GREATER_EQUAL: return GE;
+        default: return NONE;
+    }
+}
+
+<* `value` as an operand of an operation on `type`: a scalar becomes a vector when `type` is one. *>
+fn ValueId Lowerer.widen(&self, ValueId value, TypeId type) {
+    TypeInfo* target = self.types.get(self.base(type));
+    if (target.kind != VECTOR) return value;
+    TypeId value_type = self.current().type_of(value);
+    TypeInfo* source = self.types.get(self.base(value_type));
+    if (source.kind == VECTOR) return value;
+    return self.emit({ .op = SPLAT, .type = self.types.vector(value_type, target.length), .a = (uint)value });
+}
+
+fn ValueId Lowerer.lower_binary(&self, Expr expr, ExprFacts facts) {
+    if (expr.op == AND || expr.op == OR) return self.short_circuit(expr);
+    ValueId left = self.lower_expr(expr.a);
+    ValueId right = self.lower_expr(expr.b);
+    Op op = binary_op(expr.op);
+    if (op >= EQ && op <= GE) return self.binary(
+        op:   op,
+        type: check::BOOL_TYPE,
+        a:    left,
+        b:    right,
+    );
+    return self.binary(
+        op:   op,
+        type: facts.type,
+        a:    self.widen(left, facts.type),
+        b:    self.widen(right, facts.type),
+    );
+}
+
+<* `a && b` or `a || b`: `b` is evaluated only when it decides the result. *>
+fn ValueId Lowerer.short_circuit(&self, Expr expr) {
+    SlotId slot = self.temporary(check::BOOL_TYPE);
+    ValueId left = self.condition(expr.a);
+    self.store_slot(slot, left);
+    ValueId test = expr.op == AND ? left : self.emit({ .op = NOT, .type = check::BOOL_TYPE, .a = (uint)left });
+    BlockId then_block = self.current().add_block();
+    self.add_item({ .kind = IF, .value = test, .first = then_block });
+    BlockId saved = self.block;
+    self.block = then_block;
+    self.store_slot(slot, self.condition(expr.b));
+    self.block = saved;
+    return self.load_slot(slot);
+}
+
+fn ValueId Lowerer.lower_assign(&self, Expr expr) {
+    Place place = self.place(expr.a);
+    self.fix_address(&place);
+    if (expr.op == ASSIGN) {
+        ValueId value = self.lower_expr(expr.b);
+        self.write(&place, value);
+        return value;
+    }
+    TypeId type = self.facts(expr.a).type;
+    ValueId old = self.read(&place);
+    ValueId right = self.widen(self.lower_expr(expr.b), type);
+    ValueId value = self.binary(
+        op:   binary_op(expr.op),
+        type: type,
+        a:    old,
+        b:    right,
+    );
+    self.write(&place, value);
+    return value;
+}
+
+fn ValueId Lowerer.lower_init_list(&self, Expr expr, TypeId type) {
+    SyntaxTree* tree = self.tree();
+    TypeId flat = self.types.flat(type);
+    TypeInfo info = *self.types.get(flat);
+    uint[] elements = tree.ids(expr.list);
+    if (elements.len == 0) return self.zero(type);
+    uint count = info.kind == STRUCT ? info.member_count : info.length;
+    List{uint} parts;
+    parts.tinit();
+    for (uint i = 0; i < count; i++) parts.push((uint)NO_VALUE);
+    foreach (position, element : elements) {
+        Expr item = *tree.expr((ExprId)element);
+        if (item.kind == DESIGNATOR) {
+            uint member = self.facts((ExprId)element).index;
+            ValueId value = item.a == syntax::NO_EXPR
+                ? self.constant(check::BOOL_TYPE, check::bool_value(true))
+                : self.lower_expr(item.a);
+            parts.set(member, (uint)value);
+        } else {
+            parts.set(position, (uint)self.lower_expr((ExprId)element));
+        }
+    }
+    for (uint i = 0; i < count; i++) {
+        if (parts[i] != (uint)NO_VALUE) continue;
+        TypeId part_type = info.kind == STRUCT ? self.types.members_of(flat)[i].type : info.element;
+        parts.set(i, (uint)self.zero(part_type));
+    }
+    return self.emit({ .op = CONSTRUCT, .type = type }, parts.array_view());
+}
+
+// --- Calls ---
+
+fn ValueId Lowerer.lower_call(&self, ExprId id, Expr expr, ExprFacts facts) {
+    SyntaxTree* tree = self.tree();
+    uint[] args = tree.ids(expr.list);
+    switch (facts.operation) {
+        case CALL:
+            return self.lower_function_call(expr, facts);
+        case GPU_LOAD:
+            Place place = self.place(id);
+            return self.read(&place);
+        case GPU_STORE:
+            Expr callee = *tree.expr(expr.a);
+            ValueId pointer = self.lower_expr(callee.a);
+            ValueId value = self.lower_expr(self.checker.arg_value(self.file, (ExprId)args[0]));
+            TypeId pointee = self.types.args_of(self.facts(callee.a).type)[0];
+            uint align = self.types.get(pointee).alignment;
+            self.emit({ .op = GPU_STORE, .type = check::VOID_TYPE, .a = (uint)pointer, .b = (uint)value, .c = align });
+            return NO_VALUE;
+        case GPU_OFFSET:
+            Expr callee = *tree.expr(expr.a);
+            ValueId pointer = self.lower_expr(callee.a);
+            ValueId index = self.lower_expr(self.checker.arg_value(self.file, (ExprId)args[0]));
+            TypeId pointee = self.types.args_of(self.facts(callee.a).type)[0];
+            ValueId address = self.element_address(pointer, index, self.types.get(pointee).size);
+            return self.emit({ .op = CONVERT, .type = facts.type, .a = (uint)address });
+        default:
+            unreachable("the checker accepted a call that the lowering does not know");
+    }
+}
+
+fn ValueId Lowerer.lower_function_call(&self, Expr expr, ExprFacts facts) {
+    SyntaxTree* tree = self.tree();
+    FunctionInfo callee = self.checker.functions[facts.function];
+    List{uint} values;
+    values.tinit();
+    for (uint i = 0; i < callee.params_count; i++) values.push((uint)NO_VALUE);
+    foreach (position, arg : tree.ids(expr.list)) {
+        Expr item = *tree.expr((ExprId)arg);
+        if (item.kind == NAMED_ARG) {
+            values.set(self.facts((ExprId)arg).index, (uint)self.lower_expr(item.a));
+        } else {
+            values.set(position, (uint)self.lower_expr((ExprId)arg));
+        }
+    }
+    for (uint i = 0; i < callee.params_count; i++) {
+        if (values[i] != (uint)NO_VALUE) continue;
+        ParamInfo param = self.checker.params[(sz)(callee.params_start + i)];
+        uint saved = self.file;
+        self.file = callee.decl.file;
+        values.set(i, (uint)self.lower_expr(param.default_value));
+        self.file = saved;
+    }
+    uint target = self.function_map[(sz)facts.function] - 1;
+    return self.emit({ .op = CALL, .type = callee.result, .a = target }, values.array_view());
+}
+
+// --- Places ---
+
+<* The address of element `index` of an array at `pointer`, as a 64-bit value. *>
+fn ValueId Lowerer.element_address(&self, ValueId pointer, ValueId index, uint stride) {
+    ValueId wide = self.emit({ .op = CONVERT, .type = check::ULONG_TYPE, .a = (uint)index });
+    ValueId bytes = self.binary(
+        op:   MUL,
+        type: check::ULONG_TYPE,
+        a:    wide,
+        b:    self.uint_constant(stride, check::ULONG_TYPE),
+    );
+    return self.binary(
+        op:   ADD,
+        type: check::ULONG_TYPE,
+        a:    pointer,
+        b:    bytes,
+    );
+}
+
+<* Add the constant offset of a GPU place to its address, so that a read and a write use one address. *>
+fn void Lowerer.fix_address(&self, Place* place) {
+    if (place.kind != GPU || place.offset == 0) return;
+    place.address = self.binary(
+        op:   ADD,
+        type: check::ULONG_TYPE,
+        a:    place.address,
+        b:    self.uint_constant(place.offset, check::ULONG_TYPE),
+    );
+    place.offset = 0;
+}
+
+fn Place Lowerer.place(&self, ExprId id) {
+    Expr expr = *self.tree().expr(id);
+    ExprFacts facts = *self.facts(id);
+    switch (expr.kind) {
+        case PAREN:
+            return self.place(expr.a);
+        case NAME:
+            if (facts.ref != LOCAL) break;
+            return { .kind = SLOT, .type = facts.type, .slot = (SlotId)(facts.index - self.info.locals_start) };
+        case MEMBER:
+            Place base = self.place(expr.a);
+            if (facts.ref == SWIZZLE) return self.swizzle_place(base, facts.index);
+            if (self.types.get(base.type).is_gpu_ptr) {
+                base.type = facts.type;
+                return base;
+            }
+            MemberInfo member = self.types.members_of(base.type)[facts.index];
+            return self.part_place(
+                base:     base,
+                type:     member.type,
+                index:    self.uint_constant(facts.index),
+                constant: facts.index,
+                offset:   member.offset,
+            );
+        case INDEX:
+            if (facts.ref == GPU_ELEMENT) {
+                ValueId pointer = self.lower_expr(expr.a);
+                ValueId index = self.lower_expr(expr.b);
+                uint stride = self.types.get(facts.type).size;
+                return {
+                    .kind    = GPU,
+                    .type    = facts.type,
+                    .address = self.element_address(pointer, index, stride),
+                    .align   = self.types.get(facts.type).alignment,
+                };
+            }
+            return self.index_place(self.place(expr.a), expr.b, facts.type);
+        case CALL:
+            if (facts.operation != GPU_LOAD) break;
+            Expr callee = *self.tree().expr(expr.a);
+            return {
+                .kind    = GPU,
+                .type    = facts.type,
+                .address = self.lower_expr(callee.a),
+                .align   = self.types.get(facts.type).alignment,
+            };
+        default:
+            break;
+    }
+    return { .kind = VALUE, .type = facts.target, .value = self.lower_expr(id) };
+}
+
+<* The part `index` of a struct, an array, or a vector place, with the type `type`. `constant` is the index
+   when it is known, and `offset` the byte offset of the part when it is known. *>
+fn Place Lowerer.part_place(&self, Place base, TypeId type, ValueId index, long constant, ulong offset) {
+    if (base.swizzle != 0) {
+        ValueId value = self.read(&base);
+        base = { .kind = VALUE, .type = self.current().type_of(value), .value = value };
+    }
+    Place result = base;
+    result.type = type;
+    switch (base.kind) {
+        case SLOT:
+            assert(base.path_count < MAX_PATH, "the access path is too long");
+            result.path[base.path_count] = (uint)index;
+            result.path_count++;
+        case GPU:
+            if (constant >= 0) {
+                result.offset += offset;
+                result.align = min_align(result.align, result.offset);
+            } else {
+                self.fix_address(&result);
+                uint stride = self.types.get(type).size;
+                result.address = self.element_address(result.address, index, stride);
+                result.align = min_align(result.align, stride);
+            }
+        case VALUE:
+            if (constant >= 0) {
+                result.value = self.emit({ .op = EXTRACT, .type = type, .a = (uint)base.value, .b = (uint)constant });
+            } else if (self.types.kind(self.types.flat(base.type)) == VECTOR) {
+                Inst extract = { .op = EXTRACT_DYNAMIC, .type = type, .a = (uint)base.value, .b = (uint)index };
+                result.value = self.emit(extract);
+            } else {
+                SlotId slot = self.temporary(base.type);
+                self.store_slot(slot, base.value);
+                result = { .kind = SLOT, .type = type, .slot = slot, .path_count = 1 };
+                result.path[0] = (uint)index;
+            }
+    }
+    return result;
+}
+
+fn Place Lowerer.index_place(&self, Place base, ExprId index_expr, TypeId type) {
+    ConstValue* value = self.checker.constant_of(self.file, index_expr);
+    uint size = self.types.get(type).size;
+    if (value) {
+        long constant = (long)value.integer;
+        return self.part_place(
+            base:     base,
+            type:     type,
+            index:    self.uint_constant((ulong)constant),
+            constant: constant,
+            offset:   (ulong)constant * size,
+        );
+    }
+    return self.part_place(
+        base:     base,
+        type:     type,
+        index:    self.lower_expr(index_expr),
+        constant: -1,
+        offset:   0,
+    );
+}
+
+fn uint swizzle_count(uint packed) => packed & 15;
+
+fn uint swizzle_component(uint packed, uint index) => (packed >> (4 + 2 * index)) & 3;
+
+fn Place Lowerer.swizzle_place(&self, Place base, uint packed) {
+    if (base.swizzle != 0) {
+        uint composed = swizzle_count(packed);
+        for (uint i = 0; i < swizzle_count(packed); i++) {
+            composed |= swizzle_component(base.swizzle, swizzle_component(packed, i)) << (4 + 2 * i);
+        }
+        packed = composed;
+        base.swizzle = 0;
+    }
+    if (swizzle_count(packed) == 1) return self.component_place(base, swizzle_component(packed, 0));
+    base.swizzle = packed;
+    return base;
+}
+
+<* Component `component` of a vector place. *>
+fn Place Lowerer.component_place(&self, Place base, uint component) {
+    TypeId element = self.types.get(self.types.flat(base.type)).element;
+    ulong offset = (ulong)component * self.types.get(element).size;
+    return self.part_place(
+        base:     base,
+        type:     element,
+        index:    self.uint_constant(component),
+        constant: component,
+        offset:   offset,
+    );
+}
+
+fn ValueId Lowerer.read(&self, Place* place) {
+    ValueId value;
+    switch (place.kind) {
+        case SLOT:
+            value = self.emit({ .op = LOAD, .type = place.type, .a = (uint)place.slot }, place.path[:place.path_count]);
+        case GPU:
+            self.fix_address(place);
+            value = self.emit({ .op = GPU_LOAD, .type = place.type, .a = (uint)place.address, .b = (uint)place.align });
+        case VALUE:
+            value = place.value;
+    }
+    if (place.swizzle == 0) return value;
+    uint count = swizzle_count(place.swizzle);
+    uint[4] components;
+    for (uint i = 0; i < count; i++) components[i] = swizzle_component(place.swizzle, i);
+    TypeId element = self.types.get(self.types.flat(place.type)).element;
+    TypeId type = self.types.vector(element, count);
+    return self.emit({ .op = SHUFFLE, .type = type, .a = (uint)value, .b = (uint)value }, components[:count]);
+}
+
+fn void Lowerer.write(&self, Place* place, ValueId value) {
+    if (place.swizzle != 0) {
+        Place whole = *place;
+        whole.swizzle = 0;
+        TypeId element = self.types.get(self.types.flat(place.type)).element;
+        for (uint i = 0; i < swizzle_count(place.swizzle); i++) {
+            Place part = self.component_place(whole, swizzle_component(place.swizzle, i));
+            ValueId component = self.emit({ .op = EXTRACT, .type = element, .a = (uint)value, .b = i });
+            self.write(&part, component);
+        }
+        return;
+    }
+    switch (place.kind) {
+        case SLOT:
+            Inst store = { .op = STORE, .type = check::VOID_TYPE, .a = (uint)place.slot, .b = (uint)value };
+            self.emit(store, place.path[:place.path_count]);
+        case GPU:
+            self.fix_address(place);
+            Inst store = { .op = GPU_STORE, .type = check::VOID_TYPE, .a = (uint)place.address, .b = (uint)value };
+            store.c = place.align;
+            self.emit(store);
+        case VALUE:
+            unreachable("the checker accepted an assignment to a value");
+    }
+}

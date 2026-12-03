@@ -1,6 +1,7 @@
 module c3slc;
 import std::io, std::io::file, std::collections::list;
-import c3slc::driver @public, c3slc::syntax @public, c3slc::check @public;
+import c3slc::driver @public, c3slc::syntax @public, c3slc::check @public, c3slc::ir @public;
+import c3slc::spirv;
 
 const String VERSION = "0.1.0";
 
@@ -19,6 +20,8 @@ struct Compilation {
     List{SyntaxTree} trees;
     Checker checker;
     bool has_checker;
+    ir::Module program;
+    bool has_program;
     String failed_path;
 }
 
@@ -39,6 +42,7 @@ fn Compilation create_compilation(Allocator allocator) {
 <* Free everything that a compilation holds.
    @param [&inout] compilation : "A compilation from create_compilation." *>
 fn void destroy_compilation(Compilation* compilation) {
+    if (compilation.has_program) ir::destroy_module(&compilation.program);
     if (compilation.has_checker) check::destroy_checker(&compilation.checker);
     foreach (&tree : compilation.trees) syntax::destroy_syntax_tree(tree);
     compilation.trees.free();
@@ -125,6 +129,37 @@ fn void? check_modules(Compilation* compilation) {
         compilation.checker.check_program();
     };
     if (compilation.diagnostics.error_count > 0) return SOURCE_ERRORS~;
+}
+
+<* Lower the checked functions to the c3sl IR. `compilation.program` holds the result.
+   @param [&inout] compilation : "A compilation after check_modules, without errors." *>
+fn void lower_modules(Compilation* compilation) {
+    compilation.program = ir::lower_program(&compilation.checker, compilation.allocator);
+    compilation.has_program = true;
+}
+
+<* Write one SPIR-V file for each entry point: `<module>.<entry>.spv` in `output_dir`, where `<module>` is the
+   last part of the module name (architecture, section 8). When a write fails, `compilation.failed_path` names
+   the file.
+   @param [&inout] compilation : "A compilation after lower_modules."
+   @param output_dir : "The directory for the files. It must exist."
+   @return "Nothing, or the fault of the file write." *>
+fn void? write_spirv(Compilation* compilation, String output_dir) {
+    foreach (index, &function : compilation.program.functions) {
+        if (function.stage == NONE) continue;
+        @pool() {
+            String module_name = function.module_name;
+            sz? separator = module_name.rindex_of("::");
+            if (try separator) module_name = module_name[separator + 2..];
+            String path = string::tformat("%s/%s.%s.spv", output_dir, module_name, function.name);
+            uint[] words = spirv::write_entry_point(&compilation.program, (uint)index);
+            char[] bytes = ((char*)words.ptr)[:words.len * 4];
+            if (catch excuse = file::save(path, bytes)) {
+                compilation.failed_path = path.copy(compilation.allocator);
+                return excuse~;
+            }
+        };
+    }
 }
 
 <* Write one line for each file of the compilation: its module names, then its path.

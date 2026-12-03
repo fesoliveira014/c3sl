@@ -1,0 +1,218 @@
+module c3slc::ir;
+import std::collections::list;
+import c3slc::check @public;
+
+typedef ValueId = uint;
+typedef SlotId = uint;
+typedef BlockId = uint;
+typedef ItemId = uint;
+
+const ValueId NO_VALUE = (ValueId)0;
+const BlockId NO_BLOCK = (BlockId)0;
+const ItemId NO_ITEM = (ItemId)0;
+
+<* The instructions. `a`, `b`, `c`, and the argument list of an `Inst` mean:
+   CONSTANT: a = index into `Module.constants`. ZERO: no operands; the zero value of the type.
+   PARAM: a = parameter index. INPUT: a = parameter index of an entry point (the push block or a built-in).
+   LOAD: a = slot; args = path. STORE: a = slot, b = value; args = path; the type is void.
+   GPU_LOAD: a = address, b = alignment. GPU_STORE: a = address, b = value, c = alignment.
+   Binary operations: a, b. Comparisons: a, b; the type is bool. NEG, BIT_NOT, NOT, CONVERT, SPLAT: a.
+   EXTRACT: a = composite, b = constant index. EXTRACT_DYNAMIC: a = vector, b = index value.
+   SHUFFLE: a, b = vectors; args = component numbers, as in OpVectorShuffle. CONSTRUCT: args = parts.
+   CALL: a = function index; args = arguments. *>
+enum Op {
+    NONE,
+    CONSTANT,
+    ZERO,
+    PARAM,
+    INPUT,
+    LOAD,
+    STORE,
+    GPU_LOAD,
+    GPU_STORE,
+    ADD,
+    SUB,
+    MUL,
+    DIV,
+    REM,
+    BIT_AND,
+    BIT_OR,
+    BIT_XOR,
+    SHL,
+    SHR,
+    EQ,
+    NE,
+    LT,
+    LE,
+    GT,
+    GE,
+    NEG,
+    BIT_NOT,
+    NOT,
+    CONVERT,
+    SPLAT,
+    EXTRACT,
+    EXTRACT_DYNAMIC,
+    SHUFFLE,
+    CONSTRUCT,
+    CALL,
+}
+
+enum ItemKind {
+    INST,
+    IF,
+    LOOP,
+    BREAK,
+    CONTINUE,
+    RETURN,
+}
+
+struct Inst {
+    Op op;
+    TypeId type;
+    uint a;
+    uint b;
+    uint c;
+    uint args_start;
+    uint args_count;
+}
+
+<* One item of a block. INST: `value` is the instruction. IF: `value` is the condition, `first` the then
+   block, `second` the else block or NO_BLOCK. LOOP: `first` is the condition block and `value` its
+   condition, or NO_VALUE for a loop without one; `second` is the body; `third` is the continue block;
+   `back` is the condition at its end, or NO_VALUE. RETURN: `value` is the result or NO_VALUE. *>
+struct Item {
+    ItemKind kind;
+    ValueId value;
+    BlockId first;
+    BlockId second;
+    BlockId third;
+    ValueId back;
+    ItemId next;
+}
+
+struct Block {
+    ItemId first;
+    ItemId last;
+}
+
+struct Slot {
+    String name;
+    TypeId type;
+}
+
+struct Param {
+    String name;
+    TypeId type;
+    ParamRole role;
+    BuiltinValue builtin;
+}
+
+<* One function. Index 0 of `insts`, `items`, and `blocks` is unused, so 0 can mean "none". *>
+struct Function {
+    String name;
+    String module_name;
+    TypeId result;
+    Stage stage;
+    uint[3] local_size;
+    BlockId body;
+    List{Param} params;
+    List{Slot} slots;
+    List{Inst} insts;
+    List{uint} args;
+    List{Item} items;
+    List{Block} blocks;
+}
+
+<* The IR of a compilation. It uses the type table of the checker. Destroy it with destroy_module. *>
+struct Module {
+    Allocator allocator;
+    TypeTable* types;
+    List{ConstValue} constants;
+    List{Function} functions;
+}
+
+fn Module create_module(Allocator allocator, TypeTable* types) {
+    Module program = { .allocator = allocator, .types = types };
+    program.constants.init(allocator);
+    program.functions.init(allocator);
+    return program;
+}
+
+fn void destroy_module(Module* program) {
+    foreach (&function : program.functions) {
+        function.params.free();
+        function.slots.free();
+        function.insts.free();
+        function.args.free();
+        function.items.free();
+        function.blocks.free();
+    }
+    program.functions.free();
+    program.constants.free();
+}
+
+fn uint Module.add_function(&self, String name, String module_name, TypeId result) {
+    Function function = { .name = name, .module_name = module_name, .result = result };
+    function.params.init(self.allocator);
+    function.slots.init(self.allocator);
+    function.insts.init(self.allocator);
+    function.args.init(self.allocator);
+    function.items.init(self.allocator);
+    function.blocks.init(self.allocator);
+    function.insts.push({});
+    function.items.push({});
+    function.blocks.push({});
+    function.body = function.add_block();
+    self.functions.push(function);
+    return (uint)self.functions.len() - 1;
+}
+
+fn uint Module.add_constant(&self, ConstValue value) {
+    self.constants.push(value);
+    return (uint)self.constants.len() - 1;
+}
+
+fn Inst* Function.inst(&self, ValueId id) => self.insts.get_ref((sz)id);
+
+fn Item* Function.item(&self, ItemId id) => self.items.get_ref((sz)id);
+
+fn Block* Function.block(&self, BlockId id) => self.blocks.get_ref((sz)id);
+
+fn uint[] Function.args_of(&self, Inst* inst) => self.args.array_view()[inst.args_start:inst.args_count];
+
+fn TypeId Function.type_of(&self, ValueId id) => self.insts[(sz)id].type;
+
+fn BlockId Function.add_block(&self) {
+    self.blocks.push({});
+    return (BlockId)(self.blocks.len() - 1);
+}
+
+fn SlotId Function.add_slot(&self, String name, TypeId type) {
+    self.slots.push({ .name = name, .type = type });
+    return (SlotId)(self.slots.len() - 1);
+}
+
+fn ItemId Function.add_item(&self, BlockId block, Item item) {
+    self.items.push(item);
+    ItemId id = (ItemId)(self.items.len() - 1);
+    Block* target = self.block(block);
+    if (target.last == NO_ITEM) {
+        target.first = id;
+    } else {
+        self.item(target.last).next = id;
+    }
+    target.last = id;
+    return id;
+}
+
+<* Add an instruction at the end of `block`. *>
+fn ValueId Function.emit(&self, BlockId block, Inst inst, uint[] args = {}) {
+    inst.args_start = (uint)self.args.len();
+    inst.args_count = (uint)args.len;
+    foreach (arg : args) self.args.push(arg);
+    self.insts.push(inst);
+    ValueId value = (ValueId)(self.insts.len() - 1);
+    self.add_item(block, { .kind = INST, .value = value });
+    return value;
+}

@@ -1,0 +1,89 @@
+module c3slc_test;
+import std::io;
+import c3slc, c3slc::check @public, c3slc::ir @public, c3slc::spirv @public;
+
+<* Check `text` after CHECK_PREFIX, lower it, and return the IR as text. *>
+fn String lower_text(String text) {
+    Compilation compilation = check_text(string::tformat("%s%s", CHECK_PREFIX, text));
+    defer c3slc::destroy_compilation(&compilation);
+    assert_no_check_errors(&compilation);
+    c3slc::lower_modules(&compilation);
+    DString dump;
+    dump.tinit();
+    ir::write_module(&compilation.program, &dump)!!;
+    return dump.str_view();
+}
+
+<* The operands of the first instruction with the opcode `op` in a SPIR-V module, or an empty slice. *>
+fn uint[] find_instruction(uint[] words, ushort op) {
+    usz index = 5;
+    while (index < words.len) {
+        uint count = words[index] >> 16;
+        if ((ushort)(words[index] & 0xffff) == op) return words[index + 1:count - 1];
+        index += count;
+    }
+    return {};
+}
+
+fn void test_doubler_spirv() @test {
+    Compilation compilation = c3slc::create_compilation(mem);
+    defer c3slc::destroy_compilation(&compilation);
+    CompileOptions options = {
+        .inputs      = { "test/shaders/doubler.c3sl" },
+        .search_dirs = { "lib/c3sl.c3l", "test/shaders" },
+    };
+    c3slc::find_modules(&compilation, &options)!!;
+    c3slc::parse_modules(&compilation)!!;
+    c3slc::check_modules(&compilation)!!;
+    c3slc::lower_modules(&compilation);
+    uint entry = uint::max;
+    foreach (index, &function : compilation.program.functions) {
+        if (function.stage == COMPUTE) entry = (uint)index;
+    }
+    assert(entry != uint::max, "no entry point");
+    @pool() {
+        uint[] words = spirv::write_entry_point(&compilation.program, entry);
+        assert(words[0] == spirv::MAGIC && words[1] == spirv::VERSION_1_6);
+        uint[] entry_point = find_instruction(words, spirv::OP_ENTRY_POINT);
+        assert(entry_point.len >= 3 && entry_point[0] == spirv::EXECUTION_MODEL_GL_COMPUTE);
+        assert(entry_point[2] == ('c' | 'o' << 8 | 'm' << 16 | 'p' << 24), "the entry point name is not 'compute'");
+        uint[] mode = find_instruction(words, spirv::OP_EXECUTION_MODE);
+        assert(mode[1..] == { spirv::EXECUTION_MODE_LOCAL_SIZE, 64, 1, 1 });
+        uint[] load = find_instruction(words, spirv::OP_COPY_LOGICAL);
+        assert(load.len == 3, "the root record is not copied from its layout type");
+    };
+}
+
+fn void test_gpu_member_alignment() @test {
+    String dump = lower_text(`
+struct Record { ulong key; float a; float b; }
+fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {
+    GpuPtr{Record} records = { push.root.load().input.address };
+    records[id.x].b = 1.0f;
+    records[id.x].key = 2;
+}`);
+    assert(dump.contains("GPU_STORE") && dump.contains("align 4") && dump.contains("align 8"), "%s", dump);
+    assert(dump.contains("CONSTANT ulong 12"), "the offset of 'b' is not 12:\n%s", dump);
+}
+
+fn void test_default_argument_is_lowered() @test {
+    String dump = lower_text(`
+fn float scale(float x, float by = 2.0f) => x * by;
+fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {
+    float value = scale(1.0f);
+}`);
+    assert(dump.contains("CONSTANT float 2.0"), "%s", dump);
+    assert(dump.contains("CALL float scale (%"), "%s", dump);
+}
+
+fn void test_short_circuit_makes_a_region() @test {
+    String dump = lower_text(`
+fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {
+    DoublerRoot root = push.root.load();
+    if (id.x < root.count && root.input[id.x] > 0.0f) root.output[id.x] = 1.0f;
+}`);
+    sz? first_if = dump.index_of("if %");
+    sz? gpu_load = dump.index_of("GPU_LOAD float");
+    assert(@ok(first_if) && @ok(gpu_load), "%s", dump);
+    assert(first_if!! < gpu_load!!, "the load of the right operand is not inside the region:\n%s", dump);
+}

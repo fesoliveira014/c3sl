@@ -460,6 +460,11 @@ fn TypeId Checker.named_type(&self, Context context, TypeRef ref, SourceSpan spa
     }
     uint symbol = self.lookup(context, ref.name, false);
     if (symbol == NO_SYMBOL) return POISON_TYPE;
+    if (ref.args.count == 0 && context.generic != POISON_TYPE) {
+        DeclRef own = self.types.get(context.generic).decl;
+        DeclRef found = self.symbols[symbol].decl;
+        if (own.file == found.file && own.decl == found.decl) return context.generic;
+    }
     TypeId[8] args;
     uint arg_count = ref.args.count;
     if (arg_count > args.len) {

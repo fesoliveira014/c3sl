@@ -628,6 +628,7 @@ fn TypeId Checker.check_unary(&self, Context context, ExprId id, Expr expr) {
                 return POISON_TYPE;
             }
             TypeId result = self.types.is_vector(flat) ? flat : promote(flat);
+            if (self.is_distinct(type)) result = type;
             self.convert(context, expr.a, result);
             ConstValue* value = self.constant_of(context.file, expr.a);
             if (value) {
@@ -774,6 +775,48 @@ fn TypeId Checker.check_binary(&self, Context context, ExprId id, Expr expr) {
 
 fn bool is_bitwise(TokenKind op) => op == AMP || op == BAR || op == CARET;
 
+<* True for a typedef without `inline`. C3 keeps such a type apart from its backing type. *>
+fn bool Checker.is_distinct(&self, TypeId type) {
+    TypeInfo* info = self.types.get(type);
+    return info.kind == TYPEDEF && !info.is_inline;
+}
+
+<* The type of an arithmetic operation with a distinct typedef. Both operands have that type, or one is a
+   constant that fits its backing type; the result has the typedef type. This is the rule of `c3c` 0.8.6.
+   POISON_TYPE after an error. *>
+fn TypeId Checker.distinct_operands(&self, Context context, Expr expr, TypeId left, TypeId right) {
+    if (left == right) return left;
+    bool left_distinct = self.is_distinct(left);
+    TypeId distinct = left_distinct ? left : right;
+    ExprId other = left_distinct ? expr.b : expr.a;
+    TypeId other_type = left_distinct ? right : left;
+    if (self.fits_distinct(
+        context:  context,
+        id:       other,
+        type:     other_type,
+        distinct: distinct,
+    )) return distinct;
+    SyntaxTree* tree = self.tree(context.file);
+    self.error(
+        tree.span(expr.token), "'%s' %s '%s' is not possible: convert one value with a cast", self.types.name(left),
+        tree.text(expr.token), self.types.name(right));
+    return POISON_TYPE;
+}
+
+<* True when the expression `id` is a constant that converts to the backing type of the distinct typedef
+   `distinct`. Then it gets that typedef as its target. *>
+fn bool Checker.fits_distinct(&self, Context context, ExprId id, TypeId type, TypeId distinct) {
+    if (!self.constant_of(context.file, id) || self.is_distinct(type)) return false;
+    if (self.conversion(
+        file:   context.file,
+        id:     id,
+        from:   type,
+        target: self.types.flat(distinct),
+    ) != ALLOWED) return false;
+    self.facts(context.file, id).target = distinct;
+    return true;
+}
+
 fn TypeId Checker.check_arithmetic(&self, Context context, ExprId id, Expr expr, TypeId left, TypeId right) {
     SyntaxTree* tree = self.tree(context.file);
     SourceSpan span = tree.span(expr.token);
@@ -794,6 +837,14 @@ fn TypeId Checker.check_arithmetic(&self, Context context, ExprId id, Expr expr,
         result = left_vector ? left_flat : right_flat;
         ExprId scalar = left_vector ? expr.b : expr.a;
         if (!self.convert(context, scalar, self.types.get(result).element)) return POISON_TYPE;
+    } else if (self.is_distinct(left) || self.is_distinct(right)) {
+        result = self.distinct_operands(
+            context: context,
+            expr:    expr,
+            left:    left,
+            right:   right,
+        );
+        if (result == POISON_TYPE) return POISON_TYPE;
     } else if (left_flat == BOOL_TYPE && right_flat == BOOL_TYPE && is_bitwise(expr.op)) {
         result = BOOL_TYPE;
     } else {
@@ -807,7 +858,7 @@ fn TypeId Checker.check_arithmetic(&self, Context context, ExprId id, Expr expr,
         bool converted = self.convert(context, expr.a, result);
         if (!self.convert(context, expr.b, result) || !converted) return POISON_TYPE;
     }
-    TypeId scalar = self.types.scalar_of(result);
+    TypeId scalar = self.types.flat(self.types.scalar_of(self.types.flat(result)));
     if (is_bitwise(expr.op) && !self.types.is_integer(scalar) && scalar != BOOL_TYPE) {
         self.error(span, "'%s' needs integers, not '%s'", tree.text(expr.token), self.types.name(result));
         return POISON_TYPE;
@@ -841,6 +892,7 @@ fn TypeId Checker.check_shift(&self, Context context, ExprId id, Expr expr, Type
         return POISON_TYPE;
     }
     TypeId result = self.types.is_vector(left_flat) ? left_flat : promote(left_flat);
+    if (self.is_distinct(left)) result = left;
     self.convert(context, expr.a, result);
     ConstValue* amount = self.constant_of(context.file, expr.b);
     uint bits = self.types.bits(self.types.scalar_of(result));
@@ -878,6 +930,12 @@ fn TypeId Checker.check_comparison(&self, Context context, ExprId id, Expr expr,
                 return POISON_TYPE;
             }
             operand = left_flat;
+        case self.is_distinct(left) || self.is_distinct(right):
+            if (left != right) {
+                self.error(span, "'%s' and '%s' cannot be compared", self.types.name(left), self.types.name(right));
+                return POISON_TYPE;
+            }
+            operand = left;
         case self.types.is_numeric(left_flat) && self.types.is_numeric(right_flat):
             operand = self.max_type(left_flat, right_flat);
             bool converted = self.convert(context, expr.a, operand);
@@ -984,8 +1042,7 @@ fn TypeId Checker.check_assign(&self, Context context, ExprId id, Expr expr) {
     TypeId right = self.check_expr(context, expr.b);
     if (right == POISON_TYPE) return POISON_TYPE;
     TypeId flat = self.types.flat(left);
-    if (self.types.kind(left) == TYPEDEF && !self.types.get(left).is_inline) flat = left;
-    TypeId scalar = self.types.scalar_of(flat);
+    TypeId scalar = self.types.flat(self.types.scalar_of(flat));
     switch (expr.op) {
         case SHL_ASSIGN:
         case SHR_ASSIGN:
@@ -1007,6 +1064,18 @@ fn TypeId Checker.check_assign(&self, Context context, ExprId id, Expr expr) {
                 self.error(span, "'%s' needs a number, not '%s'", tree.text(expr.token), self.types.name(left));
                 return POISON_TYPE;
             }
+    }
+    if (self.is_distinct(left)) {
+        if (right == left || self.fits_distinct(
+            context:  context,
+            id:       expr.b,
+            type:     right,
+            distinct: left,
+        )) return left;
+        self.error(
+            self.expr_span(context.file, expr.b), "'%s' cannot implicitly be converted to '%s'; use a cast",
+            self.types.name(right), self.types.name(left));
+        return POISON_TYPE;
     }
     self.convert(context, expr.b, flat);
     return left;
@@ -1487,11 +1556,24 @@ fn bool Checker.check_args(&self, Context context, ExprId call, uint function, u
         }
     }
     foreach (index, &param : params) {
-        if (given[index] || param.default_value != syntax::NO_EXPR) continue;
-        self.error(call_span, "the argument for '%s' is missing", param.name);
-        ok = false;
+        if (given[index]) continue;
+        if (param.default_value == syntax::NO_EXPR) {
+            self.error(call_span, "the argument for '%s' is missing", param.name);
+            ok = false;
+            continue;
+        }
+        if (!self.check_default(function, first_param + (uint)index)) ok = false;
     }
     return ok;
+}
+
+<* Check the default value of a parameter in the context of its function. The lowering reads its facts. *>
+fn bool Checker.check_default(&self, uint function, uint param_index) {
+    FunctionInfo info = self.functions[function];
+    ParamInfo param = self.params[(sz)(info.params_start + param_index)];
+    Context context = self.decl_context(info.decl, info.instance);
+    if (catch self.check_constant(context, param.default_value, param.type)) return false;
+    return self.convert(context, param.default_value, param.type);
 }
 
 <* The symbol of a declaration, or NO_SYMBOL. *>

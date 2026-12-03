@@ -1,0 +1,93 @@
+# Bodies for code generation. Each one should be valid C3, so check_conformance.py compiles it with c3slc and
+# checks the SPIR-V with spirv-val. The template declares: root, u (uint), i (int), f (float), d (double),
+# c (char), l (long), fv (float[<3>]), and uv (uint[<3>]). Text before "@@" goes before the entry point.
+
+# Control flow
+for (uint k = 0; k < 4; k++) { if (k == 2) continue; if (k == 3) break; u += k; }
+while (u > 0) { u--; if (u == 5) break; }
+do { u++; if (u > 9) continue; u *= 2; } while (u < 100);
+for (;;) { u++; if (u > 10) break; }
+if (u > 2 && f < 3.0f) { u = 1; } else if (u == 0 || i < 0) { u = 2; } else { u = 3; }
+bool b = !(u > 2) && (i != 0 || f > 0); if (b) u = 4;
+uint x = u > 3 ? u * 2 : i > 0 ? 1u : 2u;
+uint x = u; while (x > 0) { x >>= 1; }
+for (uint a = 0; a < 3; a++) { for (uint b = 0; b < 3; b++) { if (b == a) break; u += b; } }
+if (u > 3) return; u = 1;
+if (u > 3) { return; } else { return; }
+
+# Functions
+fn uint twice(uint x) => x * 2; @@ u = twice(u);
+fn float scale(float x, float by = 2.0f) { return x * by; } @@ f = scale(f); f = scale(f, by: 3.0f);
+fn void bump(DoublerRoot r, uint index) { r.output[index] += 1.0f; } @@ bump(root, u);
+fn uint pick(uint a, uint b) { if (a > b) return a; return b; } @@ u = pick(u, 3);
+fn float[<3>] grow(float[<3>] v) => v * 2.0f; @@ fv = grow(fv);
+fn uint inner(uint x) => x + 1; fn uint outer(uint x) => inner(x) * inner(x + 1); @@ u = outer(u);
+
+# GPU memory
+root.output[u] += root.input[u + 1] * f;
+root.output[u]++;
+float x = push.root.load().input[0];
+root.output.store(3.0f);
+if (!root.input.address) return;
+f = u < root.count ? root.input[u] : 0.0f;
+struct Particle { float[<3>] position; float[<3>] velocity; uint flags; } @@ GpuPtr{Particle} p = { root.input.address }; p[u].position.y += 1.0f; p[u].velocity.xz = { 1.0f, 2.0f }; Particle q = p[u]; q.flags = 3; p[u + 1] = q;
+struct Cell { uint[4] counts; float weight; } @@ GpuPtr{Cell} cells = { root.input.address }; cells[u].counts[i] += 1; cells[0].counts[2] = 7; Cell one = cells[1]; cells[2] = one;
+
+# Locals: vectors, arrays, structs
+fv.zx = fv.xy; fv.y += 1; uv.x++;
+float[4] a; a[u % 4] = f; f = a[2];
+uint[3] k = { 1, 2, 3 }; u = k[u % 3];
+DoublerRoot copy = root; copy.count = 5; root = copy;
+float[<3>] v = { 1, 2, 3 }; f = v[u % 3];
+uv = uv.zyx;
+
+# Types
+char x = c; x += 1;
+ushort s = 5; s *= 2;
+ichar t = -1; int y = t;
+double x = d * 2; f = (float)x;
+l += i; ulong w = (ulong)l;
+int x = (int)f; uint y = (uint)-3; f = (float)u; bool b = (bool)u; u = (uint)b;
+float[<3>] z = (float[<3>])uv;
+if (uv == uv) u = 1; if (fv != fv) u = 2;
+i = -i; u = ~u; f = -f; fv = -fv;
+const uint K = 4; u = u * K;
+l <<= 2; u = u << i;
+float16 h = 1.5; f = h;
+
+# Distinct typedefs (c3c 0.8.6 keeps the typedef type in arithmetic with a constant)
+typedef Addr = ulong; typedef Meters = float; @@ Addr a = (Addr)u; Meters m = (Meters)f; Addr b = a + 4;
+typedef Addr = ulong; typedef Meters = float; @@ Addr a = (Addr)u; Meters m = (Meters)f; Addr b = 4 + a;
+typedef Addr = ulong; typedef Meters = float; @@ Addr a = (Addr)u; Meters m = (Meters)f; Addr b = a + u;
+typedef Addr = ulong; typedef Meters = float; @@ Addr a = (Addr)u; Meters m = (Meters)f; Addr b = a + (Addr)u;
+typedef Addr = ulong; typedef Meters = float; @@ Addr a = (Addr)u; Meters m = (Meters)f; Addr b = a * a;
+typedef Addr = ulong; typedef Meters = float; @@ Addr a = (Addr)u; Meters m = (Meters)f; ulong b = a + 4;
+typedef Addr = ulong; typedef Meters = float; @@ Addr a = (Addr)u; Meters m = (Meters)f; a += 4;
+typedef Addr = ulong; typedef Meters = float; @@ Addr a = (Addr)u; Meters m = (Meters)f; a += u;
+typedef Addr = ulong; typedef Meters = float; @@ Addr a = (Addr)u; Meters m = (Meters)f; a += a;
+typedef Addr = ulong; typedef Meters = float; @@ Addr a = (Addr)u; Meters m = (Meters)f; a++;
+typedef Addr = ulong; typedef Meters = float; @@ Addr a = (Addr)u; Meters m = (Meters)f; bool b = a > 4;
+typedef Addr = ulong; typedef Meters = float; @@ Addr a = (Addr)u; Meters m = (Meters)f; bool b = a > u;
+typedef Addr = ulong; typedef Meters = float; @@ Addr a = (Addr)u; Meters m = (Meters)f; bool b = a == a;
+typedef Addr = ulong; typedef Meters = float; @@ Addr a = (Addr)u; Meters m = (Meters)f; Addr b = -a;
+typedef Addr = ulong; typedef Meters = float; @@ Addr a = (Addr)u; Meters m = (Meters)f; Addr b = a << 2;
+typedef Addr = ulong; typedef Meters = float; @@ Addr a = (Addr)u; Meters m = (Meters)f; Addr b = a << u;
+typedef Addr = ulong; typedef Meters = float; @@ Addr a = (Addr)u; Meters m = (Meters)f; Addr b = a + l;
+typedef Addr = ulong; typedef Meters = float; @@ Addr a = (Addr)u; Meters m = (Meters)f; Addr b = a + c;
+typedef Addr = ulong; typedef Meters = float; @@ Addr a = (Addr)u; Meters m = (Meters)f; Addr b = a + 1000000000000;
+typedef Addr = ulong; typedef Meters = float; @@ Addr a = (Addr)u; Meters m = (Meters)f; Addr b = a + -1;
+typedef Addr = ulong; typedef Meters = float; @@ Addr a = (Addr)u; Meters m = (Meters)f; Addr b = a / 2;
+typedef Addr = ulong; typedef Meters = float; @@ Addr a = (Addr)u; Meters m = (Meters)f; Addr b = a & 3;
+typedef Addr = ulong; typedef Meters = float; @@ Addr a = (Addr)u; Meters m = (Meters)f; Addr b = ~a;
+typedef Addr = ulong; typedef Meters = float; @@ Addr a = (Addr)u; Meters m = (Meters)f; Addr b = a + 1.5;
+typedef Addr = ulong; typedef Meters = float; @@ Addr a = (Addr)u; Meters m = (Meters)f; Addr b = 1;
+typedef Addr = ulong; typedef Meters = float; @@ Addr a = (Addr)u; Meters m = (Meters)f; m *= 2;
+typedef Addr = ulong; typedef Meters = float; @@ Addr a = (Addr)u; Meters m = (Meters)f; m = m * 2.5;
+typedef Addr = ulong; typedef Meters = float; @@ Addr a = (Addr)u; Meters m = (Meters)f; m += f;
+typedef Addr = ulong; typedef Meters = float; @@ Addr a = (Addr)u; Meters m = (Meters)f; float g = m * 2;
+typedef Addr = ulong; typedef Meters = float; @@ Addr a = (Addr)u; Meters m = (Meters)f; Meters n = m * 2.0;
+typedef Addr = ulong; typedef Meters = float; @@ Addr a = (Addr)u; Meters m = (Meters)f; f = (float)(m * 2);
+
+# A generic method that names its own type
+GpuPtr{float} later = root.output.offset(u); later[0] = 2.0f;
+GpuPtr{float} raw = { root.output.address + 4 }; raw[u] = f;
