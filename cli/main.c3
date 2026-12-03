@@ -12,6 +12,7 @@ Options:
   -I <dir>         Search <dir> and its subdirectories for imported modules.
   --list-modules   List the files that the input files import, directly or not.
   --dump-tokens    Write the tokens of each input file.
+  --dump-tree      Write the syntax tree of each input file.
   --version        Write the version and stop.
   -h, --help       Write this text and stop.`;
 
@@ -19,6 +20,7 @@ enum Mode {
     COMPILE,
     LIST_MODULES,
     DUMP_TOKENS,
+    DUMP_TREE,
     VERSION,
     HELP,
 }
@@ -77,6 +79,8 @@ fn void? parse_arguments(String[] args, Arguments* arguments) {
                 arguments.mode = LIST_MODULES;
             case arg == "--dump-tokens":
                 arguments.mode = DUMP_TOKENS;
+            case arg == "--dump-tree":
+                arguments.mode = DUMP_TREE;
             case arg == "--version":
                 arguments.mode = VERSION;
             case arg == "-h" || arg == "--help":
@@ -94,9 +98,13 @@ fn int run(Arguments* arguments) {
     Compilation compilation = c3slc::create_compilation(mem);
     defer c3slc::destroy_compilation(&compilation);
     fault failure;
-    if (arguments.mode == DUMP_TOKENS) {
+    if (arguments.mode == DUMP_TOKENS || arguments.mode == DUMP_TREE) {
         foreach (input : arguments.inputs) {
-            failure = @catch(c3slc::write_tokens(&compilation, input, io::stdout()));
+            if (arguments.mode == DUMP_TOKENS) {
+                failure = @catch(c3slc::write_tokens(&compilation, input, io::stdout()));
+            } else {
+                failure = @catch(c3slc::write_tree(&compilation, input, io::stdout()));
+            }
             if (failure) break;
         }
     } else {
@@ -109,8 +117,11 @@ fn int run(Arguments* arguments) {
             if (arguments.mode == LIST_MODULES) {
                 failure = @catch(c3slc::write_modules(&compilation, io::stdout()));
             } else {
-                io::eprintfn("c3slc: the compiler resolves modules, but it does not parse them or write SPIR-V yet");
-                return EXIT_FAILURE;
+                failure = @catch(c3slc::parse_modules(&compilation));
+                if (!failure) {
+                    io::eprintfn("c3slc: the compiler parses modules, but it does not check them or write SPIR-V yet");
+                    return EXIT_FAILURE;
+                }
             }
         }
     }

@@ -234,7 +234,10 @@ flowchart TD
    supports. A top-level declaration that c3sl does not support (for example a
    function that returns an optional) is kept as a *host-only* symbol and its
    body is skipped. This lets a shader import a real library interface such as
-   `gpu.c3i`.
+   `gpu.c3i`. The parser reads function bodies only in `.c3sl` files. A body
+   in a shared `.c3` file is parsed when a shader calls the function, so an
+   unused host function there can use any C3 feature. `c3slc --dump-tree`
+   writes the tree of one file.
 3. **Check.** This stage resolves names, checks types with the C3 conversion
    rules, evaluates constants, makes each generic instance, and reads the
    attributes. It then checks each entry point against its stage, computes the

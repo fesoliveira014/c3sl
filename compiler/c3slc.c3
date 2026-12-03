@@ -16,6 +16,7 @@ struct Compilation {
     SourceMap sources;
     DiagnosticList diagnostics;
     List{SourceId} files;
+    List{SyntaxTree} trees;
     String failed_path;
 }
 
@@ -29,12 +30,15 @@ fn Compilation create_compilation(Allocator allocator) {
         .diagnostics = create_diagnostic_list(allocator),
     };
     compilation.files.init(allocator);
+    compilation.trees.init(allocator);
     return compilation;
 }
 
 <* Free everything that a compilation holds.
    @param [&inout] compilation : "A compilation from create_compilation." *>
 fn void destroy_compilation(Compilation* compilation) {
+    foreach (&tree : compilation.trees) syntax::destroy_syntax_tree(tree);
+    compilation.trees.free();
     compilation.files.free();
     destroy_diagnostic_list(&compilation.diagnostics);
     destroy_source_map(&compilation.sources);
@@ -70,6 +74,25 @@ fn void? find_modules(Compilation* compilation, CompileOptions* options) {
         search_dirs: options.search_dirs,
         files:       &compilation.files,
     )!;
+    if (compilation.diagnostics.error_count > 0) return SOURCE_ERRORS~;
+}
+
+<* Parse every file of the compilation. `compilation.trees` gets one tree for each file, in the same order.
+   The parser reads function bodies only in `.c3sl` files. A body in a `.c3` file is parsed when a shader
+   calls the function.
+   @param [&inout] compilation : "A compilation after find_modules."
+   @return "Nothing; SOURCE_ERRORS when a file has syntax errors." *>
+fn void? parse_modules(Compilation* compilation) {
+    foreach (source : compilation.files) {
+        String path = source_file(&compilation.sources, source).path;
+        compilation.trees.push(syntax::parse_source(
+            allocator:    compilation.allocator,
+            sources:      &compilation.sources,
+            source:       source,
+            diagnostics:  &compilation.diagnostics,
+            parse_bodies: path.ends_with(".c3sl"),
+        ));
+    }
     if (compilation.diagnostics.error_count > 0) return SOURCE_ERRORS~;
 }
 
@@ -121,6 +144,34 @@ fn void? write_tokens(Compilation* compilation, String path, OutStream out) {
             SourcePosition position = position_of(&compilation.sources, source, token.offset);
             io::fprintfn(out, "%d:%d %s %s", position.line, position.column, token.kind, tokens.text_of(token))!;
         }
+    };
+    if (compilation.diagnostics.error_count > 0) return SOURCE_ERRORS~;
+}
+
+<* Load one file, parse it, and write its syntax tree: one line for each module section, import, and declaration.
+   The parser reads function bodies only in a `.c3sl` file.
+   @param [&inout] compilation : "The compilation that receives the file and its syntax errors."
+   @param path : "Path of the file."
+   @param out : "The stream that receives the text."
+   @return "Nothing; SOURCE_ERRORS when the file has errors, or the fault of the file read or of the stream." *>
+fn void? write_tree(Compilation* compilation, String path, OutStream out) {
+    SourceId? source = load_source(&compilation.sources, path);
+    if (catch excuse = source) {
+        compilation.failed_path = path;
+        return excuse~;
+    }
+    @pool() {
+        SyntaxTree tree = syntax::parse_source(
+            allocator:    tmem,
+            sources:      &compilation.sources,
+            source:       source,
+            diagnostics:  &compilation.diagnostics,
+            parse_bodies: path.ends_with(".c3sl"),
+        );
+        DString text;
+        text.init(tmem);
+        tree.print_tree(&text);
+        io::fprint(out, text.str_view())!;
     };
     if (compilation.diagnostics.error_count > 0) return SOURCE_ERRORS~;
 }

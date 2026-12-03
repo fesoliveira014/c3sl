@@ -89,6 +89,7 @@ enum TokenKind {
     TYPEID,
     UINT,
     UINT128,
+    ULONG,
     UNTYPEDLIST,
     UPTR,
     USHORT,
@@ -220,7 +221,7 @@ const Spelling[*] KEYWORDS = {
     { "double", DOUBLE }, { "fault", FAULT }, { "float", FLOAT }, { "float16", FLOAT16 },
     { "float128", FLOAT128 }, { "ichar", ICHAR }, { "int", INT }, { "int128", INT128 },
     { "iptr", IPTR }, { "long", LONG }, { "short", SHORT }, { "sz", SZ },
-    { "typeid", TYPEID }, { "uint", UINT }, { "uint128", UINT128 }, { "untypedlist", UNTYPEDLIST },
+    { "typeid", TYPEID }, { "uint", UINT }, { "uint128", UINT128 }, { "ulong", ULONG }, { "untypedlist", UNTYPEDLIST },
     { "uptr", UPTR }, { "ushort", USHORT }, { "usz", USZ }, { "void", VOID },
 };
 

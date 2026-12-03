@@ -10,8 +10,8 @@ is [`gpu.c3l`](https://github.com/fesoliveira014/gpu.c3l). The project targets
 
 ## Status
 
-The support library, the lexer, the module search, and the `c3slc` command
-line exist. The parser, the checker, and code generation do not exist yet.
+The support library, the lexer, the module search, the parser, and the `c3slc`
+command line exist. The checker and code generation do not exist yet.
 These documents are the source of truth:
 
 - [docs/architecture.md](docs/architecture.md): the parts of the system, the
@@ -100,11 +100,12 @@ python3 scripts/check_shaders.py    # every test shader passes the C3 type check
 `scripts/check_shaders.py` copies each `.c3sl` file to a temporary `.c3`
 file before it runs `c3c compile -C -D C3SL`.
 
-The program reads modules but does not compile them yet:
+The program reads and parses modules but does not compile them yet:
 
 ```sh
 build/c3slc --list-modules -I lib/c3sl.c3l -I test/shaders test/shaders/sprites.c3sl
 build/c3slc --dump-tokens test/shaders/sprites.c3sl
+build/c3slc --dump-tree test/shaders/sprites.c3sl
 ```
 
 To validate SPIR-V for Vulkan 1.3 with the scalar block layout:

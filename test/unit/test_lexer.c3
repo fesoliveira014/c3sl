@@ -9,8 +9,8 @@ fn void test_identifier_classes() @test {
 }
 
 fn void test_keywords_and_contextual_words() @test {
-    expect_kinds("fn struct uint tlocal constset attrmacro $if $Typeof excuse", {
-        FN, STRUCT, UINT, TLOCAL, CONSTSET, ATTRMACRO, CT_IF, CT_TYPEOF, IDENT,
+    expect_kinds("fn struct uint ulong tlocal constset attrmacro $if $Typeof excuse", {
+        FN, STRUCT, UINT, ULONG, TLOCAL, CONSTSET, ATTRMACRO, CT_IF, CT_TYPEOF, IDENT,
     });
 }
 

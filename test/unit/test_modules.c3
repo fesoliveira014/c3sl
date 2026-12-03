@@ -62,3 +62,27 @@ fn void test_missing_search_dir_rejected() @test {
     assert(@catch(c3slc::find_modules(&compilation, &options)) == c3slc::SEARCH_DIR_NOT_FOUND);
     assert(compilation.failed_path.ends_with("no_such_dir"));
 }
+
+fn void test_parse_modules_makes_one_tree_for_each_file() @test {
+    Compilation compilation = c3slc::create_compilation(mem);
+    defer c3slc::destroy_compilation(&compilation);
+    CompileOptions options = {
+        .inputs      = { MODULE_DATA +++ "/app/main.c3sl" },
+        .search_dirs = { MODULE_DATA +++ "/shared" },
+    };
+    c3slc::find_modules(&compilation, &options)!!;
+    c3slc::parse_modules(&compilation)!!;
+    assert(compilation.trees.len() == compilation.files.len());
+    assert(compilation.trees[0].modules.len() == 1);
+}
+
+fn void test_parse_modules_reports_syntax_errors() @test {
+    Compilation compilation = c3slc::create_compilation(mem);
+    defer c3slc::destroy_compilation(&compilation);
+    CompileOptions options = { .inputs = { "test/data/syntax/bad_body.c3sl" } };
+    c3slc::find_modules(&compilation, &options)!!;
+    assert(@catch(c3slc::parse_modules(&compilation)) == c3slc::SOURCE_ERRORS);
+    Diagnostic diagnostic = compilation.diagnostics.items[0];
+    SourcePosition position = c3slc::position_of(&compilation.sources, diagnostic.span.source, diagnostic.span.offset);
+    assert(position.line == 5 && position.column == 5, "the error is at %d:%d", position.line, position.column);
+}
