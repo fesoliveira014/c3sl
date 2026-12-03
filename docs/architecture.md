@@ -296,6 +296,14 @@ decisions, so the SPIR-V writer does not see them:
   becomes an `if` region that writes a slot.
 - A local without an initializer starts at zero, as in C3.
 - Implicit conversions are explicit instructions.
+- A module variable is a *global* of the IR module. `GLOBAL_LOAD` and
+  `GLOBAL_STORE` read and write it, with a path as for a slot.
+- An atomic operation on GPU memory is `GPU_ATOMIC`, and on a workgroup
+  variable it is `GLOBAL_ATOMIC`. On memory that one invocation sees, it is a
+  plain read and write. A barrier is `BARRIER`.
+- A local pointer is resolved to its target. A function with a pointer
+  parameter has one copy for each form of target (see "Module variables and
+  local pointers").
 
 `c3slc --dump-ir` writes the IR of each function.
 
@@ -342,10 +350,22 @@ target. I checked these facts with `spirv-val` for Vulkan 1.3:
   another initializer.
 
 So `c3slc` compiles a function with a pointer parameter one time for each
-form of target that its callers pass. For a part of a variable, the copy
-names the variable and receives the index values as plain arguments. For
-memory that only one invocation can see, an atomic operation becomes a load
-and a store.
+form of target that its callers pass. A form is the kind of memory, the type
+of the target, the variable, and the path of indexes and members to the
+target. A constant index is part of the form; an index that is computed at
+run time is not. Each copy receives its targets as follows:
+
+| Target | What the copy receives |
+|---|---|
+| GPU memory | The address, as a `ulong`. The copy reads and writes through it as through a `GpuPtr`. |
+| A module variable | Nothing for the variable: the copy names it. The computed indexes are plain arguments. |
+| A local variable or a parameter | A pointer to the whole variable, and the computed indexes as plain arguments. |
+
+A pointer variable in a function body is resolved in the same way. It has no
+memory of its own: each use of it reads or writes its target. In the IR, a
+copy is a separate function. A parameter that receives a whole variable is
+marked "by pointer". For memory that only one invocation can see, an atomic
+operation becomes a load and a store.
 
 ### Stage table
 
@@ -660,7 +680,9 @@ when it has code.
   the entry point, for a case that needs its own declarations. When both
   compilers accept a case, the script also compiles it with `c3slc` and runs
   `spirv-val` on each SPIR-V file. `codegen_bodies.txt` holds the cases that
-  exist for code generation.
+  exist for code generation, `memory_bodies.txt` the cases for module
+  variables, atomic operations, and barriers, and `pointer_bodies.txt` the
+  cases for local pointers.
 - **Shared memory.** A test shader with a workgroup variable, an atomic
   operation, and a barrier runs with more than one workgroup. The result must
   match the result that the host computes.

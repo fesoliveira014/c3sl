@@ -106,12 +106,21 @@ fn ConstValue? Checker.check_constant(&self, Context context, ExprId id, TypeId 
 fn TypeId Checker.check_expr(&self, Context context, ExprId id, TypeId expected = POISON_TYPE) {
     *self.facts(context.file, id) = {};
     Expr expr = *self.tree(context.file).expr(id);
+    bool pointer_allowed = self.current.pointer_allowed;
+    self.current.pointer_allowed = false;
+    self.current.pointer_here = pointer_allowed;
     TypeId type = self.check_expr_kind(
         context:  context,
         id:       id,
         expr:     expr,
         expected: expected,
     );
+    if (type != POISON_TYPE && self.types.kind(type) == POINTER && !pointer_allowed) {
+        self.error(
+            self.expr_span(context.file, id), "a local pointer can be used only with '*' or '.', as the value of "
+            "a pointer variable, or as an argument (language, section 4.5)");
+        return POISON_TYPE;
+    }
     ExprFacts* facts = self.facts(context.file, id);
     facts.type = type;
     facts.target = type;
@@ -153,6 +162,7 @@ fn TypeId Checker.check_expr_kind(&self, Context context, ExprId id, Expr expr, 
             facts.constant = self.add_constant(bool_value(tree.token(expr.token).kind == TRUE));
             return BOOL_TYPE;
         case PAREN:
+            self.current.pointer_allowed = self.current.pointer_here;
             TypeId type = self.check_expr(context, expr.a, expected);
             ExprFacts inner = *self.facts(context.file, expr.a);
             facts = self.facts(context.file, id);
@@ -246,7 +256,7 @@ fn TypeId Checker.check_name(&self, Context context, ExprId id, Expr expr, TypeI
             ExprFacts* facts = self.facts(context.file, id);
             facts.ref = LOCAL;
             facts.index = local;
-            facts.assignable = !info.is_const;
+            facts.assignable = !info.is_const && self.types.kind(info.type) != POINTER;
             facts.constant = info.constant;
             return info.type;
         }
@@ -679,9 +689,25 @@ fn TypeId Checker.check_unary(&self, Context context, ExprId id, Expr expr, Type
             }
             return result;
         case AMP:
+            TypeId type = self.check_expr(context, expr.a);
+            if (type == POISON_TYPE) return POISON_TYPE;
+            if (!self.is_addressable(context.file, expr.a)) {
+                self.error(
+                    self.expr_span(context.file, expr.a),
+                    "'&' needs a variable, an element, a member, or one component that can be changed");
+                return POISON_TYPE;
+            }
+            return self.types.pointer(type);
         case STAR:
-            self.error(span, "local pointers are not supported yet");
-            return POISON_TYPE;
+            self.current.pointer_allowed = true;
+            TypeId type = self.check_expr(context, expr.a);
+            if (type == POISON_TYPE) return POISON_TYPE;
+            if (self.types.kind(type) != POINTER) {
+                self.error(span, "'*' needs a local pointer, not '%s'", self.types.name(type));
+                return POISON_TYPE;
+            }
+            self.facts(context.file, id).assignable = true;
+            return self.types.get(type).element;
         default:
             self.error(span, "c3sl does not support the operator '%s'", tree.text(expr.token));
             return POISON_TYPE;
@@ -722,7 +748,9 @@ fn bool Checker.require_assignable(&self, Context context, ExprId id) {
     ExprFacts* facts = self.facts(context.file, id);
     if (facts.assignable) return true;
     SourceSpan span = self.expr_span(context.file, id);
-    if (facts.ref == LOCAL) {
+    if (facts.ref == LOCAL && self.types.kind(facts.type) == POINTER) {
+        self.error(span, "the local pointer '%s' cannot get another target", self.locals[facts.index].name);
+    } else if (facts.ref == LOCAL) {
         self.error(span, "'%s' is a constant; it cannot change", self.locals[facts.index].name);
     } else {
         self.error(span, "this expression cannot be assigned to");
@@ -1102,6 +1130,7 @@ fn void Checker.fold_binary(&self, Context context, ExprId id, Expr expr, TypeId
 fn TypeId Checker.check_assign(&self, Context context, ExprId id, Expr expr) {
     SyntaxTree* tree = self.tree(context.file);
     SourceSpan span = tree.span(expr.token);
+    self.current.pointer_allowed = true;
     TypeId left = self.check_expr(context, expr.a);
     if (left == POISON_TYPE) {
         self.check_expr(context, expr.b);
@@ -1252,9 +1281,14 @@ fn TypeId Checker.check_member(&self, Context context, ExprId id, Expr expr) {
                 return POISON_TYPE;
         }
     }
+    self.current.pointer_allowed = true;
     TypeId base = self.check_expr(context, expr.a);
     if (base == POISON_TYPE) return POISON_TYPE;
     ExprFacts base_facts = *self.facts(context.file, expr.a);
+    if (self.types.kind(base) == POINTER) {
+        base = self.types.get(base).element;
+        base_facts.assignable = true;
+    }
     TypeInfo* info = self.types.get(base);
     switch (info.kind) {
         case STRUCT:
@@ -1627,6 +1661,7 @@ fn bool Checker.check_args(&self, Context context, ExprId call, uint function, u
     }
     bool ok = true;
     bool named_seen = false;
+    usz last_named = 0;
     foreach (position, arg : args) {
         Expr item = *tree.expr((ExprId)arg);
         SourceSpan span = tree.span(item.token);
@@ -1650,6 +1685,11 @@ fn bool Checker.check_args(&self, Context context, ExprId call, uint function, u
                 ok = false;
                 continue;
             }
+            if (named_seen && param < last_named) {
+                self.error(span, "named arguments must be in the order of the parameters, as in C3");
+                ok = false;
+            }
+            last_named = param;
             value = item.a;
             *self.facts(context.file, (ExprId)arg) = { .index = (uint)param };
         } else if (named_seen) {
@@ -1667,6 +1707,7 @@ fn bool Checker.check_args(&self, Context context, ExprId call, uint function, u
             ok = false;
         }
         given[param] = true;
+        self.current.pointer_allowed = self.types.kind(params[param].type) == POINTER;
         TypeId type = self.check_expr(context, value, params[param].type);
         if (type == POISON_TYPE || !self.convert(context, value, params[param].type)) ok = false;
         if (item.kind == NAMED_ARG) {

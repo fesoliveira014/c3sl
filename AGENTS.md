@@ -12,10 +12,8 @@ is [`gpu.c3l`](https://github.com/fesoliveira014/gpu.c3l). The project targets
 
 The support library, the lexer, the module search, the parser, and the `c3slc`
 command line exist. The checker, the c3sl IR, and the SPIR-V writer exist
-for compute shaders, with module variables, atomic operations, and barriers.
-A local pointer exists only as `&place`, the target of an atomic operation;
-pointer variables and pointer parameters do not exist yet. The generated C3
-binding does not exist yet.
+for compute shaders, with module variables, local pointers, atomic
+operations, and barriers. The generated C3 binding does not exist yet.
 These documents are the source of truth:
 
 - [docs/architecture.md](docs/architecture.md): the parts of the system, the

@@ -28,11 +28,36 @@ struct Place {
     uint swizzle;
 }
 
+<* The form of the target of a pointer parameter, which selects one copy of the function (architecture,
+   section 5). `type` is the type of the target. SLOT: a part of a slot of the caller with the type `root`.
+   GLOBAL: a part of the module variable `global`. GPU: GPU memory with the alignment `align`. `steps` holds
+   each index of the path that is a constant, or -1 for an index that the caller passes as a value. *>
+struct PointerForm {
+    PlaceKind kind;
+    TypeId type;
+    TypeId root;
+    uint global;
+    uint align;
+    uint path_count;
+    long[MAX_PATH] steps;
+}
+
+<* One copy of a function with pointer parameters: the checker function, the IR function, and its forms. *>
+struct Specialization {
+    uint function;
+    uint target;
+    uint forms_start;
+    uint forms_count;
+}
+
 struct Lowerer {
     Checker* checker;
     TypeTable* types;
     Module* program;
     List{uint} function_map;
+    List{PointerForm} forms;
+    List{Specialization} specializations;
+    List{Place} pointers;
     uint function;
     uint file;
     FunctionInfo info;
@@ -60,9 +85,12 @@ fn Module lower_program(Checker* checker, Allocator allocator) {
             });
         }
         lowerer.function_map.tinit();
+        lowerer.forms.tinit();
+        lowerer.specializations.tinit();
+        lowerer.pointers.tinit();
         foreach (&info : checker.functions) {
             uint mapped = 0;
-            if (info.checked) {
+            if (info.checked && !lowerer.has_pointer_params(info)) {
                 Symbol symbol = checker.symbols[info.symbol];
                 mapped = program.add_function(symbol.name, checker.modules[symbol.module_id].name, info.result) + 1;
             }
@@ -70,7 +98,11 @@ fn Module lower_program(Checker* checker, Allocator allocator) {
         }
         for (sz index = 0; index < lowerer.function_map.len(); index++) {
             uint mapped = lowerer.function_map[index];
-            if (mapped != 0) lowerer.lower_function((uint)index, mapped - 1);
+            if (mapped != 0) lowerer.lower_function((uint)index, mapped - 1, 0);
+        }
+        for (sz index = 0; index < lowerer.specializations.len(); index++) {
+            Specialization copy = lowerer.specializations[index];
+            lowerer.lower_function(copy.function, copy.target, copy.forms_start);
         }
     };
     return program;
@@ -86,7 +118,15 @@ fn ValueId Lowerer.emit(&self, Inst inst, uint[] args = {}) => self.current().em
 
 fn ItemId Lowerer.add_item(&self, Item item) => self.current().add_item(self.block, item);
 
-fn void Lowerer.lower_function(&self, uint function, uint target) {
+fn bool Lowerer.has_pointer_params(&self, FunctionInfo* info) {
+    foreach (&param : self.checker.params.array_view()[info.params_start:info.params_count]) {
+        if (self.types.kind(param.type) == POINTER) return true;
+    }
+    return false;
+}
+
+<* Lower a function. `forms_start` is the index in `forms` of the form of its first pointer parameter. *>
+fn void Lowerer.lower_function(&self, uint function, uint target, uint forms_start) {
     self.info = self.checker.functions[function];
     self.function = target;
     self.file = self.info.decl.file;
@@ -95,17 +135,32 @@ fn void Lowerer.lower_function(&self, uint function, uint target) {
     ir.local_size = self.info.local_size;
     self.block = ir.body;
     self.terminated = false;
+    self.pointers.clear();
     for (uint i = 0; i < self.info.locals_count; i++) {
         LocalInfo local = self.checker.locals[(sz)(self.info.locals_start + i)];
         ir.add_slot(local.name, local.type);
+        self.pointers.push({});
     }
     uint local = 0;
+    uint form = forms_start;
     for (uint i = 0; i < self.info.params_count; i++) {
         ParamInfo param = self.checker.params[(sz)(self.info.params_start + i)];
-        ir.params.push({ .name = param.name, .type = param.type, .role = param.role, .builtin = param.builtin });
+        if (self.types.kind(param.type) == POINTER) {
+            self.pointers.set(local, self.bind_pointer(self.forms[form], param.name));
+            form++;
+            local++;
+            continue;
+        }
+        uint index = (uint)self.current().params.len();
+        self.current().params.push({
+            .name    = param.name,
+            .type    = param.type,
+            .role    = param.role,
+            .builtin = param.builtin,
+        });
         if (param.name.len == 0) continue;
         Op op = self.info.stage == NONE ? Op.PARAM : Op.INPUT;
-        ValueId value = self.emit({ .op = op, .type = param.type, .a = i });
+        ValueId value = self.emit({ .op = op, .type = param.type, .a = index });
         self.store_slot((SlotId)local, value);
         local++;
     }
@@ -263,6 +318,12 @@ fn void Lowerer.lower_local(&self, StmtId id, Stmt stmt) {
     for (uint i = 0; i < count; i++) {
         SlotId slot = (SlotId)(first + i);
         TypeId type = self.current().slots[(sz)slot].type;
+        if (self.types.kind(type) == POINTER) {
+            Place target = self.place(stmt.a);
+            self.fix_address(&target);
+            self.pointers.set((sz)slot, target);
+            continue;
+        }
         ValueId value = i == 0 && stmt.a != syntax::NO_EXPR ? self.lower_expr(stmt.a) : self.zero(type);
         self.store_slot(slot, value);
     }
@@ -370,6 +431,9 @@ fn ValueId Lowerer.lower_unary(&self, ExprId id, Expr expr, ExprFacts facts) {
             return self.increment(expr.a, expr.op, true);
         case BANG:
             return self.emit({ .op = NOT, .type = check::BOOL_TYPE, .a = (uint)self.condition(expr.a) });
+        case STAR:
+            Place place = self.place(id);
+            return self.read(&place);
         case MINUS:
             return self.emit({ .op = NEG, .type = facts.type, .a = (uint)self.lower_expr(expr.a) });
         case TILDE:
@@ -553,14 +617,7 @@ fn ValueId Lowerer.lower_call(&self, ExprId id, Expr expr, ExprFacts facts) {
    instruction. Other memory is visible to one invocation only, so a plain read and write give the same
    result; Vulkan does not accept an atomic instruction there. *>
 fn ValueId Lowerer.lower_atomic(&self, uint[] args, AtomicKind kind, TypeId result) {
-    SyntaxTree* tree = self.tree();
-    ExprId target = (ExprId)args[0];
-    if (kind != LOAD && kind != STORE) {
-        Expr* expr = tree.expr(target);
-        while (expr.kind == PAREN) expr = tree.expr(expr.a);
-        target = expr.a;
-    }
-    Place place = self.place(target);
+    Place place = self.place((ExprId)args[0]);
     self.fix_address(&place);
     uint count = kind == COMPARE_EXCHANGE ? 2 : kind == LOAD ? 0 : 1;
     uint[2] values;
@@ -649,13 +706,23 @@ fn ValueId Lowerer.lower_function_call(&self, Expr expr, ExprFacts facts) {
     FunctionInfo callee = self.checker.functions[facts.function];
     List{uint} values;
     values.tinit();
-    for (uint i = 0; i < callee.params_count; i++) values.push((uint)NO_VALUE);
+    List{Place} places;
+    places.tinit();
+    for (uint i = 0; i < callee.params_count; i++) {
+        values.push((uint)NO_VALUE);
+        places.push({});
+    }
     foreach (position, arg : tree.ids(expr.list)) {
         Expr item = *tree.expr((ExprId)arg);
-        if (item.kind == NAMED_ARG) {
-            values.set(self.facts((ExprId)arg).index, (uint)self.lower_expr(item.a));
+        sz param = item.kind == NAMED_ARG ? (sz)self.facts((ExprId)arg).index : (sz)position;
+        ExprId value = item.kind == NAMED_ARG ? item.a : (ExprId)arg;
+        if (self.types.kind(self.checker.params[(sz)callee.params_start + param].type) == POINTER) {
+            Place target = self.place(value);
+            self.fix_address(&target);
+            places.set(param, target);
+            values.set(param, 1);
         } else {
-            values.set(position, (uint)self.lower_expr((ExprId)arg));
+            values.set(param, (uint)self.lower_expr(value));
         }
     }
     for (uint i = 0; i < callee.params_count; i++) {
@@ -666,8 +733,116 @@ fn ValueId Lowerer.lower_function_call(&self, Expr expr, ExprFacts facts) {
         values.set(i, (uint)self.lower_expr(param.default_value));
         self.file = saved;
     }
-    uint target = self.function_map[(sz)facts.function] - 1;
-    return self.emit({ .op = CALL, .type = callee.result, .a = target }, values.array_view());
+    if (!self.has_pointer_params(&callee)) {
+        uint target = self.function_map[(sz)facts.function] - 1;
+        return self.emit({ .op = CALL, .type = callee.result, .a = target }, values.array_view());
+    }
+    List{uint} args;
+    args.tinit();
+    List{PointerForm} forms;
+    forms.tinit();
+    for (uint i = 0; i < callee.params_count; i++) {
+        if (self.types.kind(self.checker.params[(sz)(callee.params_start + i)].type) != POINTER) {
+            args.push(values[i]);
+            continue;
+        }
+        forms.push(self.pointer_form(places[i], &args));
+    }
+    uint target = self.specialize(facts.function, forms.array_view());
+    return self.emit({ .op = CALL, .type = callee.result, .a = target }, args.array_view());
+}
+
+<* The form of a pointer argument with the target `place`. The values that the copy receives for it go to
+   `args`: the address, the slot, and the indexes of the path that are not constants. *>
+fn PointerForm Lowerer.pointer_form(&self, Place place, List{uint}* args) {
+    assert(place.swizzle == 0, "the checker accepted the address of a swizzle");
+    PointerForm form = { .kind = place.kind, .type = place.type, .path_count = place.path_count };
+    switch (place.kind) {
+        case GPU:
+            form.align = place.align;
+            args.push((uint)place.address);
+        case GLOBAL:
+            form.global = (uint)place.slot;
+        case SLOT:
+            form.root = self.current().slots[(sz)place.slot].type;
+            args.push((uint)self.emit({ .op = SLOT_POINTER, .type = form.root, .a = (uint)place.slot }));
+        case VALUE:
+            unreachable("the checker accepted the address of a value");
+    }
+    for (uint i = 0; i < place.path_count; i++) {
+        Inst* step = self.current().inst((ValueId)place.path[i]);
+        if (step.op == CONSTANT) {
+            form.steps[i] = (long)self.program.constants[(sz)step.a].integer;
+        } else {
+            form.steps[i] = -1;
+            args.push(place.path[i]);
+        }
+    }
+    return form;
+}
+
+fn bool same_form(PointerForm a, PointerForm b) {
+    if (a.kind != b.kind || a.type != b.type || a.root != b.root || a.global != b.global) return false;
+    if (a.align != b.align || a.path_count != b.path_count) return false;
+    return a.steps[:a.path_count] == b.steps[:b.path_count];
+}
+
+<* The IR function for `function` with pointer parameters of the forms `forms`. A new one is lowered after the
+   functions that the checker found. *>
+fn uint Lowerer.specialize(&self, uint function, PointerForm[] forms) {
+    foreach (copy : self.specializations) {
+        if (copy.function != function || copy.forms_count != forms.len) continue;
+        bool same = true;
+        foreach (index, form : forms) {
+            if (!same_form(self.forms[(sz)copy.forms_start + index], form)) same = false;
+        }
+        if (same) return copy.target;
+    }
+    FunctionInfo info = self.checker.functions[function];
+    Symbol symbol = self.checker.symbols[info.symbol];
+    String module_name = self.checker.modules[symbol.module_id].name;
+    uint target = self.program.add_function(symbol.name, module_name, info.result);
+    uint start = (uint)self.forms.len();
+    foreach (form : forms) self.forms.push(form);
+    self.specializations.push({
+        .function    = function,
+        .target      = target,
+        .forms_start = start,
+        .forms_count = (uint)forms.len,
+    });
+    return target;
+}
+
+<* The target of a pointer parameter with the form `form`, made from the parameters of this copy. *>
+fn Place Lowerer.bind_pointer(&self, PointerForm form, String name) {
+    Function* ir = self.current();
+    Place place = { .kind = form.kind, .type = form.type, .path_count = form.path_count };
+    switch (form.kind) {
+        case GPU:
+            uint index = (uint)ir.params.len();
+            ir.params.push({ .name = name, .type = check::ULONG_TYPE });
+            place.address = self.emit({ .op = PARAM, .type = check::ULONG_TYPE, .a = index });
+            place.align = form.align;
+        case GLOBAL:
+            place.slot = (SlotId)form.global;
+        case SLOT:
+            uint index = (uint)ir.params.len();
+            ir.params.push({ .name = name, .type = form.root, .by_pointer = true });
+            place.slot = ir.add_slot(name, form.root);
+            ir.slots.get_ref((sz)place.slot).pointer_param = index + 1;
+        case VALUE:
+            unreachable("a pointer form names a value");
+    }
+    for (uint i = 0; i < form.path_count; i++) {
+        if (form.steps[i] >= 0) {
+            place.path[i] = (uint)self.uint_constant((ulong)form.steps[i]);
+            continue;
+        }
+        uint index = (uint)ir.params.len();
+        ir.params.push({ .name = "index", .type = check::UINT_TYPE });
+        place.path[i] = (uint)self.emit({ .op = PARAM, .type = check::UINT_TYPE, .a = index });
+    }
+    return place;
 }
 
 // --- Places ---
@@ -710,6 +885,8 @@ fn Place Lowerer.place(&self, ExprId id) {
         case NAME:
             if (facts.ref == GLOBAL) return { .kind = GLOBAL, .type = facts.type, .slot = (SlotId)facts.index };
             if (facts.ref != LOCAL) break;
+            uint local = facts.index - self.info.locals_start;
+            if (self.types.kind(facts.type) == POINTER) return self.pointers[(sz)local];
             return { .kind = SLOT, .type = facts.type, .slot = (SlotId)(facts.index - self.info.locals_start) };
         case MEMBER:
             Place base = self.place(expr.a);
@@ -739,6 +916,8 @@ fn Place Lowerer.place(&self, ExprId id) {
                 };
             }
             return self.index_place(self.place(expr.a), expr.b, facts.type);
+        case UNARY:
+            if (expr.op == STAR || expr.op == AMP) return self.place(expr.a);
         case CALL:
             if (facts.operation != GPU_LOAD) break;
             Expr callee = *self.tree().expr(expr.a);

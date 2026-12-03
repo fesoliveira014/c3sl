@@ -478,6 +478,11 @@ These limits keep the target known at compile time:
 - A local pointer gets its target in its declaration or as an argument. It
   cannot be assigned again. An expression that selects between two targets at
   run time, such as `flag ? &a : &b`, is an error.
+- A local pointer is used only with `*` or `.`, as the value of a local
+  pointer variable, or as an argument. `p == q` and `p[1]` are errors.
+- The target cannot be a local `const` or a swizzle of more than one
+  component. C3 accepts `&k` for a local `const k`, but a write through the
+  pointer would change a constant.
 - A local pointer is not a `GpuPtr`, and no conversion to a `GpuPtr` exists.
 - A local pointer can never be in a shared struct, because a CPU pointer has
   no meaning on the GPU. `c3slc` rejects a shared struct with a `Type*` member
@@ -908,7 +913,8 @@ does not declare the acceleration structure binding.
 - Parameters are passed by value. Use a local pointer parameter for an output.
 - Recursion is not allowed, direct or indirect. `c3slc` reports the cycle.
 - Function pointers are not available.
-- Default arguments and named arguments work as in C3.
+- Default arguments and named arguments work as in C3. As in C3, named
+  arguments must be in the order of the parameters.
 - **Methods** (phase 3): `fn float Material.luminance(self)` and
   `fn void Light.fade(&self, float amount)`. A call is static. A method with
   `&self` can change an element in GPU memory in place:

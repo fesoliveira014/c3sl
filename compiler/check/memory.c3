@@ -81,11 +81,11 @@ fn uint Checker.read_global(&self, uint symbol, Decl decl, SourceSpan span) {
     }
     TypeId type = self.resolve_type(context, decl.type);
     if (type == POISON_TYPE || !self.complete(type)) return 0;
-    TypeKind kind = self.types.kind(self.types.flat(type));
-    if (kind == VOID || kind == POINTER) {
-        self.error(span, "a module variable cannot have the type '%s'", self.types.name(type));
+    if (type == VOID_TYPE) {
+        self.error(span, "a module variable cannot have the type 'void'");
         return 0;
     }
+    if (!self.check_pointer_use(type, span, false)) return 0;
     uint constant = 0;
     if (decl.value != syntax::NO_EXPR) {
         if (workgroup) {
@@ -188,32 +188,36 @@ fn TypeId Checker.check_atomic(&self, Context context, ExprId id, AtomicKind kin
         }
     }
     ExprId first = (ExprId)args[0];
-    ExprId place = first;
-    bool by_address = kind != LOAD && kind != STORE;
-    if (by_address) {
-        Expr* expr = tree.expr(first);
-        while (expr.kind == PAREN) expr = tree.expr(expr.a);
-        if (expr.kind != UNARY || expr.op != AMP) {
+    TypeId target;
+    if (kind == LOAD || kind == STORE) {
+        target = self.check_expr(context, first);
+        if (target == POISON_TYPE) return POISON_TYPE;
+        if (!self.is_addressable(context.file, first)) {
             self.error(
                 self.expr_span(context.file, first),
-                "the target of an atomic operation must be written as '&place', such as '&bins[i]'");
+                "the target of an atomic operation must be a variable, an element, or a member that can be changed");
             return POISON_TYPE;
         }
-        place = expr.a;
-    }
-    TypeId target = self.check_expr(context, place);
-    if (target == POISON_TYPE) return POISON_TYPE;
-    if (!self.is_addressable(context.file, place)) {
-        self.error(
-            self.expr_span(context.file, place),
-            "the target of an atomic operation must be a variable, an element, or a member that can be changed");
-        return POISON_TYPE;
-    }
-    if (by_address) {
-        self.mark_address(context.file, first, self.types.pointer(target));
+    } else {
+        self.current.pointer_allowed = true;
+        TypeId pointer = self.check_expr(context, first);
+        if (pointer == POISON_TYPE) return POISON_TYPE;
+        if (self.types.kind(pointer) != POINTER) {
+            self.error(
+                self.expr_span(context.file, first),
+                "the target of an atomic operation is a local pointer, such as '&bins[i]'");
+            return POISON_TYPE;
+        }
+        target = self.types.get(pointer).element;
     }
     TypeId flat = self.types.flat(target);
     if (flat != INT_TYPE && flat != UINT_TYPE && flat != LONG_TYPE && flat != ULONG_TYPE) {
+        ExprId place = first;
+        Expr* expr = tree.expr(place);
+        while (expr.kind == PAREN || (expr.kind == UNARY && expr.op == AMP)) {
+            place = expr.a;
+            expr = tree.expr(place);
+        }
         self.error(
             self.expr_span(context.file, place),
             "c3sl has atomic operations only on 'int', 'uint', 'long', and 'ulong', not on '%s'",
@@ -229,15 +233,36 @@ fn TypeId Checker.check_atomic(&self, Context context, ExprId id, AtomicKind kin
     return kind == STORE ? VOID_TYPE : target;
 }
 
-<* Mark `&place` expressions, including parentheses around them, with the pointer type `type`. *>
-fn void Checker.mark_address(&self, uint file, ExprId id, TypeId type) {
-    while (true) {
-        ExprFacts* facts = self.facts(file, id);
-        facts.type = type;
-        facts.target = type;
-        Expr* expr = self.tree(file).expr(id);
-        if (expr.kind != PAREN) return;
-        id = expr.a;
+<* Check that a local pointer is only where language section 4.5 allows it: as the whole type of a variable
+   or a parameter, when `top` is true. It cannot be in a struct, an array, or another pointer. *>
+fn bool Checker.check_pointer_use(&self, TypeId type, SourceSpan span, bool top) {
+    TypeInfo info = *self.types.get(type);
+    if (info.kind == POINTER && top) return self.check_pointer_use(info.element, span, false);
+    if (self.holds_pointer(type)) {
+        self.error(
+            span, "'%s' holds a local pointer; a local pointer can only be the type of a local variable or a "
+            "parameter", self.types.name(type));
+        return false;
+    }
+    return true;
+}
+
+fn bool Checker.holds_pointer(&self, TypeId type) {
+    TypeInfo info = *self.types.get(type);
+    switch (info.kind) {
+        case POINTER:
+            return true;
+        case ARRAY:
+        case VECTOR:
+            return self.holds_pointer(info.element);
+        case STRUCT:
+            if (!self.complete(type)) return false;
+            foreach (member : self.types.members_of(type)) {
+                if (self.holds_pointer(member.type)) return true;
+            }
+            return false;
+        default:
+            return false;
     }
 }
 

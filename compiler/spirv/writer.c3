@@ -411,7 +411,10 @@ fn void Writer.write_function(&self, uint index, bool entry) {
     List{uint} param_types;
     param_types.tinit();
     if (!entry) {
-        foreach (&param : f.params) param_types.push(self.type_id(param.type));
+        foreach (&param : f.params) {
+            uint type = self.type_id(param.type);
+            param_types.push(param.by_pointer ? self.pointer_id(STORAGE_CLASS_FUNCTION, type) : type);
+        }
     }
     uint function_type = self.function_type_id(result, param_types.array_view());
     uint id = self.function_ids[(sz)index];
@@ -427,6 +430,14 @@ fn void Writer.write_function(&self, uint index, bool entry) {
     emit(&self.code, OP_LABEL, { self.new_id() });
     self.slot_variables.clear();
     foreach (&slot : f.slots) {
+        if (slot.pointer_param != 0) {
+            self.slot_variables.push(self.param_ids[(sz)slot.pointer_param - 1]);
+            continue;
+        }
+        if (self.types.kind(slot.type) == POINTER) {
+            self.slot_variables.push(0);
+            continue;
+        }
         uint pointer = self.pointer_id(STORAGE_CLASS_FUNCTION, self.type_id(slot.type));
         uint variable = self.new_id();
         emit(&self.code, OP_VARIABLE, { pointer, variable, STORAGE_CLASS_FUNCTION });
@@ -580,6 +591,8 @@ fn void Writer.write_inst(&self, ValueId id) {
                 type:    type,
                 values:  values,
             );
+        case SLOT_POINTER:
+            result = self.slot_variables[(sz)inst.a];
         case BARRIER:
             uint semantics = self.uint_constant(inst.b | MEMORY_SEMANTICS_ACQUIRE_RELEASE);
             if (inst.a == 1) {

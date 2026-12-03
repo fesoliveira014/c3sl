@@ -42,7 +42,6 @@ uint old = atomic::fetch_add(&uv.x, 1u);
 int x = 4; int old = atomic::fetch_max(&x, i);
 reject: atomic::fetch_add(&f, 1.0f); # c3sl has atomic operations only on int, uint, long, and ulong
 reject: char k; atomic::fetch_add(&k, (char)1); # c3sl has atomic operations only on int, uint, long, and ulong
-reject: uint* p = &u; # local pointers are part 4
 reject: uint old = atomic::fetch_mul(&u, 2u); # computed with a compare-exchange loop in C3
 
 # Barriers

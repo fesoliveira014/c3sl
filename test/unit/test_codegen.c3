@@ -139,3 +139,26 @@ fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compu
     assert(!dump.contains("ATOMIC"), "an atomic instruction on a local variable:\n%s", dump);
     assert(dump.contains("if %"), "fetch_max does not compare:\n%s", dump);
 }
+
+fn void test_pointer_parameter_copies() @test {
+    String dump = lower_text(`
+uint[8] bins @Workgroup;
+fn void bump(uint* p) { *p += 1; }
+fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {
+    uint[4] a;
+    bump(&a[id.x % 4]);
+    bump(&a[id.y % 4]);
+    bump(&a[2]);
+    bump(&bins[id.x % 8]);
+    GpuPtr{uint} counts = { push.root.load().output.address };
+    bump(&counts[id.x]);
+}`);
+    usz copies = 0;
+    String rest = dump;
+    while (try at = rest.index_of("fn case_shader::bump:")) {
+        copies++;
+        rest = rest[(usz)at + 1..];
+    }
+    assert(copies == 4, "%d copies of 'bump', not 4:\n%s", copies, dump);
+    assert(dump.contains("p: uint[4] by pointer") && dump.contains("p: ulong"), "%s", dump);
+}

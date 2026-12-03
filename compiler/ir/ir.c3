@@ -21,6 +21,8 @@ const ItemId NO_ITEM = (ItemId)0;
    the new value). GLOBAL_ATOMIC: a = module variable, b = AtomicKind, c = path length; args = path, then the
    values. The type is the result, or void for STORE.
    BARRIER: a = 1 for `workgroup_barrier`, 0 for `memory_barrier`; b = the BarrierMemory bits.
+   SLOT_POINTER: a = slot; the type is the type of the slot. Only an argument of a CALL uses it: it passes
+   the slot to a parameter with `by_pointer`.
    Binary operations: a, b. Comparisons: a, b; the type is bool. NEG, BIT_NOT, NOT, CONVERT, SPLAT: a.
    EXTRACT: a = composite, b = constant index. EXTRACT_DYNAMIC: a = vector, b = index value.
    SHUFFLE: a, b = vectors; args = component numbers, as in OpVectorShuffle. CONSTRUCT: args = parts.
@@ -40,6 +42,7 @@ enum Op {
     GPU_ATOMIC,
     GLOBAL_ATOMIC,
     BARRIER,
+    SLOT_POINTER,
     ADD,
     SUB,
     MUL,
@@ -106,9 +109,12 @@ struct Block {
     ItemId last;
 }
 
+<* A local variable. `pointer_param` is a parameter index + 1 when the slot is the memory of a `by_pointer`
+   parameter, or 0. A slot whose type is a local pointer has no memory. *>
 struct Slot {
     String name;
     TypeId type;
+    uint pointer_param;
 }
 
 <* A module variable. `constant` is the first value of a `tlocal` variable, an index + 1 into
@@ -121,11 +127,13 @@ struct Global {
     uint constant;
 }
 
+<* A parameter. With `by_pointer`, the caller passes the memory of one of its slots of the type `type`. *>
 struct Param {
     String name;
     TypeId type;
     ParamRole role;
     BuiltinValue builtin;
+    bool by_pointer;
 }
 
 <* One function. Index 0 of `insts`, `items`, and `blocks` is unused, so 0 can mean "none". *>

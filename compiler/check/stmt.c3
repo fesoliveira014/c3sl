@@ -73,9 +73,13 @@ struct ScopeEntry {
     uint local;
 }
 
-<* The function body that the checker is in. `calls` collects the functions that it calls. *>
+<* The function body that the checker is in. `calls` collects the functions that it calls. `pointer_allowed`
+   is set just before an expression is checked in a place where a local pointer is allowed (language,
+   section 4.5); check_expr moves it to `pointer_here` for that one expression. *>
 struct FunctionState {
     bool active;
+    bool pointer_allowed;
+    bool pointer_here;
     uint function;
     TypeId result;
     List{ScopeEntry} names;
@@ -128,6 +132,14 @@ fn uint Checker.function_of(&self, uint symbol, TypeId instance) {
         });
     }
     info.params_count = (uint)self.params.len() - info.params_start;
+    foreach (&param : self.params.array_view()[info.params_start:info.params_count]) {
+        if (param.type != POISON_TYPE && !self.check_pointer_use(param.type, param.span, true)) {
+            param.type = POISON_TYPE;
+        }
+    }
+    if (info.result != POISON_TYPE && !self.check_pointer_use(info.result, tree.span(decl.name), false)) {
+        info.result = POISON_TYPE;
+    }
     info.attributes = self.read_attributes(context, decl.attributes);
     self.functions.push(info);
     uint function = (uint)self.functions.len() - 1;
@@ -336,6 +348,7 @@ fn void Checker.check_body(&self, uint function) {
         if (info.result == VOID_TYPE) {
             self.check_expr(context, decl.value);
         } else {
+            self.current.pointer_allowed = info.result == POISON_TYPE;
             self.check_expr(context, decl.value, info.result);
             self.convert(context, decl.value, info.result);
         }
@@ -467,9 +480,15 @@ fn void Checker.check_local(&self, Context context, StmtId id, Stmt stmt) {
             type = POISON_TYPE;
         }
         if (type != POISON_TYPE && !self.complete(type)) type = POISON_TYPE;
+        if (type != POISON_TYPE && !self.check_pointer_use(type, span, true)) type = POISON_TYPE;
+    }
+    bool pointer = type != POISON_TYPE && self.types.kind(type) == POINTER;
+    if (pointer && stmt.a == syntax::NO_EXPR) {
+        self.error(span, "a local pointer gets its target in its declaration, as in 'uint* p = &x;'");
     }
     uint constant = 0;
     if (stmt.a != syntax::NO_EXPR) {
+        self.current.pointer_allowed = pointer;
         TypeId value = self.check_expr(context, stmt.a, type);
         if (stmt.type == syntax::NO_TYPE) type = value;
         self.convert(context, stmt.a, type);
@@ -518,6 +537,7 @@ fn void Checker.check_return(&self, Context context, Stmt stmt, SourceSpan span)
         self.error(span, "a 'void' function cannot return a value");
         return;
     }
+    self.current.pointer_allowed = result == POISON_TYPE;
     self.check_expr(context, stmt.a, result);
     self.convert(context, stmt.a, result);
 }

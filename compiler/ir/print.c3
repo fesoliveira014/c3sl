@@ -21,10 +21,13 @@ fn void? write_module(Module* program, OutStream out) {
             io::fprintf(out, "    param %d %s: %s", index, param.name, program.types.name(param.type))!;
             if (param.role == PUSH) io::fprint(out, " @Push")!;
             if (param.role == BUILTIN) io::fprintf(out, " @%s", param.builtin)!;
+            if (param.by_pointer) io::fprint(out, " by pointer")!;
             io::fprintn(out)!;
         }
         foreach (index, &slot : function.slots) {
-            io::fprintfn(out, "    slot %d %s: %s", index, slot.name, program.types.name(slot.type))!;
+            io::fprintf(out, "    slot %d %s: %s", index, slot.name, program.types.name(slot.type))!;
+            if (slot.pointer_param != 0) io::fprintf(out, " = param %d", slot.pointer_param - 1)!;
+            io::fprintn(out)!;
         }
         write_block(
             program:  program,
@@ -159,6 +162,8 @@ fn void? write_inst(Module* program, Function* function, ValueId id, OutStream o
             io::fprintf(out, " slot %d, %%%d", inst.a, inst.b)!;
         case GLOBAL_LOAD:
             io::fprintf(out, " global %d", inst.a)!;
+        case SLOT_POINTER:
+            io::fprintf(out, " slot %d", inst.a)!;
         case GLOBAL_STORE:
             io::fprintf(out, " global %d, %%%d", inst.a, inst.b)!;
         case GPU_ATOMIC:

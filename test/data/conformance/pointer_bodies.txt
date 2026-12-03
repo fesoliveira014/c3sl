@@ -1,0 +1,41 @@
+# Local pointers (language, section 4.5). The template declares: root, u (uint), i (int), f (float), d (double),
+# c (char), l (long), fv (float[<3>]), and uv (uint[<3>]). Text before "@@" goes before the entry point.
+
+# Pointer variables
+uint* p = &u; *p = 3; *p += 1; u = *p + 1;
+float[<3>]* p = &fv; (*p).y = 2.0f; p.x = 1.0f; f = (*p).z;
+uint* p = &uv.y; *p = 7;
+DoublerRoot* r = &root; r.count = 3; u = r.count;
+uint[4] a; uint* p = &a[u % 4]; *p = 5; u = a[0];
+uint[4] a; uint[4]* p = &a; (*p)[1] = 2; u = (*p)[u % 4];
+uint* p = &u; uint* q = p; *q = 9;
+uint* p = &(u); *p = 1;
+GpuPtr{uint} counts = { root.input.address }; uint* p = &counts[u]; *p += 1; u = *p;
+struct Cell { float weight; uint hits; } @@ GpuPtr{Cell} cells = { root.input.address }; uint* p = &cells[u].hits; *p = 2; Cell* c2 = &cells[0]; c2.weight = 1.5f;
+tlocal uint seed; @@ uint* p = &seed; *p = u;
+uint[64] bins @Workgroup; @@ uint* p = &bins[u % 64]; *p = 1;
+reject: uint* p; p = &u; # a local pointer gets its target in its declaration
+reject: uint* p = &u; p = &u; # a local pointer cannot get another target
+reject: uint* p = &u; uint* q = u > 2 ? p : p; # a local pointer cannot be selected at run time
+reject: uint* p = &u; ulong x = (ulong)p; # a local pointer cannot be cast
+reject: uint* p = &u; bool b = p == p; # a local pointer cannot be compared
+reject: uint* p = &u; uint x = p[0]; # a local pointer has no arithmetic
+reject: struct Holder { uint* p; } @@ Holder h = { &u }; # a local pointer cannot be in a struct
+reject: fn uint* pick(uint* p) => p; @@ uint* p = pick(&u); # a local pointer cannot be returned
+uint[<2>]* p = &uv.xy;
+reject: const uint K = 3; uint* p = &K; # the address of a constant
+
+# Pointer parameters
+fn void bump(uint* p) { *p += 1; } @@ bump(&u); bump(&uv.y);
+fn void bump(uint* p) { *p += 1; } @@ uint[4] a; bump(&a[u % 4]); bump(&a[2]);
+fn void bump(uint* p) { *p += 1; } @@ GpuPtr{uint} counts = { root.input.address }; bump(&counts[u]); bump(&counts[0]);
+fn void bump(uint* p) { *p += 1; } tlocal uint seed; uint[8] bins @Workgroup; @@ bump(&seed); bump(&bins[u % 8]); bump(&bins[1]);
+fn void add_light(float[<3>]* sum, float[<3>] light) { *sum += light; } @@ add_light(&fv, fv);
+fn uint reserve(uint* counter, uint amount) => atomic::fetch_add(counter, amount); uint total @Workgroup; @@ GpuPtr{uint} counts = { root.input.address }; uint a = reserve(&total, 1u); uint b = reserve(&counts[u], 2u); uint x = 0; uint c3 = reserve(&x, 3u);
+fn void inner(uint* p) { *p = 4; } fn void outer(uint* p) { inner(p); *p += 1; } @@ uint[4] a; outer(&a[u % 4]); outer(&u);
+fn void set_weight(DoublerRoot* r, uint value) { r.count = value; } @@ set_weight(&root, 3);
+fn void fill(uint[4]* a, uint value) { for (uint k = 0; k < 4; k++) (*a)[k] = value; } @@ uint[4] a; fill(&a, u);
+fn void swap(uint* a, uint* b) { uint t = *a; *a = *b; *b = t; } @@ uint x = 1; uint y = 2; swap(&x, &y); swap(&uv.x, &uv.z);
+fn void bump(uint* p) { *p += 1; } @@ uint* p = &u; bump(p);
+fn void bump(uint* p, uint by = 1) { *p += by; } @@ bump(by: 2, p: &u);
+fn void bump(uint* p, uint by = 1) { *p += by; } @@ bump(p: &u, by: 2);

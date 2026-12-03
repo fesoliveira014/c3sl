@@ -164,7 +164,7 @@ fn void test_memory_errors() @test {
     expect_check_error(
         ENTRY +++ "    float x = 1;\n    atomic::fetch_add(&x, 1.0f);\n}", "only on 'int', 'uint'", "x, 1.0f");
     expect_check_error(ENTRY +++ "    uint x;\n    atomic::fetch_add(&x, 1);\n}", "must have the type 'uint'", "1);");
-    expect_check_error(ENTRY +++ "    uint x;\n    atomic::fetch_add(x, 1u);\n}", "'&place'", "x, 1u");
+    expect_check_error(ENTRY +++ "    uint x;\n    atomic::fetch_add(x, 1u);\n}", "such as '&bins[i]'", "x, 1u");
     expect_check_error(ENTRY +++ "    uint x;\n    atomic::fetch_mul(&x, 2u);\n}", "not available", "fetch_mul");
     expect_check_error(
         ENTRY +++ "    c3sl::memory_barrier((BarrierMemory)0);\n}", "one or more values", "memory_barrier");
@@ -182,4 +182,19 @@ fn void test_expression_errors() @test {
         "(int)x * 2");
     expect_check_error(ENTRY +++ "    uint x = id.q;\n}", "not a swizzle", "q;");
     expect_check_error(ENTRY +++ "    uint x = GROUP_SIZE;\n}", "needs its module path", "GROUP_SIZE;");
+}
+
+fn void test_pointer_errors() @test {
+    const String ENTRY = "fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId)"
+        " @Compute @LocalSize(64, 1, 1) {\n";
+    expect_check_error(ENTRY +++ "    uint* p;\n}", "gets its target in its declaration", "p;");
+    const String TARGET = "    uint x;\n    uint* p = &x;\n";
+    expect_check_error(ENTRY +++ TARGET +++ "    p = &x;\n}", "cannot get another target", "p = &x;\n}");
+    expect_check_error(ENTRY +++ TARGET +++ "    ulong a = (ulong)p;\n}", "local pointer can be used", "p;\n}");
+    expect_check_error("struct Holder { uint* p; }\n" +++ ENTRY +++ "    Holder h;\n}", "holds a local pointer", "h;");
+    expect_check_error("fn uint* pick(uint* p) => p;", "holds a local pointer", "pick");
+    expect_check_error(ENTRY +++ "    const uint K = 3;\n    uint* p = &K;\n}", "'&' needs", "K;\n}");
+    expect_check_error(
+        "fn void bump(uint* p, uint by = 1) { *p += by; }\n" +++ ENTRY +++ "    uint x;\n    bump(by: 2, p: &x);\n}",
+        "in the order of the parameters", "p: &x");
 }
