@@ -1,0 +1,1538 @@
+module c3slc::check @private;
+import std::collections::list;
+import c3slc, c3slc::syntax @public;
+
+enum RefKind {
+    NONE,
+    LOCAL,
+    CONSTANT,
+    MEMBER,
+    SWIZZLE,
+    GPU_ELEMENT,
+}
+
+enum Operation {
+    NONE,
+    CALL,
+    BUILTIN_CALL,
+    GPU_LOAD,
+    GPU_STORE,
+    GPU_OFFSET,
+}
+
+<* What the checker knows about one expression. `type` is the type of the expression; `target` is the type
+   after an implicit conversion, and equals `type` when there is none. `constant` is an index + 1 into
+   `Checker.constants`, or 0. `index` is the local of a LOCAL, the symbol of a CONSTANT, the member of a
+   MEMBER or a DESIGNATOR, the parameter of a NAMED_ARG, and the components of a SWIZZLE (two bits each,
+   from bit 4; the count in bits 0 to 3). *>
+struct ExprFacts {
+    TypeId type;
+    TypeId target;
+    uint constant;
+    RefKind ref;
+    uint index;
+    Operation operation;
+    uint function;
+    bool assignable;
+}
+
+<* The facts of the expressions of one file, and for each LOCAL statement the index of its first local. *>
+struct FileFacts {
+    List{ExprFacts} exprs;
+    List{uint} stmt_locals;
+}
+
+fn ExprFacts* Checker.facts(&self, uint file, ExprId id) => self.files.get_ref(file).exprs.get_ref((sz)id);
+
+<* The position of the first token of an expression. *>
+fn SourceSpan Checker.expr_span(&self, uint file, ExprId id) {
+    SyntaxTree* tree = self.tree(file);
+    while (true) {
+        Expr* expr = tree.expr(id);
+        switch (expr.kind) {
+            case MEMBER:
+            case INDEX:
+            case SLICE:
+            case CALL:
+            case BINARY:
+            case ASSIGN:
+            case TERNARY:
+            case POSTFIX:
+                id = expr.a;
+            case NAME:
+                return tree.span(expr.name.first);
+            default:
+                return tree.span(expr.token);
+        }
+    }
+}
+
+fn uint Checker.add_constant(&self, ConstValue value) {
+    self.constants.push(value);
+    return (uint)self.constants.len();
+}
+
+fn ConstValue* Checker.constant_of(&self, uint file, ExprId id) {
+    uint index = self.facts(file, id).constant;
+    return index == 0 ? null : self.constants.get_ref((sz)index - 1);
+}
+
+<* The value of a constant expression, or a fault after an error, which is reported. *>
+fn ConstValue? Checker.check_constant(&self, Context context, ExprId id, TypeId expected = POISON_TYPE) {
+    bool active = self.current.active;
+    self.current.active = false;
+    TypeId type = self.check_expr(context, id, expected);
+    self.current.active = active;
+    if (type == POISON_TYPE) return BAD_LITERAL~;
+    ConstValue* value = self.constant_of(context.file, id);
+    if (!value) {
+        if (self.tree(context.file).expr(id).kind == INIT_LIST) {
+            self.error(self.expr_span(context.file, id), "constant initializer lists are not supported yet");
+            return BAD_LITERAL~;
+        }
+        self.error(self.expr_span(context.file, id), "this value must be known at compile time");
+        return BAD_LITERAL~;
+    }
+    return *value;
+}
+
+<* Check an expression and record its facts. `expected` is the type that the context wants, or POISON_TYPE;
+   an initializer list needs it. The caller converts the result with convert(). *>
+fn TypeId Checker.check_expr(&self, Context context, ExprId id, TypeId expected = POISON_TYPE) {
+    *self.facts(context.file, id) = {};
+    Expr expr = *self.tree(context.file).expr(id);
+    TypeId type = self.check_expr_kind(
+        context:  context,
+        id:       id,
+        expr:     expr,
+        expected: expected,
+    );
+    ExprFacts* facts = self.facts(context.file, id);
+    facts.type = type;
+    facts.target = type;
+    return type;
+}
+
+fn TypeId Checker.check_expr_kind(&self, Context context, ExprId id, Expr expr, TypeId expected) {
+    SyntaxTree* tree = self.tree(context.file);
+    ExprFacts* facts = self.facts(context.file, id);
+    SourceSpan span = tree.span(expr.token);
+    switch (expr.kind) {
+        case INTEGER:
+            int128 value;
+            TypeId? type = read_integer(&self.types, tree.text(expr.token), &value);
+            if (catch type) {
+                self.error(span, "this integer literal does not fit in 64 bits, or its suffix is not valid");
+                return POISON_TYPE;
+            }
+            facts.constant = self.add_constant(int_value(value));
+            return type;
+        case REAL:
+            double value;
+            TypeId? type = read_real(tree.text(expr.token), &value);
+            if (catch type) {
+                self.error(span, "c3slc cannot read this number");
+                return POISON_TYPE;
+            }
+            facts.constant = self.add_constant(float_value(value));
+            return type;
+        case CHAR:
+            int128? value = read_char(tree.text(expr.token));
+            if (catch value) {
+                self.error(span, "c3sl supports only a character literal with one character");
+                return POISON_TYPE;
+            }
+            facts.constant = self.add_constant(int_value(value));
+            return CHAR_TYPE;
+        case BOOL:
+            facts.constant = self.add_constant(bool_value(tree.token(expr.token).kind == TRUE));
+            return BOOL_TYPE;
+        case PAREN:
+            TypeId type = self.check_expr(context, expr.a, expected);
+            ExprFacts inner = *self.facts(context.file, expr.a);
+            facts = self.facts(context.file, id);
+            facts.constant = inner.constant;
+            facts.assignable = inner.assignable;
+            return type;
+        case NAME:
+            return self.check_name(context, id, expr);
+        case UNARY:
+            return self.check_unary(context, id, expr);
+        case POSTFIX:
+            if (expr.op != PLUS_PLUS && expr.op != MINUS_MINUS) break;
+            return self.check_increment(context, expr.a, span);
+        case BINARY:
+            return self.check_binary(context, id, expr);
+        case ASSIGN:
+            return self.check_assign(context, id, expr);
+        case TERNARY:
+            return self.check_ternary(context, id, expr);
+        case CALL:
+            return self.check_call(context, id, expr);
+        case INDEX:
+            return self.check_index(context, id, expr);
+        case MEMBER:
+            return self.check_member(context, id, expr);
+        case CAST:
+            return self.check_cast(context, id, expr);
+        case INIT_LIST:
+            return self.check_init_list(
+                context:  context,
+                id:       id,
+                expr:     expr,
+                expected: expected,
+            );
+        case STRING:
+            self.error(span, "c3sl has no strings");
+            return POISON_TYPE;
+        case NULL:
+            self.error(span, "c3sl has no null pointer");
+            return POISON_TYPE;
+        case TYPE:
+            self.error(span, "a type is not a value here");
+            return POISON_TYPE;
+        case CT_NAME:
+        case CT_CALL:
+            self.error(span, "compile-time functions are planned for phase 3");
+            return POISON_TYPE;
+        default:
+            break;
+    }
+    self.error(span, "c3sl does not support this expression");
+    return POISON_TYPE;
+}
+
+// --- Names ---
+
+fn TypeId Checker.check_name(&self, Context context, ExprId id, Expr expr) {
+    SyntaxTree* tree = self.tree(context.file);
+    SourceSpan span = tree.span(expr.token);
+    if (expr.list.count > 0) {
+        self.error(span, "generic functions are planned for phase 3");
+        return POISON_TYPE;
+    }
+    String text = tree.text(expr.token);
+    if (expr.name.first == expr.name.last && self.current.active) {
+        uint local = self.find_local(text);
+        if (local != NO_SYMBOL) {
+            LocalInfo* info = self.locals.get_ref(local);
+            ExprFacts* facts = self.facts(context.file, id);
+            facts.ref = LOCAL;
+            facts.index = local;
+            facts.assignable = !info.is_const;
+            facts.constant = info.constant;
+            return info.type;
+        }
+    }
+    uint symbol = self.lookup(context, expr.name, true);
+    if (symbol == NO_SYMBOL) return POISON_TYPE;
+    Decl* decl = self.decl_of(self.symbols[symbol].decl);
+    switch (decl.kind) {
+        case CONST:
+            uint constant = self.symbol_constant(symbol);
+            if (constant == 0) return POISON_TYPE;
+            ExprFacts* facts = self.facts(context.file, id);
+            facts.ref = CONSTANT;
+            facts.index = symbol;
+            facts.constant = constant;
+            return self.symbols[symbol].type;
+        case GLOBAL:
+            self.reject_global(symbol);
+        case FUNCTION:
+            self.error(
+                span, "'%s' is a function; c3sl has no function pointers, so a function can only be called", text);
+        case HOST_ONLY:
+            self.error(span, "'%s' is host-only: c3sl cannot use this declaration", text);
+        default:
+            self.error(span, "'%s' is not a value", text);
+    }
+    return POISON_TYPE;
+}
+
+<* The constant of a `const` declaration: an index + 1 into `constants`, or 0 after an error. *>
+fn uint Checker.symbol_constant(&self, uint index) {
+    Symbol* symbol = self.symbols.get_ref(index);
+    if (symbol.state == DONE) return symbol.constant;
+    Decl* decl = self.decl_of(symbol.decl);
+    SourceSpan span = self.tree(symbol.decl.file).span(decl.name);
+    if (symbol.state == IN_PROGRESS) {
+        self.error(span, "the value of '%s' refers to itself", symbol.name);
+        return 0;
+    }
+    symbol.state = IN_PROGRESS;
+    Context context = self.decl_context(symbol.decl);
+    TypeId declared = decl.type != syntax::NO_TYPE ? self.resolve_type(context, decl.type) : POISON_TYPE;
+    uint result = 0;
+    TypeId type = declared;
+    ConstValue? value = self.check_constant(context, decl.value, declared);
+    if (try value) {
+        TypeId found = self.facts(context.file, decl.value).type;
+        if (declared == POISON_TYPE) type = found;
+        if (declared == POISON_TYPE || self.convert(context, decl.value, declared)) {
+            result = self.add_constant(self.convert_value(value, found, type));
+        }
+    }
+    symbol = self.symbols.get_ref(index);
+    symbol.state = DONE;
+    symbol.type = result == 0 ? POISON_TYPE : type;
+    symbol.constant = result;
+    return result;
+}
+
+<* Report one time, at the declaration, that the module variable `index` is not supported. *>
+fn void Checker.reject_global(&self, uint index) {
+    Symbol* symbol = self.symbols.get_ref(index);
+    if (symbol.state == DONE) return;
+    symbol.state = DONE;
+    self.error(self.tree(symbol.decl.file).span(self.decl_of(symbol.decl).name),
+        "module variables, such as '%s', are not supported yet", symbol.name);
+}
+
+fn uint Checker.find_local(&self, String name) {
+    for (sz i = self.current.names.len(); i > 0; i--) {
+        ScopeEntry* entry = self.current.names.get_ref(i - 1);
+        if (entry.name == name) return entry.local;
+    }
+    return NO_SYMBOL;
+}
+
+// --- Conversions ---
+
+fn TypeId promote(TypeId type) {
+    switch (type) {
+        case ICHAR_TYPE:
+        case CHAR_TYPE:
+        case SHORT_TYPE:
+        case USHORT_TYPE:
+            return INT_TYPE;
+        case FLOAT16_TYPE:
+            return FLOAT_TYPE;
+        default:
+            return type;
+    }
+}
+
+<* The C3 maximum type of two numeric types (specification, "Maximum type"). Both are promoted first. *>
+fn TypeId Checker.max_type(&self, TypeId a, TypeId b) {
+    a = promote(a);
+    b = promote(b);
+    if (a == b) return a;
+    bool a_float = self.types.is_float(a);
+    bool b_float = self.types.is_float(b);
+    if (a_float && b_float) return self.types.bits(a) >= self.types.bits(b) ? a : b;
+    if (a_float) return a;
+    if (b_float) return b;
+    uint a_bits = self.types.bits(a);
+    uint b_bits = self.types.bits(b);
+    if (a_bits != b_bits) return a_bits > b_bits ? a : b;
+    return self.types.is_signed(a) ? b : a;
+}
+
+<* Record that expression `id` converts implicitly to `target`. Report an error and return false when C3
+   needs a cast. *>
+fn bool Checker.convert(&self, Context context, ExprId id, TypeId target) {
+    ExprFacts* facts = self.facts(context.file, id);
+    TypeId from = facts.type;
+    facts.target = target;
+    if (from == POISON_TYPE || target == POISON_TYPE || from == target) return true;
+    SourceSpan span = self.expr_span(context.file, id);
+    String from_name = self.types.name(from);
+    String target_name = self.types.name(target);
+    Conversion result = self.conversion(
+        file:   context.file,
+        id:     id,
+        from:   from,
+        target: target,
+    );
+    switch (result) {
+        case ALLOWED:
+            return true;
+        case OUT_OF_RANGE:
+            self.error(span, "the value does not fit in '%s'; a cast is needed to truncate it", target_name);
+        case NOT_SIMPLE:
+            self.error(
+                span,
+                "converting this expression to '%s' needs a cast, because the result at the wider type can differ",
+                target_name);
+        case NARROWING:
+            self.error(span, "'%s' cannot implicitly be narrowed to '%s'; use a cast", from_name, target_name);
+        case NOT_ALLOWED:
+            self.error(span, "'%s' cannot implicitly be converted to '%s'; use a cast", from_name, target_name);
+    }
+    return false;
+}
+
+enum Conversion {
+    ALLOWED,
+    OUT_OF_RANGE,
+    NOT_SIMPLE,
+    NARROWING,
+    NOT_ALLOWED,
+}
+
+<* The C3 rule for an implicit conversion of expression `id` from `from` to `target` (specification,
+   "Assignability", "Implicit widening", and "Implicit narrowing"). *>
+fn Conversion Checker.conversion(&self, uint file, ExprId id, TypeId from, TypeId target) {
+    if (from == target) return ALLOWED;
+    TypeInfo* source = self.types.get(from);
+    TypeInfo* goal = self.types.get(target);
+    if (source.kind == TYPEDEF && source.is_inline) {
+        return self.conversion(
+            file:   file,
+            id:     id,
+            from:   source.element,
+            target: target,
+        );
+    }
+    if (goal.kind == VECTOR && source.kind != VECTOR && source.kind != ARRAY) {
+        return self.conversion(
+            file:   file,
+            id:     id,
+            from:   from,
+            target: goal.element,
+        );
+    }
+    if (goal.kind == VECTOR && source.kind == VECTOR) {
+        if (goal.length != source.length) return NOT_ALLOWED;
+        return self.scalar_type_conversion(source.element, goal.element) ? ALLOWED : NOT_ALLOWED;
+    }
+    if ((goal.kind == VECTOR && source.kind == ARRAY) || (goal.kind == ARRAY && source.kind == VECTOR)) {
+        return goal.element == source.element && goal.length == source.length ? ALLOWED : NOT_ALLOWED;
+    }
+    if (!self.types.is_numeric(from) || !self.types.is_numeric(target)) return NOT_ALLOWED;
+    Expr* expr = self.tree(file).expr(id);
+    if (expr.kind == PAREN) {
+        return self.conversion(
+            file:   file,
+            id:     expr.a,
+            from:   from,
+            target: target,
+        );
+    }
+    if (expr.kind == TERNARY && !self.constant_of(file, id)) {
+        Conversion then_branch = self.conversion(
+            file:   file,
+            id:     expr.b,
+            from:   self.facts(file, expr.b).type,
+            target: target,
+        );
+        if (then_branch != ALLOWED) return then_branch;
+        return self.conversion(
+            file:   file,
+            id:     expr.c,
+            from:   self.facts(file, expr.c).type,
+            target: target,
+        );
+    }
+    ConstValue* value = self.constant_of(file, id);
+    if (value) {
+        switch {
+            case value.kind == INT && goal.kind == INTEGER:
+                return fits_integer(value.integer, goal) ? ALLOWED : OUT_OF_RANGE;
+            case value.kind == INT && goal.kind == FLOAT:
+                return ALLOWED;
+            case value.kind == FLOAT && goal.kind == FLOAT:
+                return ALLOWED;
+            default:
+                return NOT_ALLOWED;
+        }
+    }
+    bool from_float = source.kind == FLOAT;
+    bool to_float = goal.kind == FLOAT;
+    if (from_float && !to_float) return NOT_ALLOWED;
+    if (!from_float && !to_float) {
+        if (goal.size > source.size) {
+            if (source.is_signed && !goal.is_signed) return NOT_ALLOWED;
+            return self.is_simple(file, id, false) ? ALLOWED : NOT_SIMPLE;
+        }
+        if (goal.size == source.size) return NOT_ALLOWED;
+        return self.narrows(file, id, target) ? ALLOWED : NARROWING;
+    }
+    if (!from_float || goal.size > source.size) return self.is_simple(file, id, true) ? ALLOWED : NOT_SIMPLE;
+    return self.narrows(file, id, target) ? ALLOWED : NARROWING;
+}
+
+<* The C3 rule for the elements of a vector conversion, which looks only at the types. *>
+fn bool Checker.scalar_type_conversion(&self, TypeId from, TypeId target) {
+    if (from == target) return true;
+    TypeInfo* source = self.types.get(from);
+    TypeInfo* goal = self.types.get(target);
+    if (source.kind == INTEGER && goal.kind == FLOAT) return true;
+    if (source.kind == FLOAT && goal.kind == FLOAT) return goal.size >= source.size;
+    if (source.kind == INTEGER && goal.kind == INTEGER) {
+        if (goal.size <= source.size) return false;
+        return !source.is_signed || goal.is_signed;
+    }
+    return false;
+}
+
+<* True when the value of `id` is the same whether it is computed at its own width or at a wider width
+   (specification, "Implicit widening"). *>
+fn bool Checker.is_simple(&self, uint file, ExprId id, bool float_target) {
+    Expr* expr = self.tree(file).expr(id);
+    switch (expr.kind) {
+        case PAREN:
+            return self.is_simple(file, expr.a, float_target);
+        case BINARY:
+            switch (expr.op) {
+                case PLUS:
+                case MINUS:
+                case STAR:
+                case SHL:
+                case SHR:
+                    return false;
+                case SLASH:
+                    return !float_target && self.is_simple(file, expr.a, float_target)
+                        && self.is_simple(file, expr.b, float_target);
+                case PERCENT:
+                case AMP:
+                case BAR:
+                case CARET:
+                    return self.is_simple(file, expr.a, float_target) && self.is_simple(file, expr.b, float_target);
+                default:
+                    return true;
+            }
+        case UNARY:
+            if (expr.op == MINUS) return false;
+            if (expr.op == TILDE) return float_target;
+            return true;
+        case TERNARY:
+            return self.is_simple(file, expr.b, float_target) && self.is_simple(file, expr.c, float_target);
+        default:
+            return true;
+    }
+}
+
+<* True when every value that contributes to `id` already fits in `target` (specification, "Implicit
+   narrowing"). *>
+fn bool Checker.narrows(&self, uint file, ExprId id, TypeId target) {
+    ConstValue* value = self.constant_of(file, id);
+    TypeInfo* goal = self.types.get(target);
+    if (value) {
+        if (value.kind == INT) return goal.kind == FLOAT || fits_integer(value.integer, goal);
+        return value.kind == FLOAT && goal.kind == FLOAT;
+    }
+    Expr* expr = self.tree(file).expr(id);
+    switch (expr.kind) {
+        case PAREN:
+            return self.narrows(file, expr.a, target);
+        case BINARY:
+            switch (expr.op) {
+                case PLUS:
+                case MINUS:
+                case STAR:
+                case SLASH:
+                case PERCENT:
+                case AMP:
+                case BAR:
+                case CARET:
+                    return self.narrows(file, expr.a, target) && self.narrows(file, expr.b, target);
+                case SHL:
+                case SHR:
+                    return self.narrows(file, expr.a, target);
+                default:
+                    return true;
+            }
+        case ASSIGN:
+            return self.narrows(file, expr.a, target);
+        case UNARY:
+            if (expr.op == MINUS || expr.op == PLUS || expr.op == TILDE) return self.narrows(file, expr.a, target);
+            break;
+        default:
+            break;
+    }
+    return self.compatible(self.facts(file, id).type, target);
+}
+
+fn bool Checker.compatible(&self, TypeId from, TypeId target) {
+    if (from == target) return true;
+    TypeInfo* source = self.types.get(from);
+    TypeInfo* goal = self.types.get(target);
+    if (source.kind != goal.kind) return false;
+    if (source.kind == FLOAT) return source.size <= goal.size;
+    if (source.kind != INTEGER) return false;
+    if (source.is_signed == goal.is_signed) return source.size <= goal.size;
+    return !source.is_signed && goal.is_signed && source.size < goal.size;
+}
+
+<* `value`, which has the type `from`, as a value of the type `target`. *>
+fn ConstValue Checker.convert_value(&self, ConstValue value, TypeId from, TypeId target) {
+    TypeInfo* goal = self.types.get(self.types.flat(self.types.scalar_of(target)));
+    switch (goal.kind) {
+        case FLOAT:
+            if (value.kind == INT) return float_value((double)value.integer);
+            if (value.kind == BOOL) return float_value(value.boolean ? 1.0 : 0.0);
+            if (goal.size == 4 && value.kind == FLOAT) return float_value((double)(float)value.real);
+            return value;
+        case INTEGER:
+            if (value.kind == FLOAT) return int_value(wrap_integer((int128)value.real, goal));
+            if (value.kind == BOOL) return int_value(value.boolean ? 1 : 0);
+            if (value.kind == INT) return int_value(wrap_integer(value.integer, goal));
+            return value;
+        case BOOL:
+            if (value.kind == INT) return bool_value(value.integer != 0);
+            if (value.kind == FLOAT) return bool_value(value.real != 0);
+            return value;
+        default:
+            return value;
+    }
+}
+
+// --- Operators ---
+
+<* Check that an expression can be a condition: a bool, or an integer that is true when it is not 0. *>
+fn bool Checker.check_condition(&self, Context context, ExprId id) {
+    TypeId type = self.facts(context.file, id).type;
+    if (type == POISON_TYPE) return false;
+    TypeId flat = self.types.flat(type);
+    if (flat == BOOL_TYPE || self.types.is_integer(flat)) return true;
+    self.error(
+        self.expr_span(context.file, id), "a condition must be a bool or an integer, not '%s'", self.types.name(type));
+    return false;
+}
+
+fn bool truth(ConstValue value) {
+    switch (value.kind) {
+        case BOOL: return value.boolean;
+        case INT: return value.integer != 0;
+        default: return value.real != 0;
+    }
+}
+
+fn TypeId Checker.check_unary(&self, Context context, ExprId id, Expr expr) {
+    SyntaxTree* tree = self.tree(context.file);
+    SourceSpan span = tree.span(expr.token);
+    Expr operand = *tree.expr(expr.a);
+    if (expr.op == MINUS && operand.kind == INTEGER) return self.check_negative_literal(context, id, expr);
+    switch (expr.op) {
+        case PLUS_PLUS:
+        case MINUS_MINUS:
+            return self.check_increment(context, expr.a, span);
+        case BANG:
+            if (self.check_expr(context, expr.a) == POISON_TYPE) return POISON_TYPE;
+            if (!self.check_condition(context, expr.a)) return POISON_TYPE;
+            ConstValue* value = self.constant_of(context.file, expr.a);
+            if (value) self.facts(context.file, id).constant = self.add_constant(bool_value(!truth(*value)));
+            return BOOL_TYPE;
+        case MINUS:
+        case PLUS:
+        case TILDE:
+            TypeId type = self.check_expr(context, expr.a);
+            if (type == POISON_TYPE) return POISON_TYPE;
+            TypeId flat = self.types.flat(type);
+            TypeId scalar = self.types.flat(self.types.scalar_of(flat));
+            bool numeric = self.types.is_numeric(scalar);
+            if (!numeric || (expr.op == TILDE && !self.types.is_integer(scalar))) {
+                String needs = expr.op == TILDE ? "an integer" : "a number";
+                self.error(span, "'%s' needs %s, not '%s'", tree.text(expr.token), needs, self.types.name(type));
+                return POISON_TYPE;
+            }
+            TypeId result = self.types.is_vector(flat) ? flat : promote(flat);
+            self.convert(context, expr.a, result);
+            ConstValue* value = self.constant_of(context.file, expr.a);
+            if (value) {
+                ConstValue folded = self.convert_value(*value, type, result);
+                if (expr.op == MINUS) {
+                    if (folded.kind == INT) folded.integer = -folded.integer;
+                    if (folded.kind == FLOAT) folded.real = -folded.real;
+                } else if (expr.op == TILDE) {
+                    folded.integer = ~folded.integer;
+                }
+                self.facts(context.file, id).constant = self.add_constant(self.convert_value(folded, result, result));
+            }
+            return result;
+        case AMP:
+        case STAR:
+            self.error(span, "local pointers are not supported yet");
+            return POISON_TYPE;
+        default:
+            self.error(span, "c3sl does not support the operator '%s'", tree.text(expr.token));
+            return POISON_TYPE;
+    }
+}
+
+<* `-literal` gets the type of its negative value, so `-2147483648` is an `int`, as in `c3c`. *>
+fn TypeId Checker.check_negative_literal(&self, Context context, ExprId id, Expr expr) {
+    TypeId type = self.check_expr(context, expr.a);
+    if (type == POISON_TYPE) return POISON_TYPE;
+    int128 value = -self.constant_of(context.file, expr.a).integer;
+    TypeId[4] candidates = { INT_TYPE, LONG_TYPE, LONG_TYPE, LONG_TYPE };
+    if (!self.types.is_signed(type)) candidates = { type, type, type, type };
+    foreach (candidate : candidates) {
+        if (!self.types.is_signed(candidate) || fits_integer(value, self.types.get(candidate))) {
+            int128 result = wrap_integer(value, self.types.get(candidate));
+            self.facts(context.file, id).constant = self.add_constant(int_value(result));
+            self.facts(context.file, expr.a).target = candidate;
+            return candidate;
+        }
+    }
+    self.error(self.expr_span(context.file, id), "this integer literal does not fit in 64 bits");
+    return POISON_TYPE;
+}
+
+fn TypeId Checker.check_increment(&self, Context context, ExprId operand, SourceSpan span) {
+    TypeId type = self.check_expr(context, operand);
+    if (type == POISON_TYPE) return POISON_TYPE;
+    if (!self.require_assignable(context, operand)) return POISON_TYPE;
+    if (!self.types.is_numeric(self.types.flat(self.types.scalar_of(type)))) {
+        self.error(span, "'++' and '--' need a number, not '%s'", self.types.name(type));
+        return POISON_TYPE;
+    }
+    return type;
+}
+
+fn bool Checker.require_assignable(&self, Context context, ExprId id) {
+    ExprFacts* facts = self.facts(context.file, id);
+    if (facts.assignable) return true;
+    SourceSpan span = self.expr_span(context.file, id);
+    if (facts.ref == LOCAL) {
+        self.error(span, "'%s' is a constant; it cannot change", self.locals[facts.index].name);
+    } else {
+        self.error(span, "this expression cannot be assigned to");
+    }
+    return false;
+}
+
+fn TypeId Checker.check_binary(&self, Context context, ExprId id, Expr expr) {
+    SyntaxTree* tree = self.tree(context.file);
+    SourceSpan span = tree.span(expr.token);
+    String op = tree.text(expr.token);
+    switch (expr.op) {
+        case ELVIS:
+        case QUESTION_QUESTION:
+            self.error(span, "c3sl has no optionals, so '%s' is not available", op);
+            return POISON_TYPE;
+        case PLUS:
+        case MINUS:
+        case STAR:
+        case SLASH:
+        case PERCENT:
+        case AMP:
+        case BAR:
+        case CARET:
+        case SHL:
+        case SHR:
+        case EQUAL:
+        case NOT_EQUAL:
+        case LESS:
+        case LESS_EQUAL:
+        case GREATER:
+        case GREATER_EQUAL:
+        case AND:
+        case OR:
+            break;
+        default:
+            self.error(span, "c3sl does not support the operator '%s'", op);
+            return POISON_TYPE;
+    }
+    TypeId left = self.check_expr(context, expr.a);
+    TypeId right = self.check_expr(context, expr.b);
+    if (left == POISON_TYPE || right == POISON_TYPE) return POISON_TYPE;
+    switch (expr.op) {
+        case AND:
+        case OR:
+            if (!self.check_condition(context, expr.a) || !self.check_condition(context, expr.b)) return POISON_TYPE;
+            ConstValue* a = self.constant_of(context.file, expr.a);
+            ConstValue* b = self.constant_of(context.file, expr.b);
+            if (a && b) {
+                bool value = expr.op == AND ? truth(*a) && truth(*b) : truth(*a) || truth(*b);
+                self.facts(context.file, id).constant = self.add_constant(bool_value(value));
+            }
+            return BOOL_TYPE;
+        case SHL:
+        case SHR:
+            return self.check_shift(
+                context: context,
+                id:      id,
+                expr:    expr,
+                left:    left,
+                right:   right,
+            );
+        case EQUAL:
+        case NOT_EQUAL:
+        case LESS:
+        case LESS_EQUAL:
+        case GREATER:
+        case GREATER_EQUAL:
+            return self.check_comparison(
+                context: context,
+                id:      id,
+                expr:    expr,
+                left:    left,
+                right:   right,
+            );
+        default:
+            return self.check_arithmetic(
+                context: context,
+                id:      id,
+                expr:    expr,
+                left:    left,
+                right:   right,
+            );
+    }
+}
+
+fn bool is_bitwise(TokenKind op) => op == AMP || op == BAR || op == CARET;
+
+fn TypeId Checker.check_arithmetic(&self, Context context, ExprId id, Expr expr, TypeId left, TypeId right) {
+    SyntaxTree* tree = self.tree(context.file);
+    SourceSpan span = tree.span(expr.token);
+    TypeId left_flat = self.types.flat(left);
+    TypeId right_flat = self.types.flat(right);
+    bool left_vector = self.types.is_vector(left_flat);
+    bool right_vector = self.types.is_vector(right_flat);
+    TypeId result;
+    if (left_vector && right_vector) {
+        if (left_flat != right_flat) {
+            self.error(
+                span, "'%s' %s '%s' is not possible: the vector types differ", self.types.name(left),
+                tree.text(expr.token), self.types.name(right));
+            return POISON_TYPE;
+        }
+        result = left_flat;
+    } else if (left_vector || right_vector) {
+        result = left_vector ? left_flat : right_flat;
+        ExprId scalar = left_vector ? expr.b : expr.a;
+        if (!self.convert(context, scalar, self.types.get(result).element)) return POISON_TYPE;
+    } else if (left_flat == BOOL_TYPE && right_flat == BOOL_TYPE && is_bitwise(expr.op)) {
+        result = BOOL_TYPE;
+    } else {
+        if (!self.types.is_numeric(left_flat) || !self.types.is_numeric(right_flat)) {
+            self.error(
+                span, "'%s' %s '%s' is not possible", self.types.name(left), tree.text(expr.token),
+                self.types.name(right));
+            return POISON_TYPE;
+        }
+        result = self.max_type(left_flat, right_flat);
+        bool converted = self.convert(context, expr.a, result);
+        if (!self.convert(context, expr.b, result) || !converted) return POISON_TYPE;
+    }
+    TypeId scalar = self.types.scalar_of(result);
+    if (is_bitwise(expr.op) && !self.types.is_integer(scalar) && scalar != BOOL_TYPE) {
+        self.error(span, "'%s' needs integers, not '%s'", tree.text(expr.token), self.types.name(result));
+        return POISON_TYPE;
+    }
+    ConstValue* divisor = self.constant_of(context.file, expr.b);
+    if ((expr.op == SLASH || expr.op == PERCENT) && divisor && divisor.kind == INT && divisor.integer == 0) {
+        self.error(span, "this divides by zero");
+        return POISON_TYPE;
+    }
+    self.fold_binary(
+        context: context,
+        id:      id,
+        expr:    expr,
+        result:  result,
+        operand: result,
+    );
+    return result;
+}
+
+fn TypeId Checker.check_shift(&self, Context context, ExprId id, Expr expr, TypeId left, TypeId right) {
+    SyntaxTree* tree = self.tree(context.file);
+    SourceSpan span = tree.span(expr.token);
+    TypeId left_flat = self.types.flat(left);
+    TypeId right_flat = self.types.flat(right);
+    bool integers = self.types.is_integer(self.types.scalar_of(left_flat))
+        && self.types.is_integer(self.types.scalar_of(right_flat));
+    if (!integers) {
+        self.error(
+            span, "'%s' needs integers, not '%s' and '%s'", tree.text(expr.token), self.types.name(left),
+            self.types.name(right));
+        return POISON_TYPE;
+    }
+    TypeId result = self.types.is_vector(left_flat) ? left_flat : promote(left_flat);
+    self.convert(context, expr.a, result);
+    ConstValue* amount = self.constant_of(context.file, expr.b);
+    uint bits = self.types.bits(self.types.scalar_of(result));
+    if (amount && (amount.integer < 0 || amount.integer >= bits)) {
+        self.error(
+            span, "the shift (%s) is not less than the bit size of '%s'", tree.text(tree.expr(expr.b).token),
+            self.types.name(result));
+        return POISON_TYPE;
+    }
+    self.fold_binary(
+        context: context,
+        id:      id,
+        expr:    expr,
+        result:  result,
+        operand: result,
+    );
+    return result;
+}
+
+fn TypeId Checker.check_comparison(&self, Context context, ExprId id, Expr expr, TypeId left, TypeId right) {
+    SyntaxTree* tree = self.tree(context.file);
+    SourceSpan span = tree.span(expr.token);
+    bool equality = expr.op == EQUAL || expr.op == NOT_EQUAL;
+    TypeId left_flat = self.types.flat(left);
+    TypeId right_flat = self.types.flat(right);
+    TypeId operand;
+    switch {
+        case self.types.is_vector(left_flat) || self.types.is_vector(right_flat):
+            if (!equality) {
+                self.error(span, "vectors can only be tested for equality");
+                return POISON_TYPE;
+            }
+            if (left_flat != right_flat) {
+                self.error(span, "'%s' and '%s' cannot be compared", self.types.name(left), self.types.name(right));
+                return POISON_TYPE;
+            }
+            operand = left_flat;
+        case self.types.is_numeric(left_flat) && self.types.is_numeric(right_flat):
+            operand = self.max_type(left_flat, right_flat);
+            bool converted = self.convert(context, expr.a, operand);
+            if (!self.convert(context, expr.b, operand) || !converted) return POISON_TYPE;
+        case left == right && (left_flat == BOOL_TYPE || self.types.kind(left) == ENUM):
+            if (left_flat == BOOL_TYPE && !equality) {
+                self.error(span, "a bool can only be tested for equality");
+                return POISON_TYPE;
+            }
+            operand = left;
+        default:
+            self.error(span, "'%s' and '%s' cannot be compared", self.types.name(left), self.types.name(right));
+            return POISON_TYPE;
+    }
+    self.fold_binary(
+        context: context,
+        id:      id,
+        expr:    expr,
+        result:  BOOL_TYPE,
+        operand: operand,
+    );
+    return BOOL_TYPE;
+}
+
+<* Record the constant of a binary operation when both operands are constant. *>
+fn void Checker.fold_binary(&self, Context context, ExprId id, Expr expr, TypeId result, TypeId operand) {
+    ConstValue* left = self.constant_of(context.file, expr.a);
+    ConstValue* right = self.constant_of(context.file, expr.b);
+    if (!left || !right) return;
+    if (self.types.is_vector(operand)) return;
+    TypeId left_type = self.facts(context.file, expr.a).type;
+    TypeId right_type = self.facts(context.file, expr.b).type;
+    TypeId shift_operand = expr.op == SHL || expr.op == SHR ? right_type : operand;
+    ConstValue a = self.convert_value(*left, left_type, operand);
+    ConstValue b = self.convert_value(*right, right_type, shift_operand);
+    ConstValue value;
+    if (a.kind == FLOAT) {
+        double x = a.real;
+        double y = b.real;
+        switch (expr.op) {
+            case PLUS: value = float_value(x + y);
+            case MINUS: value = float_value(x - y);
+            case STAR: value = float_value(x * y);
+            case SLASH: value = float_value(x / y);
+            case EQUAL: value = bool_value(x == y);
+            case NOT_EQUAL: value = bool_value(x != y);
+            case LESS: value = bool_value(x < y);
+            case LESS_EQUAL: value = bool_value(x <= y);
+            case GREATER: value = bool_value(x > y);
+            case GREATER_EQUAL: value = bool_value(x >= y);
+            default: return;
+        }
+    } else if (a.kind == INT) {
+        int128 x = a.integer;
+        int128 y = b.integer;
+        switch (expr.op) {
+            case PLUS: value = int_value(x + y);
+            case MINUS: value = int_value(x - y);
+            case STAR: value = int_value(x * y);
+            case SLASH: value = int_value(x / y);
+            case PERCENT: value = int_value(x % y);
+            case AMP: value = int_value(x & y);
+            case BAR: value = int_value(x | y);
+            case CARET: value = int_value(x ^ y);
+            case SHL: value = int_value(x << y);
+            case SHR: value = int_value(x >> y);
+            case EQUAL: value = bool_value(x == y);
+            case NOT_EQUAL: value = bool_value(x != y);
+            case LESS: value = bool_value(x < y);
+            case LESS_EQUAL: value = bool_value(x <= y);
+            case GREATER: value = bool_value(x > y);
+            case GREATER_EQUAL: value = bool_value(x >= y);
+            default: return;
+        }
+    } else if (a.kind == BOOL) {
+        switch (expr.op) {
+            case EQUAL: value = bool_value(a.boolean == b.boolean);
+            case NOT_EQUAL: value = bool_value(a.boolean != b.boolean);
+            case AMP: value = bool_value(a.boolean && b.boolean);
+            case BAR: value = bool_value(a.boolean || b.boolean);
+            case CARET: value = bool_value(a.boolean != b.boolean);
+            default: return;
+        }
+    } else {
+        return;
+    }
+    self.facts(context.file, id).constant = self.add_constant(self.convert_value(value, result, result));
+}
+
+fn TypeId Checker.check_assign(&self, Context context, ExprId id, Expr expr) {
+    SyntaxTree* tree = self.tree(context.file);
+    SourceSpan span = tree.span(expr.token);
+    TypeId left = self.check_expr(context, expr.a);
+    if (left == POISON_TYPE) {
+        self.check_expr(context, expr.b);
+        return POISON_TYPE;
+    }
+    if (!self.require_assignable(context, expr.a)) return POISON_TYPE;
+    if (expr.op == ASSIGN) {
+        self.check_expr(context, expr.b, left);
+        self.convert(context, expr.b, left);
+        return left;
+    }
+    TypeId right = self.check_expr(context, expr.b);
+    if (right == POISON_TYPE) return POISON_TYPE;
+    TypeId flat = self.types.flat(left);
+    if (self.types.kind(left) == TYPEDEF && !self.types.get(left).is_inline) flat = left;
+    TypeId scalar = self.types.scalar_of(flat);
+    switch (expr.op) {
+        case SHL_ASSIGN:
+        case SHR_ASSIGN:
+            TypeId right_scalar = self.types.scalar_of(self.types.flat(right));
+            if (!self.types.is_integer(scalar) || !self.types.is_integer(right_scalar)) {
+                self.error(span, "'%s' needs integers", tree.text(expr.token));
+                return POISON_TYPE;
+            }
+            return left;
+        case AMP_ASSIGN:
+        case BAR_ASSIGN:
+        case CARET_ASSIGN:
+            if (!self.types.is_integer(scalar) && scalar != BOOL_TYPE) {
+                self.error(span, "'%s' needs integers, not '%s'", tree.text(expr.token), self.types.name(left));
+                return POISON_TYPE;
+            }
+        default:
+            if (!self.types.is_numeric(scalar)) {
+                self.error(span, "'%s' needs a number, not '%s'", tree.text(expr.token), self.types.name(left));
+                return POISON_TYPE;
+            }
+    }
+    self.convert(context, expr.b, flat);
+    return left;
+}
+
+fn TypeId Checker.check_ternary(&self, Context context, ExprId id, Expr expr) {
+    self.check_expr(context, expr.a);
+    bool condition = self.check_condition(context, expr.a);
+    TypeId then_type = self.check_expr(context, expr.b);
+    TypeId else_type = self.check_expr(context, expr.c);
+    if (!condition || then_type == POISON_TYPE || else_type == POISON_TYPE) return POISON_TYPE;
+    TypeId result = then_type;
+    if (then_type != else_type) {
+        TypeId then_flat = self.types.flat(then_type);
+        TypeId else_flat = self.types.flat(else_type);
+        if (!self.types.is_numeric(then_flat) || !self.types.is_numeric(else_flat)) {
+            self.error(
+                self.expr_span(context.file, id), "the two values have different types: '%s' and '%s'",
+                self.types.name(then_type), self.types.name(else_type));
+            return POISON_TYPE;
+        }
+        result = self.max_type(then_flat, else_flat);
+    }
+    bool converted = self.convert(context, expr.b, result);
+    if (!self.convert(context, expr.c, result) || !converted) return POISON_TYPE;
+    ConstValue* condition_value = self.constant_of(context.file, expr.a);
+    ConstValue* then_value = self.constant_of(context.file, expr.b);
+    ConstValue* else_value = self.constant_of(context.file, expr.c);
+    if (condition_value && then_value && else_value) {
+        ExprId chosen = truth(*condition_value) ? expr.b : expr.c;
+        ConstValue value = *self.constant_of(context.file, chosen);
+        TypeId chosen_type = self.facts(context.file, chosen).type;
+        self.facts(context.file, id).constant = self.add_constant(self.convert_value(value, chosen_type, result));
+    }
+    return result;
+}
+
+fn TypeId Checker.check_cast(&self, Context context, ExprId id, Expr expr) {
+    SyntaxTree* tree = self.tree(context.file);
+    SourceSpan span = tree.span(expr.token);
+    TypeId target = self.resolve_type(context, expr.type);
+    TypeId source = self.check_expr(context, expr.a, target);
+    if (target == POISON_TYPE || source == POISON_TYPE) return POISON_TYPE;
+    if (target == VOID_TYPE) return VOID_TYPE;
+    TypeId from = self.cast_base(source);
+    TypeId to = self.cast_base(target);
+    TypeInfo* a = self.types.get(from);
+    TypeInfo* b = self.types.get(to);
+    bool scalar_a = a.kind == INTEGER || a.kind == FLOAT || a.kind == BOOL;
+    bool scalar_b = b.kind == INTEGER || b.kind == FLOAT || b.kind == BOOL;
+    bool allowed = from == to || (scalar_a && scalar_b);
+    if (a.kind == VECTOR && b.kind == VECTOR) allowed = a.length == b.length;
+    if (!allowed) {
+        self.error(span, "'%s' cannot be cast to '%s'", self.types.name(source), self.types.name(target));
+        return POISON_TYPE;
+    }
+    ConstValue* value = self.constant_of(context.file, expr.a);
+    if (value && !self.types.is_vector(to)) {
+        self.facts(context.file, id).constant = self.add_constant(self.convert_value(*value, source, to));
+    }
+    return target;
+}
+
+<* The type that a cast converts through: the underlying type of a typedef, an enum, a constdef, or a bitstruct. *>
+fn TypeId Checker.cast_base(&self, TypeId type) {
+    while (true) {
+        TypeInfo* info = self.types.get(type);
+        switch (info.kind) {
+            case TYPEDEF:
+            case ENUM:
+            case CONSTDEF:
+            case BITSTRUCT:
+                type = info.element;
+            default:
+                return type;
+        }
+    }
+}
+
+// --- Members, indexes, and initializer lists ---
+
+fn TypeId Checker.check_member(&self, Context context, ExprId id, Expr expr) {
+    SyntaxTree* tree = self.tree(context.file);
+    SourceSpan span = tree.span(expr.token);
+    String name = tree.text(expr.token);
+    if (tree.expr(expr.a).kind == TYPE) {
+        self.error(span, "a member of a type, such as an enum value, is not supported yet");
+        return POISON_TYPE;
+    }
+    TypeId base = self.check_expr(context, expr.a);
+    if (base == POISON_TYPE) return POISON_TYPE;
+    ExprFacts base_facts = *self.facts(context.file, expr.a);
+    TypeInfo* info = self.types.get(base);
+    switch (info.kind) {
+        case STRUCT:
+            if (!self.complete(base)) return POISON_TYPE;
+            int member = self.types.member_index(base, name);
+            if (member < 0) {
+                self.error(span, "'%s' has no member '%s'", self.types.name(base), name);
+                return POISON_TYPE;
+            }
+            ExprFacts* facts = self.facts(context.file, id);
+            facts.ref = MEMBER;
+            facts.index = (uint)member;
+            facts.assignable = base_facts.assignable;
+            return self.types.members_of(base)[member].type;
+        case VECTOR:
+            return self.check_swizzle(
+                context:    context,
+                id:         id,
+                base:       base,
+                name:       name,
+                span:       span,
+                assignable: base_facts.assignable,
+            );
+        default:
+            self.error(span, "'%s' has no members", self.types.name(base));
+            return POISON_TYPE;
+    }
+}
+
+fn int swizzle_component(char c, bool* color) {
+    switch (c) {
+        case 'x': return 0;
+        case 'y': return 1;
+        case 'z': return 2;
+        case 'w': return 3;
+        case 'r': *color = true; return 0;
+        case 'g': *color = true; return 1;
+        case 'b': *color = true; return 2;
+        case 'a': *color = true; return 3;
+        default: return -1;
+    }
+}
+
+fn TypeId Checker.check_swizzle(
+    &self,
+    Context context,
+    ExprId id,
+    TypeId base,
+    String name,
+    SourceSpan span,
+    bool assignable,
+) {
+    TypeInfo info = *self.types.get(base);
+    if (name.len < 1 || name.len > 4) {
+        self.error(span, "'%s' has no member '%s'", info.name, name);
+        return POISON_TYPE;
+    }
+    uint packed = (uint)name.len;
+    uint seen = 0;
+    bool first_color;
+    swizzle_component(name[0], &first_color);
+    foreach (index, c : name) {
+        bool color;
+        int component = swizzle_component(c, &color);
+        if (component < 0 || (uint)component >= info.length || color != first_color) {
+            self.error(
+                span, "'%s' is not a swizzle of '%s': use 'xyzw' or 'rgba' within the length of the vector", name,
+                info.name);
+            return POISON_TYPE;
+        }
+        if (seen & (1u << component)) assignable = false;
+        seen |= 1u << component;
+        packed |= (uint)component << (4 + 2 * index);
+    }
+    ExprFacts* facts = self.facts(context.file, id);
+    facts.ref = SWIZZLE;
+    facts.index = packed;
+    facts.assignable = assignable;
+    return name.len == 1 ? info.element : self.types.vector(info.element, (uint)name.len);
+}
+
+fn TypeId Checker.check_index(&self, Context context, ExprId id, Expr expr) {
+    SyntaxTree* tree = self.tree(context.file);
+    SourceSpan span = tree.span(expr.token);
+    TypeId base = self.check_expr(context, expr.a);
+    Expr index_expr = *tree.expr(expr.b);
+    if (index_expr.kind == UNARY && index_expr.op == CARET) {
+        self.error(span, "an index from the end ('^') is not supported in c3sl yet");
+        return POISON_TYPE;
+    }
+    TypeId index = self.check_expr(context, expr.b);
+    if (base == POISON_TYPE || index == POISON_TYPE) return POISON_TYPE;
+    TypeInfo info = *self.types.get(base);
+    ExprFacts* facts = self.facts(context.file, id);
+    if (info.kind == STRUCT && info.is_gpu_ptr) {
+        if (!self.convert(context, expr.b, UINT_TYPE)) return POISON_TYPE;
+        TypeId pointee = self.types.args_of(base)[0];
+        if (!self.check_gpu_type(pointee, span)) return POISON_TYPE;
+        facts = self.facts(context.file, id);
+        facts.ref = GPU_ELEMENT;
+        facts.assignable = true;
+        return pointee;
+    }
+    if (info.kind != ARRAY && info.kind != VECTOR) {
+        self.error(span, "'%s' cannot be indexed", info.name);
+        return POISON_TYPE;
+    }
+    if (!self.types.is_integer(self.types.flat(index))) {
+        self.error(
+            self.expr_span(context.file, expr.b), "an index must be an integer, not '%s'", self.types.name(index));
+        return POISON_TYPE;
+    }
+    ConstValue* value = self.constant_of(context.file, expr.b);
+    if (value && (value.integer < 0 || value.integer >= info.length)) {
+        self.error(
+            self.expr_span(context.file, expr.b), "the index %s is out of range for '%s'", tree.text(index_expr.token),
+            info.name);
+        return POISON_TYPE;
+    }
+    facts = self.facts(context.file, id);
+    facts.assignable = self.facts(context.file, expr.a).assignable;
+    return info.element;
+}
+
+fn TypeId Checker.check_init_list(&self, Context context, ExprId id, Expr expr, TypeId expected) {
+    SyntaxTree* tree = self.tree(context.file);
+    SourceSpan span = tree.span(expr.token);
+    if (expected == POISON_TYPE) {
+        self.error(span, "the type of this initializer list is not known; give it a type with a declaration or a cast");
+        return POISON_TYPE;
+    }
+    TypeId type = self.types.flat(expected);
+    if (!self.complete(type)) return POISON_TYPE;
+    TypeInfo info = *self.types.get(type);
+    uint[] elements = tree.ids(expr.list);
+    switch (info.kind) {
+        case STRUCT:
+            MemberInfo[] members = self.types.members_of(type);
+            foreach (position, element : elements) {
+                Expr item = *tree.expr((ExprId)element);
+                if (item.kind == INDEX_DESIGNATOR) {
+                    self.error(tree.span(item.token), "a struct has no index; use '.member = value'");
+                    return POISON_TYPE;
+                }
+                if (item.kind != DESIGNATOR) {
+                    if (position >= members.len) {
+                        self.error(
+                            self.expr_span(context.file, (ExprId)element), "'%s' has only %d members", info.name,
+                            members.len);
+                        return POISON_TYPE;
+                    }
+                    TypeId member_type = self.types.members_of(type)[position].type;
+                    self.check_expr(context, (ExprId)element, member_type);
+                    self.convert(context, (ExprId)element, member_type);
+                    continue;
+                }
+                String name = tree.text(item.token);
+                int member = self.types.member_index(type, name);
+                if (member < 0) {
+                    self.error(tree.span(item.token), "'%s' has no member '%s'", info.name, name);
+                    return POISON_TYPE;
+                }
+                ExprFacts* facts = self.facts(context.file, (ExprId)element);
+                *facts = { .ref = MEMBER, .index = (uint)member };
+                TypeId member_type = self.types.members_of(type)[member].type;
+                facts.type = member_type;
+                facts.target = member_type;
+                if (item.a == syntax::NO_EXPR) {
+                    if (member_type != BOOL_TYPE) {
+                        self.error(tree.span(item.token), "'.%s' without a value needs a bool member", name);
+                        return POISON_TYPE;
+                    }
+                    continue;
+                }
+                if (tree.expr(item.a).kind == DESIGNATOR || tree.expr(item.a).kind == INDEX_DESIGNATOR) {
+                    self.error(tree.span(item.token), "c3sl does not support a nested designator yet");
+                    return POISON_TYPE;
+                }
+                self.check_expr(context, item.a, member_type);
+                self.convert(context, item.a, member_type);
+            }
+        case VECTOR:
+        case ARRAY:
+            if (elements.len > info.length) {
+                self.error(span, "'%s' has %d elements, but the list has %d", info.name, info.length, elements.len);
+                return POISON_TYPE;
+            }
+            if (info.kind == VECTOR && elements.len != 0 && elements.len != info.length) {
+                self.error(span, "'%s' needs %d elements, but the list has %d", info.name, info.length, elements.len);
+                return POISON_TYPE;
+            }
+            foreach (element : elements) {
+                Expr item = *tree.expr((ExprId)element);
+                if (item.kind == DESIGNATOR || item.kind == INDEX_DESIGNATOR) {
+                    self.error(tree.span(item.token), "c3sl does not support designators in an array or a vector yet");
+                    return POISON_TYPE;
+                }
+                self.check_expr(context, (ExprId)element, info.element);
+                self.convert(context, (ExprId)element, info.element);
+            }
+        default:
+            self.error(span, "an initializer list cannot make a '%s'", info.name);
+            return POISON_TYPE;
+    }
+    return expected;
+}
+
+// --- Calls ---
+
+fn TypeId Checker.check_call(&self, Context context, ExprId id, Expr expr) {
+    SyntaxTree* tree = self.tree(context.file);
+    Expr callee = *tree.expr(expr.a);
+    SourceSpan span = tree.span(callee.token);
+    *self.facts(context.file, expr.a) = {};
+    uint[] args = tree.ids(expr.list);
+    switch (callee.kind) {
+        case MEMBER:
+            return self.check_method_call(
+                context: context,
+                id:      id,
+                expr:    expr,
+                callee:  callee,
+            );
+        case NAME:
+            if (callee.list.count > 0) {
+                self.error(span, "generic functions are planned for phase 3");
+                return POISON_TYPE;
+            }
+            uint symbol = self.lookup(context, callee.name, true);
+            if (symbol == NO_SYMBOL) {
+                foreach (arg : args) self.check_expr(context, self.arg_value(context.file, (ExprId)arg));
+                return POISON_TYPE;
+            }
+            Decl* decl = self.decl_of(self.symbols[symbol].decl);
+            String name = self.symbols[symbol].name;
+            if (decl.kind == HOST_ONLY && decl.host_kind == MACRO && self.is_c3sl_symbol(symbol)) {
+                self.error(span, "the built-in '%s' is not supported yet", name);
+                return POISON_TYPE;
+            }
+            if (decl.kind != FUNCTION) {
+                self.error(span, "'%s' is not a function", name);
+                return POISON_TYPE;
+            }
+            uint function = self.function_of(symbol, POISON_TYPE);
+            FunctionInfo info = self.functions[function];
+            if (info.stage != NONE) {
+                self.error(span, "'%s' is an entry point; an entry point cannot be called", name);
+                return POISON_TYPE;
+            }
+            if (!decl.flags.has_body && !info.is_builtin) {
+                self.error(span, "'%s' has no body that c3sl can compile; it is host-only", name);
+                return POISON_TYPE;
+            }
+            if (info.is_builtin) {
+                self.error(span, "the built-in '%s' is not supported yet", name);
+                return POISON_TYPE;
+            }
+            bool args_valid = self.check_args(
+                context:     context,
+                call:        id,
+                function:    function,
+                args:        args,
+                first_param: 0,
+            );
+            if (!args_valid) return POISON_TYPE;
+            ExprFacts* facts = self.facts(context.file, id);
+            facts.operation = CALL;
+            facts.function = function;
+            self.add_call(function);
+            return info.result;
+        default:
+            self.error(span, "only a function or a method can be called");
+            return POISON_TYPE;
+    }
+}
+
+fn ExprId Checker.arg_value(&self, uint file, ExprId arg) {
+    Expr* expr = self.tree(file).expr(arg);
+    return expr.kind == NAMED_ARG || expr.kind == SPLAT ? expr.a : arg;
+}
+
+fn TypeId Checker.check_method_call(&self, Context context, ExprId id, Expr expr, Expr callee) {
+    SyntaxTree* tree = self.tree(context.file);
+    SourceSpan span = tree.span(callee.token);
+    String name = tree.text(callee.token);
+    TypeId receiver = self.check_expr(context, callee.a);
+    if (receiver == POISON_TYPE) return POISON_TYPE;
+    TypeInfo info = *self.types.get(receiver);
+    String owner = info.name;
+    if (info.args_count > 0) owner = self.symbols[self.symbol_of_decl(info.decl)].name;
+    uint? symbol = self.methods.get(string::tformat("%s.%s", owner, name));
+    if (catch symbol) {
+        self.error(span, "'%s' has no method '%s'", info.name, name);
+        return POISON_TYPE;
+    }
+    if (!info.is_gpu_ptr) {
+        self.error(span, "methods are planned for phase 3");
+        return POISON_TYPE;
+    }
+    Operation operation;
+    switch (name) {
+        case "load": operation = GPU_LOAD;
+        case "store": operation = GPU_STORE;
+        case "offset": operation = GPU_OFFSET;
+        default:
+            self.error(span, "use the index operator instead of '%s': 'ptr[i]', 'ptr[i] = value', or '&ptr[i]'", name);
+            return POISON_TYPE;
+    }
+    TypeId pointee = self.types.args_of(receiver)[0];
+    if (!self.check_gpu_type(pointee, span)) return POISON_TYPE;
+    uint function = self.function_of(symbol, receiver);
+    bool args_valid = self.check_args(
+        context:     context,
+        call:        id,
+        function:    function,
+        args:        tree.ids(expr.list),
+        first_param: 1,
+    );
+    if (!args_valid) return POISON_TYPE;
+    ExprFacts* facts = self.facts(context.file, id);
+    facts.operation = operation;
+    facts.function = function;
+    return self.functions[function].result;
+}
+
+<* Match the arguments of a call with the parameters from `first_param` on, as C3 does: positional
+   arguments first, then named ones. A parameter without an argument needs a default value. *>
+fn bool Checker.check_args(&self, Context context, ExprId call, uint function, uint[] args, uint first_param) {
+    SyntaxTree* tree = self.tree(context.file);
+    FunctionInfo info = self.functions[function];
+    ParamInfo[] params = self.params.array_view()[info.params_start + first_param:info.params_count - first_param];
+    bool[32] given;
+    SourceSpan call_span = self.expr_span(context.file, call);
+    if (params.len > given.len) {
+        self.error(call_span, "c3sl supports at most %d parameters", given.len);
+        return false;
+    }
+    bool ok = true;
+    bool named_seen = false;
+    foreach (position, arg : args) {
+        Expr item = *tree.expr((ExprId)arg);
+        SourceSpan span = tree.span(item.token);
+        usz param = (usz)position;
+        ExprId value = (ExprId)arg;
+        if (item.kind == SPLAT) {
+            self.error(span, "c3sl does not support '...' arguments");
+            ok = false;
+            continue;
+        }
+        if (item.kind == NAMED_ARG) {
+            named_seen = true;
+            String name = tree.text(item.token);
+            param = params.len;
+            foreach (index, &candidate : params) {
+                if (candidate.name == name) param = (usz)index;
+            }
+            if (param == params.len) {
+                self.error(span, "the function has no parameter '%s'", name);
+                self.check_expr(context, item.a);
+                ok = false;
+                continue;
+            }
+            value = item.a;
+            *self.facts(context.file, (ExprId)arg) = { .index = (uint)param };
+        } else if (named_seen) {
+            self.error(span, "a positional argument cannot follow a named argument");
+            ok = false;
+            continue;
+        }
+        if (param >= params.len) {
+            self.error(span, "too many arguments: the function takes %d", params.len);
+            ok = false;
+            break;
+        }
+        if (given[param]) {
+            self.error(span, "the parameter '%s' already has an argument", params[param].name);
+            ok = false;
+        }
+        given[param] = true;
+        TypeId type = self.check_expr(context, value, params[param].type);
+        if (type == POISON_TYPE || !self.convert(context, value, params[param].type)) ok = false;
+        if (item.kind == NAMED_ARG) {
+            ExprFacts* facts = self.facts(context.file, (ExprId)arg);
+            facts.type = type;
+            facts.target = params[param].type;
+        }
+    }
+    foreach (index, &param : params) {
+        if (given[index] || param.default_value != syntax::NO_EXPR) continue;
+        self.error(call_span, "the argument for '%s' is missing", param.name);
+        ok = false;
+    }
+    return ok;
+}
+
+<* The symbol of a declaration, or NO_SYMBOL. *>
+fn uint Checker.symbol_of_decl(&self, DeclRef ref) {
+    foreach (index, &symbol : self.symbols) {
+        if (symbol.decl.file == ref.file && symbol.decl.decl == ref.decl) return (uint)index;
+    }
+    return NO_SYMBOL;
+}
+
+<* Check that a type can be in GPU memory (language, sections 4.1 and 4.5). *>
+fn bool Checker.check_gpu_type(&self, TypeId type, SourceSpan span) {
+    if (!self.complete(type)) return false;
+    String reason = self.gpu_type_problem(type);
+    if (reason.len == 0) return true;
+    self.error(span, "'%s' cannot be in GPU memory: %s", self.types.name(type), reason);
+    return false;
+}
+
+<* Why a type cannot be in GPU memory, or an empty string. The result is temporary. *>
+fn String Checker.gpu_type_problem(&self, TypeId type) {
+    TypeInfo info = *self.types.get(type);
+    switch (info.kind) {
+        case BOOL:
+            return "a 'bool' is not allowed in GPU memory; use 'uint', or a bool field of a bitstruct";
+        case POINTER:
+            return "a local pointer cannot be in GPU memory; use a 'GpuPtr'";
+        case VECTOR:
+        case ARRAY:
+        case TYPEDEF:
+        case ENUM:
+        case CONSTDEF:
+            return self.gpu_type_problem(info.element);
+        case STRUCT:
+            foreach (member : self.types.members_of(type)) {
+                String problem = self.gpu_type_problem(member.type);
+                if (problem.len > 0) return string::tformat(
+                    "the member '%s' has the type '%s'", member.name, self.types.name(member.type));
+            }
+            return "";
+        default:
+            return "";
+    }
+}

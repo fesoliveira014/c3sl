@@ -45,39 +45,56 @@ fn void? collect_imports(
             inputs:    files,
         )!;
     }
-    for (sz next = 0; next < files.len(); next++) {
-        TokenList tokens = syntax::lex_source(
-            allocator:   allocator,
-            sources:     sources,
-            source:      (*files)[next],
-            diagnostics: diagnostics,
-        );
-        defer syntax::destroy_token_list(&tokens);
-        FileHeader header = read_header(allocator, &tokens, diagnostics);
-        defer destroy_header(&header);
-        foreach (name : header.modules) {
-            add_module_files(
-                index:           &index,
-                name:            name,
-                with_submodules: false,
-                files:           files,
+    @pool() {
+        List{String} declared;
+        declared.tinit();
+        List{ModuleImport} missing;
+        missing.tinit();
+        for (sz next = 0; next < files.len(); next++) {
+            TokenList tokens = syntax::lex_source(
+                allocator:   allocator,
+                sources:     sources,
+                source:      (*files)[next],
+                diagnostics: diagnostics,
             );
-        }
-        foreach (&module_import : header.imports) {
-            if (is_standard_module(module_import.name)) continue;
-            bool found = add_module_files(
-                index:           &index,
-                name:            module_import.name,
-                with_submodules: true,
-                files:           files,
-            );
-            if (!found) {
-                c3slc::report_error(
-                    diagnostics, module_import.span,
-                    "no file in the search directories declares the module '%s'", module_import.name);
+            defer syntax::destroy_token_list(&tokens);
+            FileHeader header = read_header(allocator, &tokens, diagnostics);
+            defer destroy_header(&header);
+            foreach (name : header.modules) {
+                declared.push(name.tcopy());
+                add_module_files(
+                    index:           &index,
+                    name:            name,
+                    with_submodules: false,
+                    files:           files,
+                );
+            }
+            foreach (&module_import : header.imports) {
+                if (is_standard_module(module_import.name)) continue;
+                bool found = add_module_files(
+                    index:           &index,
+                    name:            module_import.name,
+                    with_submodules: true,
+                    files:           files,
+                );
+                if (!found) missing.push({ .name = module_import.name.tcopy(), .span = module_import.span });
             }
         }
+        foreach (&module_import : missing) {
+            if (declares(&declared, module_import.name)) continue;
+            c3slc::report_error(
+                diagnostics, module_import.span,
+                "no file in the search directories declares the module '%s'", module_import.name);
+        }
+    };
+}
+
+<* True when a loaded file declares the module `name` or one of its sub-modules. *>
+fn bool declares(List{String}* declared, String name) {
+    foreach (module_name : *declared) {
+        if (module_matches(module_name, name, true)) return true;
     }
+    return false;
 }
 
 <* Read the `module` and `import` declarations of one file.

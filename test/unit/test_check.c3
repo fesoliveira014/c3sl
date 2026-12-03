@@ -1,0 +1,171 @@
+module c3slc_test;
+import c3slc, c3slc::check @public, c3slc::syntax @public;
+
+fn void test_check_doubler_entry_point() @test {
+    Compilation compilation = c3slc::create_compilation(mem);
+    defer c3slc::destroy_compilation(&compilation);
+    CompileOptions options = {
+        .inputs      = { "test/shaders/doubler.c3sl" },
+        .search_dirs = { "lib/c3sl.c3l", "test/shaders" },
+    };
+    c3slc::find_modules(&compilation, &options)!!;
+    c3slc::parse_modules(&compilation)!!;
+    (void)c3slc::check_modules(&compilation);
+    assert_no_check_errors(&compilation);
+    Checker* checker = &compilation.checker;
+    FunctionInfo* entry = null;
+    foreach (&function : checker.functions) {
+        if (function.stage == COMPUTE) entry = function;
+    }
+    assert(entry, "no compute entry point");
+    assert(entry.local_size == { 64, 1, 1 });
+    assert(entry.params_count == 2);
+    assert(checker.params[(sz)entry.params_start].role == PUSH);
+    ParamInfo id = checker.params[(sz)entry.params_start + 1];
+    assert(id.role == BUILTIN && id.builtin == GLOBAL_INVOCATION_ID);
+}
+
+<* The expected values come from `c3c` 0.8.6: `Type::size`, `Type::alignment`, and `$reflect(Type.member).offset`. *>
+fn void test_struct_layout_matches_c3c() @test {
+    String text = CHECK_PREFIX +++ `
+struct Mixed {
+    float a;
+    Vec3f b;
+    ushort c;
+    GpuPtr{float} p;
+    uint[3] d;
+    char e;
+}
+struct Aligned @align(16) {
+    float x;
+}
+struct Packed @packed {
+    char a;
+    uint b;
+}
+struct Over {
+    char a;
+    uint b @align(16);
+}`;
+    Compilation compilation = check_text(text);
+    defer c3slc::destroy_compilation(&compilation);
+    assert_no_check_errors(&compilation);
+    expect_layout(
+        compilation: &compilation,
+        name:        "Mixed",
+        size:        48,
+        alignment:   8,
+        offsets:     { 0, 4, 16, 24, 32, 44 },
+    );
+    expect_layout(
+        compilation: &compilation,
+        name:        "Aligned",
+        size:        16,
+        alignment:   16,
+        offsets:     { 0 },
+    );
+    expect_layout(
+        compilation: &compilation,
+        name:        "Packed",
+        size:        5,
+        alignment:   1,
+        offsets:     { 0, 1 },
+    );
+    expect_layout(
+        compilation: &compilation,
+        name:        "Over",
+        size:        32,
+        alignment:   16,
+        offsets:     { 0, 16 },
+    );
+}
+
+fn void test_generic_instance_is_made_once() @test {
+    String text = CHECK_PREFIX +++ `
+struct First { GpuPtr{float} values; }
+struct Second { GpuPtr{float} values; GpuPtr{uint} counts; }`;
+    Compilation compilation = check_text(text);
+    defer c3slc::destroy_compilation(&compilation);
+    assert_no_check_errors(&compilation);
+    usz count;
+    foreach (&info : compilation.checker.types.types) {
+        if (info.name == "GpuPtr{float}") count++;
+    }
+    assert(count == 1, "GpuPtr{float} exists %d times", count);
+    TypeId b = type_named(&compilation, "case_shader", "Second");
+    TypeInfo* counts = compilation.checker.types.get(compilation.checker.types.members_of(b)[1].type);
+    assert(counts.is_gpu_ptr && counts.size == 8 && counts.alignment == 8);
+}
+
+fn void test_constants_fold() @test {
+    String text = CHECK_PREFIX +++ `
+const uint N = (1u << 4) * 4;
+const float H = 1.0f / 4;
+const bool B = N > 10 && H < 1;
+const int M = -(int)N % 5;
+const uint K = doubler::GROUP_SIZE + 1;`;
+    Compilation compilation = check_text(text);
+    defer c3slc::destroy_compilation(&compilation);
+    assert_no_check_errors(&compilation);
+    assert(constant_named(&compilation, "N").integer == 64);
+    assert(constant_named(&compilation, "H").real == 0.25);
+    assert(constant_named(&compilation, "B").boolean);
+    assert(constant_named(&compilation, "M").integer == -4);
+    assert(constant_named(&compilation, "K").integer == 65);
+}
+
+fn void test_entry_point_errors() @test {
+    expect_check_error(
+        "fn void compute(DoublerPush push @Push) @Compute {}",
+        "needs '@LocalSize(x, y, z)'", "compute(");
+    expect_check_error(
+        "fn void compute(DoublerPush push @Push, uint id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {}",
+        "has the type 'uint[<3>]', not 'uint'", "id @Global");
+    expect_check_error(
+        "fn void compute(DoublerPush push @Push, uint count) @Compute @LocalSize(64, 1, 1) {}",
+        "needs an interface attribute", "count)");
+    expect_check_error(
+        "fn void compute(DoublerPush push @Push, DoublerPush again @Push) @Compute @LocalSize(64, 1, 1) {}",
+        "at most one '@Push'", "again");
+    expect_check_error(
+        "fn void compute(DoublerPush push @Push) @Compute @LocalSize(0, 1, 1) {}",
+        "must be an integer of 1 or more", "@LocalSize");
+    expect_check_error(
+        "fn float[<4>] vertex(uint index @VertexIndex) @Vertex { return {}; }",
+        "planned for phase 2", "@Vertex {");
+    expect_check_error(
+        "struct BadPush { uint count; bool flag; }\n"
+        "fn void compute(BadPush push @Push) @Compute @LocalSize(64, 1, 1) {}",
+        "the member 'flag' has the type 'bool'", "push @Push");
+}
+
+fn void test_declaration_errors() @test {
+    expect_check_error("const uint A = B;\nconst uint B = A;", "refers to itself", "A = B");
+    expect_check_error("const uint A = 1;\nconst uint A = 2;", "already declared", "A = 2");
+    expect_check_error("struct Node { Node next; }", "contains itself", "Node {");
+    expect_check_error(
+        "uint seed;\nfn uint next() { seed = seed + 1; return seed; }", "such as 'seed', are not supported", "seed;");
+    expect_check_error("struct Sized { usz size; }", "host-only", "usz");
+    expect_check_error("struct Values { GpuPtr values; }", "is generic", "GpuPtr values");
+    expect_check_error(
+        "fn uint twice(uint x) { if (x > 1) { return x * 2; } }", "can end without a 'return'", "twice(");
+    expect_check_error(
+        "fn uint down(uint x) { return x > 0 ? down(x - 1) : 0; }", "recursion is not allowed", "down(uint");
+    expect_check_error(
+        "fn void compute(DoublerPush push @Push) @Compute @LocalSize(64, 1, 1) { compute(push); }",
+        "cannot be called", "compute(push)");
+}
+
+fn void test_expression_errors() @test {
+    const String ENTRY = "fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId)"
+        " @Compute @LocalSize(64, 1, 1) {\n";
+    expect_check_error(ENTRY +++ "    int x = id.x;\n}", "'uint' cannot implicitly be converted to 'int'", "id.x;");
+    expect_check_error(ENTRY +++ "    uint x = missing + 1;\n}", "'missing' is not declared", "missing");
+    expect_check_error(
+        ENTRY +++ "    push.root.load().count = 3;\n}", "cannot be assigned", "push.root.load().count = 3");
+    expect_check_error(
+        ENTRY +++ "    float x = push.root.load().input[1u] * 2;\n    long y = (int)x * 2;\n}", "needs a cast",
+        "(int)x * 2");
+    expect_check_error(ENTRY +++ "    uint x = id.q;\n}", "not a swizzle", "q;");
+    expect_check_error(ENTRY +++ "    uint x = GROUP_SIZE;\n}", "needs its module path", "GROUP_SIZE;");
+}

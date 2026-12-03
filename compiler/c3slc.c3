@@ -1,6 +1,6 @@
 module c3slc;
 import std::io, std::io::file, std::collections::list;
-import c3slc::driver @public, c3slc::syntax @public;
+import c3slc::driver @public, c3slc::syntax @public, c3slc::check @public;
 
 const String VERSION = "0.1.0";
 
@@ -17,6 +17,8 @@ struct Compilation {
     DiagnosticList diagnostics;
     List{SourceId} files;
     List{SyntaxTree} trees;
+    Checker checker;
+    bool has_checker;
     String failed_path;
 }
 
@@ -37,6 +39,7 @@ fn Compilation create_compilation(Allocator allocator) {
 <* Free everything that a compilation holds.
    @param [&inout] compilation : "A compilation from create_compilation." *>
 fn void destroy_compilation(Compilation* compilation) {
+    if (compilation.has_checker) check::destroy_checker(&compilation.checker);
     foreach (&tree : compilation.trees) syntax::destroy_syntax_tree(tree);
     compilation.trees.free();
     compilation.files.free();
@@ -61,7 +64,16 @@ fn void? find_modules(Compilation* compilation, CompileOptions* options) {
         }
         compilation.files.push(source);
     }
-    foreach (dir : options.search_dirs) {
+    return find_imports(compilation, options.search_dirs);
+}
+
+<* Load every .c3sl or .c3i file that the files of the compilation import, directly or not.
+   When a search directory is missing, `compilation.failed_path` names it.
+   @param [&inout] compilation : "A compilation that holds its input files."
+   @param search_dirs : "The directories to search."
+   @return "Nothing; SEARCH_DIR_NOT_FOUND, SOURCE_ERRORS, or the fault of a file read." *>
+fn void? find_imports(Compilation* compilation, String[] search_dirs) {
+    foreach (dir : search_dirs) {
         if (!file::is_dir(dir)) {
             compilation.failed_path = dir;
             return SEARCH_DIR_NOT_FOUND~;
@@ -71,7 +83,7 @@ fn void? find_modules(Compilation* compilation, CompileOptions* options) {
         allocator:   compilation.allocator,
         sources:     &compilation.sources,
         diagnostics: &compilation.diagnostics,
-        search_dirs: options.search_dirs,
+        search_dirs: search_dirs,
         files:       &compilation.files,
     )!;
     if (compilation.diagnostics.error_count > 0) return SOURCE_ERRORS~;
@@ -93,6 +105,25 @@ fn void? parse_modules(Compilation* compilation) {
             parse_bodies: path.ends_with(".c3sl"),
         ));
     }
+    if (compilation.diagnostics.error_count > 0) return SOURCE_ERRORS~;
+}
+
+<* Check the parsed files: resolve names, check types, compute layouts, and check each entry point.
+   `compilation.checker` holds the result.
+   @param [&inout] compilation : "A compilation after parse_modules."
+   @return "Nothing; SOURCE_ERRORS when the checker reports an error." *>
+fn void? check_modules(Compilation* compilation) {
+    check::init_checker(
+        checker:     &compilation.checker,
+        allocator:   compilation.allocator,
+        sources:     &compilation.sources,
+        diagnostics: &compilation.diagnostics,
+        trees:       compilation.trees.array_view(),
+    );
+    compilation.has_checker = true;
+    @pool() {
+        compilation.checker.check_program();
+    };
     if (compilation.diagnostics.error_count > 0) return SOURCE_ERRORS~;
 }
 

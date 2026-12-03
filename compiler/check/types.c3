@@ -1,0 +1,252 @@
+module c3slc::check @private;
+import std::collections::list;
+import c3slc, c3slc::syntax @public;
+
+typedef TypeId = uint;
+
+enum TypeKind {
+    POISON,
+    VOID,
+    BOOL,
+    INTEGER,
+    FLOAT,
+    VECTOR,
+    ARRAY,
+    POINTER,
+    STRUCT,
+    TYPEDEF,
+    ENUM,
+    CONSTDEF,
+    BITSTRUCT,
+}
+
+enum LayoutState {
+    NOT_STARTED,
+    IN_PROGRESS,
+    DONE,
+}
+
+// The fixed ids of the built-in types, in the order of init_type_table.
+// POISON_TYPE is the type of an expression with an error. It stops further messages about that expression.
+const TypeId POISON_TYPE = (TypeId)0;
+const TypeId VOID_TYPE = (TypeId)1;
+const TypeId BOOL_TYPE = (TypeId)2;
+const TypeId ICHAR_TYPE = (TypeId)3;
+const TypeId CHAR_TYPE = (TypeId)4;
+const TypeId SHORT_TYPE = (TypeId)5;
+const TypeId USHORT_TYPE = (TypeId)6;
+const TypeId INT_TYPE = (TypeId)7;
+const TypeId UINT_TYPE = (TypeId)8;
+const TypeId LONG_TYPE = (TypeId)9;
+const TypeId ULONG_TYPE = (TypeId)10;
+const TypeId FLOAT16_TYPE = (TypeId)11;
+const TypeId FLOAT_TYPE = (TypeId)12;
+const TypeId DOUBLE_TYPE = (TypeId)13;
+
+<* A declaration in one of the syntax trees of a compilation. *>
+struct DeclRef {
+    uint file;
+    DeclId decl;
+}
+
+<* One type. `element` is the element of a vector, an array, or a pointer, and the backing type of a typedef,
+   an enum, a constdef, or a bitstruct. A struct made from a generic declaration has its arguments in
+   `TypeTable.args`. *>
+struct TypeInfo {
+    TypeKind kind;
+    String name;
+    uint size;
+    uint alignment;
+    bool is_signed;
+    bool is_inline;
+    bool is_gpu_ptr;
+    LayoutState state;
+    TypeId element;
+    uint length;
+    DeclRef decl;
+    uint args_start;
+    uint args_count;
+    uint first_member;
+    uint member_count;
+}
+
+struct MemberInfo {
+    String name;
+    TypeId type;
+    uint offset;
+    SourceSpan span;
+}
+
+struct TypeTable {
+    Allocator allocator;
+    List{TypeInfo} types;
+    List{MemberInfo} members;
+    List{TypeId} args;
+    List{String} names;
+}
+
+fn void init_type_table(TypeTable* table, Allocator allocator) {
+    table.allocator = allocator;
+    table.types.init(allocator);
+    table.members.init(allocator);
+    table.args.init(allocator);
+    table.names.init(allocator);
+    table.types.push({ .kind = POISON, .name = "<error>", .state = DONE });
+    table.types.push({ .kind = VOID, .name = "void", .state = DONE });
+    table.types.push({ .kind = BOOL, .name = "bool", .size = 1, .alignment = 1, .state = DONE });
+    table.add_scalar(INTEGER, "ichar", 1, true);
+    table.add_scalar(INTEGER, "char", 1, false);
+    table.add_scalar(INTEGER, "short", 2, true);
+    table.add_scalar(INTEGER, "ushort", 2, false);
+    table.add_scalar(INTEGER, "int", 4, true);
+    table.add_scalar(INTEGER, "uint", 4, false);
+    table.add_scalar(INTEGER, "long", 8, true);
+    table.add_scalar(INTEGER, "ulong", 8, false);
+    table.add_scalar(FLOAT, "float16", 2, true);
+    table.add_scalar(FLOAT, "float", 4, true);
+    table.add_scalar(FLOAT, "double", 8, true);
+}
+
+fn void destroy_type_table(TypeTable* table) {
+    foreach (&name : table.names) name.free(table.allocator);
+    table.names.free();
+    table.types.free();
+    table.members.free();
+    table.args.free();
+}
+
+fn void TypeTable.add_scalar(&self, TypeKind kind, String name, uint size, bool is_signed) {
+    self.types.push({
+        .kind      = kind,
+        .name      = name,
+        .size      = size,
+        .alignment = size,
+        .is_signed = is_signed,
+        .state     = DONE,
+    });
+}
+
+fn TypeInfo* TypeTable.get(&self, TypeId id) => self.types.get_ref((sz)id);
+
+fn TypeId TypeTable.add(&self, TypeInfo info) {
+    self.types.push(info);
+    return (TypeId)(self.types.len() - 1);
+}
+
+<* A copy of `text` that lives as long as the table. *>
+fn String TypeTable.own(&self, String text) {
+    String copy = text.copy(self.allocator);
+    self.names.push(copy);
+    return copy;
+}
+
+fn TypeId[] TypeTable.args_of(&self, TypeId id) {
+    TypeInfo* info = self.get(id);
+    return self.args.array_view()[info.args_start:info.args_count];
+}
+
+fn MemberInfo[] TypeTable.members_of(&self, TypeId id) {
+    TypeInfo* info = self.get(id);
+    return self.members.array_view()[info.first_member:info.member_count];
+}
+
+fn TypeId TypeTable.find_composite(&self, TypeKind kind, TypeId element, uint length) {
+    foreach (index, &info : self.types) {
+        if (info.kind == kind && info.element == element && info.length == length) return (TypeId)index;
+    }
+    return POISON_TYPE;
+}
+
+fn TypeId TypeTable.vector(&self, TypeId element, uint length) {
+    TypeId found = self.find_composite(VECTOR, element, length);
+    if (found != POISON_TYPE) return found;
+    TypeInfo* inner = self.get(element);
+    return self.add({
+        .kind      = VECTOR,
+        .name      = self.own(string::tformat("%s[<%d>]", inner.name, length)),
+        .size      = inner.size * length,
+        .alignment = inner.alignment,
+        .is_signed = inner.is_signed,
+        .state     = DONE,
+        .element   = element,
+        .length    = length,
+    });
+}
+
+<* An array type. The size is known only when the layout of the element is done. *>
+fn TypeId TypeTable.array(&self, TypeId element, uint length) {
+    TypeId found = self.find_composite(ARRAY, element, length);
+    if (found != POISON_TYPE) return found;
+    TypeInfo* inner = self.get(element);
+    return self.add({
+        .kind      = ARRAY,
+        .name      = self.own(string::tformat("%s[%d]", inner.name, length)),
+        .size      = inner.size * length,
+        .alignment = inner.alignment,
+        .state     = inner.state,
+        .element   = element,
+        .length    = length,
+    });
+}
+
+fn TypeId TypeTable.pointer(&self, TypeId element) {
+    TypeId found = self.find_composite(POINTER, element, 0);
+    if (found != POISON_TYPE) return found;
+    return self.add({
+        .kind      = POINTER,
+        .name      = self.own(string::tformat("%s*", self.get(element).name)),
+        .size      = 8,
+        .alignment = 8,
+        .state     = DONE,
+        .element   = element,
+    });
+}
+
+fn TypeKind TypeTable.kind(&self, TypeId id) => self.get(id).kind;
+
+fn String TypeTable.name(&self, TypeId id) => self.get(id).name;
+
+<* The type that arithmetic uses: a typedef or a constdef is replaced by its underlying type. *>
+fn TypeId TypeTable.flat(&self, TypeId id) {
+    while (true) {
+        TypeInfo* info = self.get(id);
+        if (info.kind != TYPEDEF && info.kind != CONSTDEF) return id;
+        id = info.element;
+    }
+}
+
+fn bool TypeTable.is_integer(&self, TypeId id) => self.kind(id) == INTEGER;
+
+fn bool TypeTable.is_float(&self, TypeId id) => self.kind(id) == FLOAT;
+
+fn bool TypeTable.is_numeric(&self, TypeId id) {
+    TypeKind kind = self.kind(id);
+    return kind == INTEGER || kind == FLOAT;
+}
+
+fn bool TypeTable.is_signed(&self, TypeId id) => self.get(id).is_signed;
+
+fn uint TypeTable.bits(&self, TypeId id) => self.get(id).size * 8;
+
+<* The element type of a vector, or the type itself. *>
+fn TypeId TypeTable.scalar_of(&self, TypeId id) {
+    TypeInfo* info = self.get(id);
+    return info.kind == VECTOR ? info.element : id;
+}
+
+fn bool TypeTable.is_vector(&self, TypeId id) => self.kind(id) == VECTOR;
+
+fn bool TypeTable.is_poison(&self, TypeId id) => id == POISON_TYPE;
+
+<* The member of a struct with the name `name`, or -1. *>
+fn int TypeTable.member_index(&self, TypeId id, String name) {
+    foreach (index, member : self.members_of(id)) {
+        if (member.name == name) return (int)index;
+    }
+    return -1;
+}
+
+fn uint align_up(uint value, uint alignment) {
+    if (alignment <= 1) return value;
+    return (value + alignment - 1) / alignment * alignment;
+}

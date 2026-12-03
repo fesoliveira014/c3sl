@@ -1,0 +1,115 @@
+# Bodies of a compute entry point. scripts/check_conformance.py puts each line in
+# its template, which declares: root, u (uint), i (int), f (float), d (double),
+# c (char), l (long), fv (float[<3>]), and uv (uint[<3>]).
+
+# Integer conversions
+u = u + i;
+int x = u;
+uint x = i;
+long x = i;
+long x = i * 2;
+long x = i / 2;
+long x = -i;
+ulong x = u;
+char x = c + 1;
+char x = c + c;
+char x = 300;
+uint x = -1;
+int x = -2147483648;
+uint x = 0x8000_0000;
+int x = 0x8000_0000;
+long x = 3_000_000_000;
+uint x = 'a';
+
+# Float conversions
+float x = i;
+float x = i * 2;
+float x = f * 2.0;
+float x = d * 2;
+double x = f * f;
+double x = f;
+float x = d;
+int x = 1.0;
+
+# Compound assignments
+u += i;
+u += 1;
+c += 1;
+f *= i;
+f += 2.0;
+u++;
+1 = u;
+
+# Conditions and bools
+bool b = u;
+if (u) { u = 2; }
+bool b = u && f > 1;
+uint x = u ? 1 : 2;
+uint x = u ? i : 2;
+char x = u ? c : 2;
+uint x = f < i ? 1u : 2u;
+bool b = uv < uv;
+bool b = fv == fv;
+
+# Vectors
+fv = fv * 2.0;
+fv = fv * 2;
+uv = uv + 1;
+uv = uv * i;
+uv = uv * c;
+fv = uv;
+fv = fv * uv;
+float x = fv.x + fv.y;
+fv.xy = fv.zx;
+fv.xx = fv.yz;
+float x = fv.q;
+uint x = uv.w;
+float x = fv.r + fv.y;
+uv = { 1, 2, 3 };
+fv = { 1, 2 };
+float[<3>] x = 1.0f;
+uint[<3>] x = i;
+
+# Shifts and division
+uint x = u << 40;
+uint x = 1u << 31;
+uint x = u >> i;
+int x = 5 / 0;
+
+# Casts
+uint x = (uint)f;
+float x = (float)uv;
+int[<3>] x = (int[<3>])uv;
+(void)u;
+
+# GPU memory
+root.output[u] = root.input[u] * 2.0f;
+root.output[i] = 1.0f;
+push.root.load().count = 3;
+root.count = 4;
+uint x = root.input.address;
+ulong x = root.input.address;
+DoublerRoot copy = { .count = 3, .input = root.input };
+DoublerRoot copy = { .counter = 3 };
+
+# Statements
+for (uint k = 0; k < 4; k++) { u += k; }
+while (u > 0) { u--; break; }
+do { u++; } while (u < 5);
+break;
+uint u = 3;
+reject: switch (u) { default: break; }  # switch is planned for phase 3
+reject: defer u++;  # defer is planned for phase 3
+
+# Names and constants
+uint x = doubler::GROUP_SIZE;
+uint x = GROUP_SIZE;
+uint x = undefined_name;
+const uint K = 4; uint x = K + u;
+const uint K = u;
+var x = 3;
+
+# Arrays
+float[4] a; a[2] = 1.0f; float x = a[1];
+float[4] a; float x = a[4];
+uint[4] arr = { 1, 2, 3, 4 }; uint x = arr[u];

@@ -11,7 +11,9 @@ is [`gpu.c3l`](https://github.com/fesoliveira014/gpu.c3l). The project targets
 ## Status
 
 The support library, the lexer, the module search, the parser, and the `c3slc`
-command line exist. The checker and code generation do not exist yet.
+command line exist. The checker exists for compute shaders. It does not
+support module variables, local pointers, atomic operations, or barriers yet.
+Code generation does not exist yet.
 These documents are the source of truth:
 
 - [docs/architecture.md](docs/architecture.md): the parts of the system, the
@@ -94,15 +96,18 @@ c3c test unit                       # compiler library tests
 c3c test unit --test-filter <name>  # one test
 c3c test support                    # host side of the support library
 python3 scripts/check_shaders.py    # every test shader passes the C3 type checker
+python3 scripts/check_conformance.py  # c3slc --check and c3c agree on each case (build c3slc first)
 ```
 
 `c3c` reads only files that end in `.c3` or `.c3i`. So
 `scripts/check_shaders.py` copies each `.c3sl` file to a temporary `.c3`
 file before it runs `c3c compile -C -D C3SL`.
 
-The program reads and parses modules but does not compile them yet:
+The program reads, parses, and checks modules, but it does not write SPIR-V
+yet:
 
 ```sh
+build/c3slc --check -I lib/c3sl.c3l -I test/shaders test/shaders/doubler.c3sl
 build/c3slc --list-modules -I lib/c3sl.c3l -I test/shaders test/shaders/sprites.c3sl
 build/c3slc --dump-tokens test/shaders/sprites.c3sl
 build/c3slc --dump-tree test/shaders/sprites.c3sl

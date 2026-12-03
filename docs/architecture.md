@@ -230,6 +230,7 @@ flowchart TD
    its `module` line. It also reads `manifest.json` of each unpacked `.c3l`
    library to find the source files of that library. An `import` resolves
    against this index, with the C3 rule that an import includes sub-modules.
+   An `import` also resolves to a module that an input file declares.
 2. **Parse.** The parser accepts the C3 grammar for the constructs that c3sl
    supports. A top-level declaration that c3sl does not support (for example a
    function that returns an optional) is kept as a *host-only* symbol and its
@@ -243,7 +244,8 @@ flowchart TD
    attributes. It then checks each entry point against its stage, computes the
    C3 layout of every type that reaches GPU memory, validates that layout, and
    collects the Vulkan features that each entry point needs. A use of a
-   host-only symbol is an error here.
+   host-only symbol is an error here. `c3slc --check` runs the stages up to
+   this one and writes no file.
 4. **Lower to c3sl IR.** The c3sl IR is the intermediate form of the
    compiler. It is typed and structured: a function body is a tree of blocks,
    `if` regions, loop regions, and `switch` regions. There is no jump to a
@@ -592,6 +594,11 @@ when it has code.
   `c3c` reads only files that end in `.c3` or `.c3i`, so
   `scripts/check_shaders.py` gives it a copy of each `.c3sl` file with a
   `.c3` name.
+- **Agreement with C3.** `scripts/check_conformance.py` puts each line of
+  `test/data/conformance/*.txt` in the body of a compute entry point. It
+  checks the shader with `c3slc --check` and with `c3c`. The two results must
+  agree. A line that starts with `reject:` is valid C3 that c3sl rejects on
+  purpose, and it names the reason.
 - **Shared memory.** A test shader with a workgroup variable, an atomic
   operation, and a barrier runs with more than one workgroup. The result must
   match the result that the host computes.

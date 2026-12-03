@@ -10,6 +10,7 @@ const String USAGE = `usage: c3slc [options] <file>...
 
 Options:
   -I <dir>         Search <dir> and its subdirectories for imported modules.
+  --check          Parse and check the input files and the files that they import. Write nothing.
   --list-modules   List the files that the input files import, directly or not.
   --dump-tokens    Write the tokens of each input file.
   --dump-tree      Write the syntax tree of each input file.
@@ -18,6 +19,7 @@ Options:
 
 enum Mode {
     COMPILE,
+    CHECK,
     LIST_MODULES,
     DUMP_TOKENS,
     DUMP_TREE,
@@ -75,6 +77,8 @@ fn void? parse_arguments(String[] args, Arguments* arguments) {
                 arguments.search_dirs.push(args[++i]);
             case arg.starts_with("-I"):
                 arguments.search_dirs.push(arg[2..]);
+            case arg == "--check":
+                arguments.mode = CHECK;
             case arg == "--list-modules":
                 arguments.mode = LIST_MODULES;
             case arg == "--dump-tokens":
@@ -118,8 +122,9 @@ fn int run(Arguments* arguments) {
                 failure = @catch(c3slc::write_modules(&compilation, io::stdout()));
             } else {
                 failure = @catch(c3slc::parse_modules(&compilation));
-                if (!failure) {
-                    io::eprintfn("c3slc: the compiler parses modules, but it does not check them or write SPIR-V yet");
+                if (!failure) failure = @catch(c3slc::check_modules(&compilation));
+                if (!failure && arguments.mode == COMPILE) {
+                    io::eprintfn("c3slc: the compiler checks modules, but it does not write SPIR-V yet");
                     return EXIT_FAILURE;
                 }
             }
