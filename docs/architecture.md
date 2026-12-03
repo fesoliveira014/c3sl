@@ -207,7 +207,9 @@ The parts are:
   It reads `.c3sl` and `.c3i` files and writes SPIR-V.
 - **The `gpu::shader` module**, shipped by `gpu.c3l` and written in c3sl. It
   replaces the files in `include/shaders/*.glsl`. It declares the heap
-  bindings, the push header structs, and the sampling functions.
+  bindings, the push header structs, and the sampling functions. Until the
+  migration of `gpu.c3l`, this module is on the local migration branch of
+  `gpu.c3l` (section 10.1).
 - **A Shokado backend**, later and optional. See section 6.
 
 ## 5. Compiler pipeline
@@ -488,6 +490,11 @@ needs the shared `.c3i` source files at run time.
 
 ## 10. Changes in `gpu.c3l`
 
+These changes are the migration of `gpu.c3l` to c3sl. The published
+`gpu.c3l` takes them when c3sl has parity with the current `.abi` schema
+(decision 13). Before that, a local branch of `gpu.c3l` makes them for the
+tests. Section 10.1 has the details.
+
 | Change | Needed for |
 |---|---|
 | Add a `gpu::shader` module written in c3sl: heap bindings, push header structs, sampling and ray query functions. It replaces `include/shaders/*.glsl`. | Any c3sl shader |
@@ -516,6 +523,34 @@ The push block validator does not change. `c3slc` writes the header that
 with `c3c` 0.8.6 and the real `gpu` module that these generic header structs
 have the sizes of `INLINE_ROOT_OFFSET_COMPUTE` and
 `INLINE_ROOT_OFFSET_GRAPHICS`.
+
+### 10.1 The migration branch
+
+`gpu.c3l` takes the migration when c3sl has parity with the current `.abi`
+schema. Parity means that each declaration form of the schema (`const`,
+`type Name : scalar`, `struct`, `root`, `push`, `push compute`,
+`push graphics`, and `extern struct`) and each field type has a c3sl form
+with the same layout, and that `c3slc` compiles the shaders that use them.
+Then the `.abi` files and the generator part of `gpu_shaders` can retire.
+The graphics push header and the texture indices come in phase 2, so parity
+comes after phase 2 at the earliest.
+
+Until then:
+
+- The published `gpu.c3l` does not change.
+- A local branch of `gpu.c3l`, `c3sl-migration`, does the migration step by
+  step. It is not pushed. It makes a change of the table above when a c3sl
+  phase needs it. The `gpu::shader` module is on this branch.
+- The branch has its own worktree, so the main checkout does not change.
+  The worktree folder has the name `gpu.c3l` in a separate parent folder,
+  for example `c3sl-migration/gpu.c3l` beside the main checkout. `c3c` finds
+  a library by the `.c3l` ending of its folder name. Pass the parent folder
+  and the worktree's `lib` folder to `c3c` with `--libdir`.
+- The GPU tests and the application tests run against this branch. They
+  are the real application test of c3sl.
+- The c3sl repository does not depend on the branch. Its unit tests, the
+  layout test, and the `spirv-val` checks need no GPU and no `gpu.c3l`.
+- At parity, the branch becomes the migration of `gpu.c3l`.
 
 ## 11. Repository layout
 
@@ -546,7 +581,8 @@ when it has code.
   `spirv-val` for the Vulkan 1.3 environment.
 - **Behavior.** The existing GLSL test shaders of `gpu.c3l` are the
   reference. Each one is ported to c3sl and run through `gpu.c3l` on a
-  software Vulkan driver. The results must match.
+  software Vulkan driver. The results must match. The tests use the local
+  migration branch of `gpu.c3l` (section 10.1).
 - **Diagnostics.** Each compile error has a test with the expected message.
 - **C3 validity.** Each test shader also goes through the C3 type checker
   (`c3c compile -C -D C3SL`). This keeps the rule that a shader is valid C3.
@@ -568,6 +604,10 @@ when it has code.
 | 5. Run-time compile | The compiler as a library in a host program, shader reload, reflection data read by `gpu.c3l`. | A sample reloads a shader without a restart. |
 | 6. Shokado backend | Only when Shokado has physical pointers and push constants. | A c3sl shader runs on a second graphics API. |
 
+The published `gpu.c3l` takes the migration (section 10) when c3sl has
+parity with the current `.abi` schema. Before that, a local branch of
+`gpu.c3l` takes each change when a phase needs it (section 10.1).
+
 ## 14. Decisions
 
 | # | Subject | Decision | Status |
@@ -584,8 +624,9 @@ when it has code.
 | 10 | Read-only pointers | Deferred. A `ConstPtr{Type}` changes no behavior in Vulkan. | Confirmed |
 | 11 | Mutable module variables | They are in the language. The declaration always names one of two kinds: `tlocal` for one invocation, `@Workgroup` for one workgroup. A mutable global variable with neither is an error. A workgroup variable starts at zero unless it has `@noinit`. | Confirmed |
 | 12 | Atomics, barriers, and workgroup memory | The atomic operations of the C3 standard library, with a local pointer as the target. `&ptr[i].member` is legal and gives a local pointer into GPU memory. Two barrier functions. Subgroup operations with the GLSL names. Section 16 of the language definition has the design. | Confirmed |
+| 13 | `gpu.c3l` during development | c3sl is self-contained. The published `gpu.c3l` takes the migration (section 10) when c3sl has parity with the current `.abi` schema. Before that, a local migration branch of `gpu.c3l` is the test bench and the real application test (section 10.1). | Confirmed on 2026-12-03 |
 
-All confirmations are from 2026-12-02.
+The confirmations of decisions 1 to 12 are from 2026-12-02.
 
 Notes on decision 1:
 
@@ -628,6 +669,10 @@ Notes on decision 8:
   overloading, so `store(index, value)` cannot exist beside `store(value)`.
 - The `&[]` operator is added. Without it C3 rejects a store to one member of
   an element, and a shader would have to read and write whole elements.
+- Until the migration of `gpu.c3l`, the published `gpu.c3l` still declares
+  its own `GpuAddress`, so a program that uses both libraries casts between
+  the two types. The migration branch makes `gpu::GpuAddress` an alias of
+  the support library type (decision 13, section 10.1).
 
 Notes on decisions 11 and 12:
 
@@ -655,7 +700,7 @@ Notes on decisions 11 and 12:
   plain integers, the two barrier functions, the zero value of a workgroup
   variable, and the phase of each part (section 13). The zero value puts
   `shaderZeroInitializeWorkgroupMemory` in the required device profile of
-  `gpu.c3l` (section 10).
+  `gpu.c3l` at its migration (section 10).
 
 No decision is open. The deferred items are in section 17 of the language
 definition.

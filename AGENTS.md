@@ -50,6 +50,10 @@ These documents are the source of truth:
   boundary between the front end and code generation.
 - **One SPIR-V file for each entry point**, and one generated C3 binding file
   for each shader module.
+- **c3sl is self-contained.** The published `gpu.c3l` takes the migration to
+  c3sl only when c3sl has parity with its current `.abi` schema. Until then, a
+  local, unpushed branch `c3sl-migration` of `gpu.c3l` does the migration and
+  is the test bench (architecture section 10.1).
 
 ## C3 style
 
