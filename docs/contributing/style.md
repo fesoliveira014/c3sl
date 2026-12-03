@@ -124,6 +124,10 @@ gpu::cmd_draw(
 
 Calls with three or fewer arguments may stay positional.
 
+A call of a format function, such as `io::printfn` or `report_error`, keeps
+its arguments positional, because C3 cannot name variadic arguments. When
+it is wider than 120 columns, put the arguments on the next lines.
+
 ## 9. Braces
 
 K&R, also in shader files and in the examples of the documents:

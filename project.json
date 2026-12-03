@@ -1,0 +1,25 @@
+{
+  "langrev": "1",
+  "warnings": [ "no-unused" ],
+  "dependency-search-paths": [ "lib" ],
+  "output": "build",
+  "targets": {
+    // The c3slc command-line program.
+    "c3slc": {
+      "type": "executable",
+      "sources": [ "compiler/**", "cli/**" ]
+    },
+    // Tests of the compiler library. Run from the repository root: some
+    // tests read files under test/data.
+    "unit": {
+      "type": "test",
+      "sources": [ "compiler/**", "test/unit/**" ]
+    },
+    // Host-side tests of the support library.
+    "support": {
+      "type": "test",
+      "dependencies": [ "c3sl" ],
+      "sources": [ "test/support/**" ]
+    }
+  }
+}

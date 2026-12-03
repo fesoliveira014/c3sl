@@ -1,0 +1,33 @@
+module shader_test::particles_pass;
+import std::atomic;
+import c3sl, shader_test::particles;
+
+uint[particles::BIN_COUNT] bins @Workgroup;
+tlocal uint seed;
+
+fn float next_random() {
+    seed = seed * 1664525u + 1013904223u;
+    return (float)(seed >> 8) / 16777216.0f;
+}
+
+fn void compute(UpdatePush push @Push, uint[<3>] id @GlobalInvocationId, uint local @LocalInvocationIndex)
+    @Compute @LocalSize(particles::GROUP_SIZE, 1, 1) {
+    UpdateRoot root = push.root.load();
+    seed = id.x;
+    bool in_range = id.x < root.particle_count;
+    if (in_range) {
+        root.particles[id.x].velocity.y -= next_random() * root.delta_time;
+        root.particles[id.x].position += root.particles[id.x].velocity * root.delta_time;
+        root.particles[id.x].age += root.delta_time;
+        atomic::fetch_add(&bins[id.x % particles::BIN_COUNT], 1u);
+    }
+    c3sl::workgroup_barrier();
+    if (local < particles::BIN_COUNT) {
+        atomic::fetch_add(&root.bins[local], bins[local]);
+    }
+    bool alive = in_range && root.particles[id.x].age < 10.0f;
+    uint total = c3sl::subgroup_add(alive ? 1u : 0u);
+    if (c3sl::subgroup_elect()) {
+        atomic::fetch_add(&root.live_count[0], total);
+    }
+}

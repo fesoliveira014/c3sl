@@ -1,0 +1,64 @@
+module c3sl;
+import std::math;
+
+typedef GpuAddress = ulong;
+
+struct GpuPtr <Pointee> {
+    GpuAddress address;
+}
+
+fn Pointee  GpuPtr.load(self) @feat(C3SL);
+fn void     GpuPtr.store(self, Pointee value) @feat(C3SL);
+fn GpuPtr   GpuPtr.offset(self, uint index) @feat(C3SL);
+fn Pointee  GpuPtr.get(self, uint index) @operator([]) @feat(C3SL);
+fn void     GpuPtr.set(self, uint index, Pointee value) @operator([]=) @feat(C3SL);
+fn Pointee* GpuPtr.ref(self, uint index) @operator(&[]) @feat(C3SL);
+
+alias Vec2f = float[<2>];
+alias Vec3f = float[<3>];
+alias Vec4f = float[<4>];
+alias Vec2i = int[<2>];
+alias Vec3i = int[<3>];
+alias Vec4i = int[<4>];
+alias Vec2u = uint[<2>];
+alias Vec3u = uint[<3>];
+alias Vec4u = uint[<4>];
+alias Mat2f = std::math::Matrix2f;
+alias Mat3f = std::math::Matrix3f;
+alias Mat4f = std::math::Matrix4f;
+
+typedef Sampler @feat(C3SL) = uint;
+typedef AccelerationStructure @feat(C3SL) = uint;
+typedef Texture2d <Texel> @feat(C3SL) = uint;
+typedef Texture3d <Texel> @feat(C3SL) = uint;
+typedef TextureCube <Texel> @feat(C3SL) = uint;
+typedef Texture2dMs <Texel> @feat(C3SL) = uint;
+typedef Image2d <Texel> @feat(C3SL) = uint;
+typedef Image3d <Texel> @feat(C3SL) = uint;
+
+fn Texel[<4>] Texture2d.sample(self, Sampler sampler, float[<2>] uv) @feat(C3SL);
+fn Texel[<4>] Texture2d.sample_lod(self, Sampler sampler, float[<2>] uv, float lod) @feat(C3SL);
+fn float      Texture2d.sample_compare(self, Sampler sampler, float[<2>] uv, float reference) @feat(C3SL);
+fn Texel[<4>] Texture2d.fetch(self, int[<2>] coord, int lod) @feat(C3SL);
+fn int[<2>]   Texture2d.size(self, int lod) @feat(C3SL);
+
+fn Texel[<4>] Texture3d.sample(self, Sampler sampler, float[<3>] uvw) @feat(C3SL);
+fn Texel[<4>] Texture3d.sample_lod(self, Sampler sampler, float[<3>] uvw, float lod) @feat(C3SL);
+fn Texel[<4>] Texture3d.fetch(self, int[<3>] coord, int lod) @feat(C3SL);
+fn int[<3>]   Texture3d.size(self, int lod) @feat(C3SL);
+
+fn Texel[<4>] TextureCube.sample(self, Sampler sampler, float[<3>] direction) @feat(C3SL);
+fn Texel[<4>] TextureCube.sample_lod(self, Sampler sampler, float[<3>] direction, float lod) @feat(C3SL);
+fn float      TextureCube.sample_compare(self, Sampler sampler, float[<3>] direction, float reference) @feat(C3SL);
+fn int[<2>]   TextureCube.size(self, int lod) @feat(C3SL);
+
+fn Texel[<4>] Texture2dMs.fetch(self, int[<2>] coord, int sample_index) @feat(C3SL);
+fn int[<2>]   Texture2dMs.size(self) @feat(C3SL);
+
+fn Texel[<4>] Image2d.load(self, int[<2>] coord) @feat(C3SL);
+fn void       Image2d.store(self, int[<2>] coord, Texel[<4>] value) @feat(C3SL);
+fn int[<2>]   Image2d.size(self) @feat(C3SL);
+
+fn Texel[<4>] Image3d.load(self, int[<3>] coord) @feat(C3SL);
+fn void       Image3d.store(self, int[<3>] coord, Texel[<4>] value) @feat(C3SL);
+fn int[<3>]   Image3d.size(self) @feat(C3SL);

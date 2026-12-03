@@ -1,0 +1,24 @@
+module shader_test::particles;
+import c3sl;
+
+const uint GROUP_SIZE = 64;
+const uint BIN_COUNT = 16;
+
+struct Particle {
+    Vec3f position;
+    float age;
+    Vec3f velocity;
+    uint flags;
+}
+
+struct UpdateRoot {
+    GpuPtr{Particle} particles;
+    GpuPtr{uint} bins;
+    GpuPtr{uint} live_count;
+    uint particle_count;
+    float delta_time;
+}
+
+struct UpdatePush {
+    GpuPtr{UpdateRoot} root;
+}

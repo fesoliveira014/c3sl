@@ -1,0 +1,4 @@
+module demo::scene;
+import demo::util;
+
+const uint SCENE_SIZE = 4;

@@ -1,0 +1,3 @@
+module demo::util;
+
+const uint UTIL_SIZE = 8;

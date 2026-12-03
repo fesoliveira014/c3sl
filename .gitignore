@@ -1,0 +1,11 @@
+# c3c build output
+build/
+
+# Compiled SPIR-V
+*.spv
+
+# Python cache output
+__pycache__/
+
+# Personal Claude Code instructions (not shared)
+CLAUDE.local.md

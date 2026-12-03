@@ -1,0 +1,3 @@
+module demo::scene;
+
+const uint SCENE_EXTRA = 2;

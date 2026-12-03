@@ -1,0 +1,31 @@
+module shader_test::sprites_pass;
+import c3sl, shader_test::sprites;
+
+Texture2d{float} atlas  @Binding(0, 0);
+Sampler          linear @Binding(0, 1);
+
+const Vec2f[4] CORNERS = { { -0.5f, -0.5f }, { 0.5f, -0.5f }, { -0.5f, 0.5f }, { 0.5f, 0.5f } };
+
+struct Varyings {
+    Vec4f position @Position;
+    Vec2f uv       @Location(0);
+    Vec4f color    @Location(1);
+}
+
+fn Varyings vertex(SpritePush push @Push, uint vertex_index @VertexIndex, uint instance_index @InstanceIndex) @Vertex {
+    FrameRoot frame = push.vertex_root.load();
+    Sprite sprite = frame.sprites[instance_index];
+    Vec2f corner = CORNERS[vertex_index % 4];
+    Vec2f world = sprite.center + corner * sprite.size;
+    Vec4f clip = frame.view_projection * (Vec4f){ world.x, world.y, 0.0f, 1.0f };
+    return { .position = clip, .uv = corner + 0.5f, .color = sprite.color };
+}
+
+fn Vec4f fragment(SpritePush push @Push, Varyings input) @Fragment {
+    Vec4f texel = atlas.sample(linear, input.uv);
+    if (texel.a < 0.01f) {
+        c3sl::discard();
+    }
+    float edge = c3sl::smoothstep(0.0f, c3sl::fwidth(input.uv.x), input.uv.x);
+    return texel * input.color * edge;
+}

@@ -1,0 +1,7 @@
+{
+  // The c3sl support library, module `c3sl`. c3c reads it so that shared
+  // files and shader files type-check; c3slc reads it as its list of
+  // built-in declarations.
+  "provides": "c3sl",
+  "sources": [ "c3sl/**" ]
+}

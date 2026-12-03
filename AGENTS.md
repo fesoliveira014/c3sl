@@ -10,8 +10,9 @@ is [`gpu.c3l`](https://github.com/fesoliveira014/gpu.c3l). The project targets
 
 ## Status
 
-The repository holds only the design. No code exists yet. These documents are
-the source of truth:
+The support library, the lexer, the module search, and the `c3slc` command
+line exist. The parser, the checker, and code generation do not exist yet.
+These documents are the source of truth:
 
 - [docs/architecture.md](docs/architecture.md): the parts of the system, the
   compiler pipeline, the outputs, the repository layout (section 11), the
@@ -81,18 +82,29 @@ The source of truth is [docs/contributing/style.md](docs/contributing/style.md).
 
 ## Build and verification
 
-No build exists yet. The first phase creates the C3 project files. Add the
-build and test commands to this section at that time.
-
-The design work uses these checks today:
+Run from the repository root. Some tests read files under `test/data`.
 
 ```sh
-# Type-check shader examples as C3, with the shader-only declarations visible.
-c3c compile -C -D C3SL <support library files> <example files>
-
-# Validate a SPIR-V module for Vulkan 1.3 with the scalar block layout.
-spirv-val --target-env vulkan1.3 --scalar-block-layout <file.spv>
+c3c build c3slc                     # the program: build/c3slc
+c3c test unit                       # compiler library tests
+c3c test unit --test-filter <name>  # one test
+c3c test support                    # host side of the support library
+python3 scripts/check_shaders.py    # every test shader passes the C3 type checker
 ```
 
-The support library is not in the repository yet. Until it is, an example
-needs a local sketch of the `c3sl` declarations that it uses.
+`c3c` reads only files that end in `.c3` or `.c3i`. So
+`scripts/check_shaders.py` copies each `.c3sl` file to a temporary `.c3`
+file before it runs `c3c compile -C -D C3SL`.
+
+The program reads modules but does not compile them yet:
+
+```sh
+build/c3slc --list-modules -I lib/c3sl.c3l -I test/shaders test/shaders/sprites.c3sl
+build/c3slc --dump-tokens test/shaders/sprites.c3sl
+```
+
+To validate SPIR-V for Vulkan 1.3 with the scalar block layout:
+
+```sh
+spirv-val --target-env vulkan1.3 --scalar-block-layout <file.spv>
+```

@@ -525,9 +525,17 @@ c3sl/
   lib/c3sl.c3l/      support library, module c3sl (read by c3c and by c3slc)
   compiler/          c3slc as a library: driver, syntax, check, ir, spirv, emit
   cli/               the c3slc command-line program
-  test/              syntax, check, layout, spirv, and execution tests
+  scripts/           checks that are not C3 tests
+  test/unit/         compiler library tests
+  test/support/      host-side tests of the support library
+  test/shaders/      shader files that must pass the C3 type checker
+  test/data/         input files that the tests read
   examples/          small complete projects
 ```
+
+The project file `project.json` has three targets: the program `c3slc`, and
+the test targets `unit` and `support`. A directory of the compiler exists
+when it has code.
 
 ## 12. Testing
 
@@ -542,6 +550,9 @@ c3sl/
 - **Diagnostics.** Each compile error has a test with the expected message.
 - **C3 validity.** Each test shader also goes through the C3 type checker
   (`c3c compile -C -D C3SL`). This keeps the rule that a shader is valid C3.
+  `c3c` reads only files that end in `.c3` or `.c3i`, so
+  `scripts/check_shaders.py` gives it a copy of each `.c3sl` file with a
+  `.c3` name.
 - **Shared memory.** A test shader with a workgroup variable, an atomic
   operation, and a barrier runs with more than one workgroup. The result must
   match the result that the host computes.

@@ -1,0 +1,2 @@
+# Byte-exact text everywhere: tests compare source positions and output text.
+* text=auto eol=lf

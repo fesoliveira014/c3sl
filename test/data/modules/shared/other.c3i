@@ -1,0 +1,3 @@
+module other;
+
+const uint OTHER = 1;

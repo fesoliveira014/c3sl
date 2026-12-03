@@ -1,0 +1,112 @@
+module c3sl;
+
+// c3slc implements every declaration in this file. A macro body here only
+// gives c3c a result type, so that shader code type-checks.
+
+constdef RayFlags : uint {
+    NONE                        = 0x0,
+    OPAQUE                      = 0x1,
+    NO_OPAQUE                   = 0x2,
+    TERMINATE_ON_FIRST_HIT      = 0x4,
+    SKIP_CLOSEST_HIT_SHADER     = 0x8,
+    CULL_BACK_FACING_TRIANGLES  = 0x10,
+    CULL_FRONT_FACING_TRIANGLES = 0x20,
+    CULL_OPAQUE                 = 0x40,
+    CULL_NO_OPAQUE              = 0x80,
+}
+
+constdef BarrierMemory : uint {
+    BUFFER    = 0x40,
+    WORKGROUP = 0x100,
+    IMAGE     = 0x800,
+}
+
+fn void discard() @feat(C3SL);
+macro ddx(value) @feat(C3SL) => value;
+macro ddy(value) @feat(C3SL) => value;
+macro fwidth(value) @feat(C3SL) => value;
+macro inverse(matrix) @feat(C3SL) => matrix;
+
+fn void workgroup_barrier(BarrierMemory memory = WORKGROUP) @feat(C3SL);
+fn void memory_barrier(BarrierMemory memory) @feat(C3SL);
+macro atomic_exchange(ptr, value) @feat(C3SL) => *ptr;
+
+fn void set_mesh_outputs(uint vertex_count, uint primitive_count) @feat(C3SL);
+fn void emit_mesh_tasks(uint x, uint y, uint z) @feat(C3SL);
+
+fn void trace_ray(
+    AccelerationStructure tlas,
+    RayFlags flags,
+    uint cull_mask,
+    float[<3>] origin,
+    float t_min,
+    float[<3>] direction,
+    float t_max,
+    void* payload,
+    uint sbt_offset = 0,
+    uint sbt_stride = 1,
+    uint miss_index = 0,
+) @feat(C3SL);
+fn bool report_hit(float t, uint hit_kind) @feat(C3SL);
+fn void ignore_intersection() @feat(C3SL);
+fn void terminate_ray() @feat(C3SL);
+fn void execute_callable(uint sbt_index, void* data) @feat(C3SL);
+
+macro bool subgroup_elect() @feat(C3SL) => true;
+
+macro bool subgroup_all(bool flag) @feat(C3SL) => flag;
+macro bool subgroup_any(bool flag) @feat(C3SL) => flag;
+macro bool subgroup_all_equal(value) @feat(C3SL) => true;
+
+macro subgroup_add(value) @feat(C3SL) => value;
+macro subgroup_mul(value) @feat(C3SL) => value;
+macro subgroup_min(value) @feat(C3SL) => value;
+macro subgroup_max(value) @feat(C3SL) => value;
+macro subgroup_and(value) @feat(C3SL) => value;
+macro subgroup_or(value) @feat(C3SL) => value;
+macro subgroup_xor(value) @feat(C3SL) => value;
+
+macro subgroup_inclusive_add(value) @feat(C3SL) => value;
+macro subgroup_inclusive_mul(value) @feat(C3SL) => value;
+macro subgroup_inclusive_min(value) @feat(C3SL) => value;
+macro subgroup_inclusive_max(value) @feat(C3SL) => value;
+macro subgroup_inclusive_and(value) @feat(C3SL) => value;
+macro subgroup_inclusive_or(value) @feat(C3SL) => value;
+macro subgroup_inclusive_xor(value) @feat(C3SL) => value;
+
+macro subgroup_exclusive_add(value) @feat(C3SL) => value;
+macro subgroup_exclusive_mul(value) @feat(C3SL) => value;
+macro subgroup_exclusive_min(value) @feat(C3SL) => value;
+macro subgroup_exclusive_max(value) @feat(C3SL) => value;
+macro subgroup_exclusive_and(value) @feat(C3SL) => value;
+macro subgroup_exclusive_or(value) @feat(C3SL) => value;
+macro subgroup_exclusive_xor(value) @feat(C3SL) => value;
+
+macro subgroup_clustered_add(value, uint cluster_size) @feat(C3SL) => value;
+macro subgroup_clustered_mul(value, uint cluster_size) @feat(C3SL) => value;
+macro subgroup_clustered_min(value, uint cluster_size) @feat(C3SL) => value;
+macro subgroup_clustered_max(value, uint cluster_size) @feat(C3SL) => value;
+macro subgroup_clustered_and(value, uint cluster_size) @feat(C3SL) => value;
+macro subgroup_clustered_or(value, uint cluster_size) @feat(C3SL) => value;
+macro subgroup_clustered_xor(value, uint cluster_size) @feat(C3SL) => value;
+
+macro subgroup_broadcast(value, uint id) @feat(C3SL) => value;
+macro subgroup_broadcast_first(value) @feat(C3SL) => value;
+macro uint[<4>] subgroup_ballot(bool flag) @feat(C3SL) => {};
+macro bool subgroup_inverse_ballot(uint[<4>] ballot) @feat(C3SL) => false;
+macro bool subgroup_ballot_bit_extract(uint[<4>] ballot, uint index) @feat(C3SL) => false;
+macro uint subgroup_ballot_bit_count(uint[<4>] ballot) @feat(C3SL) => 0;
+macro uint subgroup_ballot_inclusive_bit_count(uint[<4>] ballot) @feat(C3SL) => 0;
+macro uint subgroup_ballot_exclusive_bit_count(uint[<4>] ballot) @feat(C3SL) => 0;
+macro uint subgroup_ballot_find_lsb(uint[<4>] ballot) @feat(C3SL) => 0;
+macro uint subgroup_ballot_find_msb(uint[<4>] ballot) @feat(C3SL) => 0;
+
+macro subgroup_shuffle(value, uint id) @feat(C3SL) => value;
+macro subgroup_shuffle_xor(value, uint mask) @feat(C3SL) => value;
+macro subgroup_shuffle_up(value, uint delta) @feat(C3SL) => value;
+macro subgroup_shuffle_down(value, uint delta) @feat(C3SL) => value;
+
+macro subgroup_quad_broadcast(value, uint index) @feat(C3SL) => value;
+macro subgroup_quad_swap_horizontal(value) @feat(C3SL) => value;
+macro subgroup_quad_swap_vertical(value) @feat(C3SL) => value;
+macro subgroup_quad_swap_diagonal(value) @feat(C3SL) => value;

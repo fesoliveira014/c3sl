@@ -1,0 +1,66 @@
+module c3sl;
+
+attrdef @Vertex        = @tag("c3sl.stage", "vertex");
+attrdef @Fragment      = @tag("c3sl.stage", "fragment");
+attrdef @Compute       = @tag("c3sl.stage", "compute");
+attrdef @Task          = @tag("c3sl.stage", "task");
+attrdef @Mesh          = @tag("c3sl.stage", "mesh");
+attrdef @RayGeneration = @tag("c3sl.stage", "ray_generation");
+attrdef @Miss          = @tag("c3sl.stage", "miss");
+attrdef @ClosestHit    = @tag("c3sl.stage", "closest_hit");
+attrdef @AnyHit        = @tag("c3sl.stage", "any_hit");
+attrdef @Intersection  = @tag("c3sl.stage", "intersection");
+attrdef @Callable      = @tag("c3sl.stage", "callable");
+
+attrdef @LocalSize(x, y, z)                 = @tag("c3sl.local_size", { x, y, z });
+attrdef @MeshLimits(vertices, primitives)   = @tag("c3sl.mesh_limits", { vertices, primitives });
+
+attrdef @Location(n)    = @tag("c3sl.location", n);
+attrdef @Flat           = @tag("c3sl.interpolation", "flat");
+attrdef @NoPerspective  = @tag("c3sl.interpolation", "no_perspective");
+attrdef @Centroid       = @tag("c3sl.interpolation", "centroid");
+attrdef @Sample         = @tag("c3sl.interpolation", "sample");
+attrdef @Push           = @tag("c3sl.push", true);
+
+attrdef @Position             = @tag("c3sl.builtin", "position");
+attrdef @PointSize            = @tag("c3sl.builtin", "point_size");
+attrdef @ClipDistance         = @tag("c3sl.builtin", "clip_distance");
+attrdef @VertexIndex          = @tag("c3sl.builtin", "vertex_index");
+attrdef @InstanceIndex        = @tag("c3sl.builtin", "instance_index");
+attrdef @DrawIndex            = @tag("c3sl.builtin", "draw_index");
+attrdef @FrontFacing          = @tag("c3sl.builtin", "front_facing");
+attrdef @SampleIndex          = @tag("c3sl.builtin", "sample_index");
+attrdef @PrimitiveId          = @tag("c3sl.builtin", "primitive_id");
+attrdef @FragDepth            = @tag("c3sl.builtin", "frag_depth");
+attrdef @SampleMask           = @tag("c3sl.builtin", "sample_mask");
+attrdef @GlobalInvocationId   = @tag("c3sl.builtin", "global_invocation_id");
+attrdef @LocalInvocationId    = @tag("c3sl.builtin", "local_invocation_id");
+attrdef @LocalInvocationIndex = @tag("c3sl.builtin", "local_invocation_index");
+attrdef @WorkGroupId          = @tag("c3sl.builtin", "work_group_id");
+attrdef @NumWorkGroups        = @tag("c3sl.builtin", "num_work_groups");
+attrdef @SubgroupSize         = @tag("c3sl.builtin", "subgroup_size");
+attrdef @SubgroupInvocationId = @tag("c3sl.builtin", "subgroup_invocation_id");
+attrdef @SubgroupId           = @tag("c3sl.builtin", "subgroup_id");
+attrdef @NumSubgroups         = @tag("c3sl.builtin", "num_subgroups");
+attrdef @LaunchId             = @tag("c3sl.builtin", "launch_id");
+attrdef @LaunchSize           = @tag("c3sl.builtin", "launch_size");
+attrdef @WorldRayOrigin       = @tag("c3sl.builtin", "world_ray_origin");
+attrdef @WorldRayDirection    = @tag("c3sl.builtin", "world_ray_direction");
+attrdef @RayTmin              = @tag("c3sl.builtin", "ray_tmin");
+attrdef @RayTmax              = @tag("c3sl.builtin", "ray_tmax");
+attrdef @InstanceCustomIndex  = @tag("c3sl.builtin", "instance_custom_index");
+attrdef @HitKind              = @tag("c3sl.builtin", "hit_kind");
+
+attrdef @MeshVertices   = @tag("c3sl.io", "mesh_vertices");
+attrdef @MeshTriangles  = @tag("c3sl.io", "mesh_triangles");
+attrdef @MeshPrimitives = @tag("c3sl.io", "mesh_primitives");
+attrdef @TaskPayload    = @tag("c3sl.io", "task_payload");
+attrdef @RayPayload     = @tag("c3sl.io", "ray_payload");
+attrdef @HitAttribute   = @tag("c3sl.io", "hit_attribute");
+attrdef @CallableData   = @tag("c3sl.io", "callable_data");
+
+attrdef @Binding(set, binding) = @tag("c3sl.binding", { set, binding });
+attrdef @Uniform               = @tag("c3sl.buffer", "uniform");
+attrdef @Storage               = @tag("c3sl.buffer", "storage");
+attrdef @Workgroup             = @tag("c3sl.storage", "workgroup");
+attrdef @Std430                = @tag("c3sl.layout", "std430");
