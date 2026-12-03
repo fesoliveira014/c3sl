@@ -15,7 +15,12 @@ const ItemId NO_ITEM = (ItemId)0;
    CONSTANT: a = index into `Module.constants`. ZERO: no operands; the zero value of the type.
    PARAM: a = parameter index. INPUT: a = parameter index of an entry point (the push block or a built-in).
    LOAD: a = slot; args = path. STORE: a = slot, b = value; args = path; the type is void.
+   GLOBAL_LOAD and GLOBAL_STORE: the same, with a = module variable.
    GPU_LOAD: a = address, b = alignment. GPU_STORE: a = address, b = value, c = alignment.
+   GPU_ATOMIC: a = address, b = AtomicKind; args = the values (for COMPARE_EXCHANGE: the compare value, then
+   the new value). GLOBAL_ATOMIC: a = module variable, b = AtomicKind, c = path length; args = path, then the
+   values. The type is the result, or void for STORE.
+   BARRIER: a = 1 for `workgroup_barrier`, 0 for `memory_barrier`; b = the BarrierMemory bits.
    Binary operations: a, b. Comparisons: a, b; the type is bool. NEG, BIT_NOT, NOT, CONVERT, SPLAT: a.
    EXTRACT: a = composite, b = constant index. EXTRACT_DYNAMIC: a = vector, b = index value.
    SHUFFLE: a, b = vectors; args = component numbers, as in OpVectorShuffle. CONSTRUCT: args = parts.
@@ -28,8 +33,13 @@ enum Op {
     INPUT,
     LOAD,
     STORE,
+    GLOBAL_LOAD,
+    GLOBAL_STORE,
     GPU_LOAD,
     GPU_STORE,
+    GPU_ATOMIC,
+    GLOBAL_ATOMIC,
+    BARRIER,
     ADD,
     SUB,
     MUL,
@@ -101,6 +111,16 @@ struct Slot {
     TypeId type;
 }
 
+<* A module variable. `constant` is the first value of a `tlocal` variable, an index + 1 into
+   `Module.constants`, or 0 for zero. `noinit` is set for a workgroup variable without a first value. *>
+struct Global {
+    String name;
+    TypeId type;
+    GlobalKind kind;
+    bool noinit;
+    uint constant;
+}
+
 struct Param {
     String name;
     TypeId type;
@@ -129,12 +149,14 @@ struct Module {
     Allocator allocator;
     TypeTable* types;
     List{ConstValue} constants;
+    List{Global} globals;
     List{Function} functions;
 }
 
 fn Module create_module(Allocator allocator, TypeTable* types) {
     Module program = { .allocator = allocator, .types = types };
     program.constants.init(allocator);
+    program.globals.init(allocator);
     program.functions.init(allocator);
     return program;
 }
@@ -149,6 +171,7 @@ fn void destroy_module(Module* program) {
         function.blocks.free();
     }
     program.functions.free();
+    program.globals.free();
     program.constants.free();
 }
 

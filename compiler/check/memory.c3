@@ -1,0 +1,315 @@
+module c3slc::check @private;
+import std::collections::list;
+import c3slc, c3slc::syntax @public;
+
+const ulong BARRIER_MEMORY_BITS = 0x40 | 0x100 | 0x800;
+
+enum GlobalKind {
+    TLOCAL,
+    WORKGROUP,
+}
+
+<* The atomic operations of language section 16.3. *>
+enum AtomicKind {
+    ADD,
+    SUB,
+    AND,
+    OR,
+    XOR,
+    MIN,
+    MAX,
+    EXCHANGE,
+    COMPARE_EXCHANGE,
+    LOAD,
+    STORE,
+}
+
+<* A module variable (language, section 16). `constant` is the initializer of a `tlocal` variable, an index + 1
+   into `Checker.constants`, or 0 for the zero value. *>
+struct GlobalInfo {
+    uint symbol;
+    String name;
+    TypeId type;
+    GlobalKind kind;
+    bool noinit;
+    uint constant;
+}
+
+// --- Module variables ---
+
+<* The module variable of a symbol: an index + 1 into `globals`, or 0 after an error. *>
+fn uint Checker.symbol_global(&self, uint index) {
+    Symbol* symbol = self.symbols.get_ref(index);
+    if (symbol.state == DONE) return symbol.global;
+    Decl decl = *self.decl_of(symbol.decl);
+    SourceSpan span = self.tree(symbol.decl.file).span(decl.name);
+    if (symbol.state == IN_PROGRESS) {
+        self.error(span, "the value of '%s' refers to itself", symbol.name);
+        return 0;
+    }
+    symbol.state = IN_PROGRESS;
+    uint result = self.read_global(index, decl, span);
+    symbol = self.symbols.get_ref(index);
+    symbol.state = DONE;
+    symbol.global = result;
+    return result;
+}
+
+fn uint Checker.read_global(&self, uint symbol, Decl decl, SourceSpan span) {
+    Context context = self.decl_context(self.symbols[symbol].decl);
+    String name = self.symbols[symbol].name;
+    AttributeSet attributes = self.read_attributes(context, decl.attributes);
+    Tag* storage = self.find_tag(attributes, "c3sl.storage");
+    bool workgroup = storage && storage.value.kind == STRING && storage.value.text == "workgroup";
+    if (decl.flags.is_extern) {
+        self.error(span, "an 'extern' variable has no meaning in a shader");
+        return 0;
+    }
+    if (decl.flags.is_tlocal && workgroup) {
+        self.error(span, "'%s' cannot be both 'tlocal' and '@Workgroup'", name);
+        return 0;
+    }
+    if (!decl.flags.is_tlocal && !workgroup) {
+        self.error(
+            span, "the module variable '%s' needs 'tlocal' (one copy for each invocation) or '@Workgroup' "
+            "(one copy for each workgroup)", name);
+        return 0;
+    }
+    if (decl.type == syntax::NO_TYPE) {
+        self.error(span, "the module variable '%s' needs a type", name);
+        return 0;
+    }
+    TypeId type = self.resolve_type(context, decl.type);
+    if (type == POISON_TYPE || !self.complete(type)) return 0;
+    TypeKind kind = self.types.kind(self.types.flat(type));
+    if (kind == VOID || kind == POINTER) {
+        self.error(span, "a module variable cannot have the type '%s'", self.types.name(type));
+        return 0;
+    }
+    uint constant = 0;
+    if (decl.value != syntax::NO_EXPR) {
+        if (workgroup) {
+            self.error(
+                self.expr_span(context.file, decl.value),
+                "a workgroup variable starts at zero; it cannot have an initializer");
+            return 0;
+        }
+        ConstValue? value = self.check_constant(context, decl.value, type);
+        if (catch value) return 0;
+        TypeId found = self.facts(context.file, decl.value).type;
+        if (!self.convert(context, decl.value, type)) return 0;
+        constant = self.add_constant(self.convert_value(value, found, type));
+    }
+    self.globals.push({
+        .symbol   = symbol,
+        .name     = name,
+        .type     = type,
+        .kind     = workgroup ? GlobalKind.WORKGROUP : GlobalKind.TLOCAL,
+        .noinit   = attributes.noinit,
+        .constant = constant,
+    });
+    return (uint)self.globals.len();
+}
+
+// --- Atomic operations ---
+
+<* The text of a name, with its module path, as in `atomic::fetch_add`. *>
+fn String SyntaxTree.name_text(&self, Name name) {
+    DString text;
+    text.tinit();
+    for (TokenIndex token = name.first; token <= name.last; token++) text.append(self.text(token));
+    return text.str_view();
+}
+
+<* True when the file imports `std::atomic`, or all of `std`. *>
+fn bool Checker.imports_atomic(&self, uint file) {
+    SyntaxTree* tree = self.tree(file);
+    foreach (&item : tree.imports) {
+        String path = tree.name_text(item.path);
+        if (path == "std" || path == "std::atomic") return true;
+    }
+    return false;
+}
+
+<* The atomic operation that a call of `name` is, from `std::atomic` or `std::core::mem`. NONE for another
+   name; FAILED, after an error, for an atomic function that c3sl does not have. *>
+fn Lookup Checker.atomic_named(&self, Context context, Name name, AtomicKind* kind) {
+    SyntaxTree* tree = self.tree(context.file);
+    String text = tree.name_text(name);
+    SourceSpan span = tree.span(name.last);
+    String function = tree.text(name.last);
+    switch {
+        case text == "@atomic_load":
+            *kind = LOAD;
+            return FOUND;
+        case text == "@atomic_store":
+            *kind = STORE;
+            return FOUND;
+        case text == "mem::compare_exchange" || text == "std::core::mem::compare_exchange":
+            *kind = COMPARE_EXCHANGE;
+            return FOUND;
+        case text.starts_with("atomic::") || text.starts_with("std::atomic::"):
+            if (!self.imports_atomic(context.file)) return NONE;
+            break;
+        default:
+            return NONE;
+    }
+    switch (function) {
+        case "fetch_add": *kind = ADD;
+        case "fetch_sub": *kind = SUB;
+        case "fetch_and": *kind = AND;
+        case "fetch_or": *kind = OR;
+        case "fetch_xor": *kind = XOR;
+        case "fetch_min": *kind = MIN;
+        case "fetch_max": *kind = MAX;
+        default:
+            self.error(
+                span, "'%s' is not available in a shader; c3sl has the atomic operations of language section 16.3",
+                text);
+            return FAILED;
+    }
+    return FOUND;
+}
+
+<* Check a call of an atomic operation (language, section 16.3). The first argument is `&place`, or the place
+   itself for `@atomic_load` and `@atomic_store`. The arguments after the values, such as the memory ordering,
+   have no effect, and c3sl does not check them. *>
+fn TypeId Checker.check_atomic(&self, Context context, ExprId id, AtomicKind kind, uint[] args, SourceSpan span) {
+    SyntaxTree* tree = self.tree(context.file);
+    uint values = kind == COMPARE_EXCHANGE ? 2 : kind == LOAD ? 0 : 1;
+    if (args.len < (usz)values + 1) {
+        self.error(span, "this atomic operation needs %d arguments", values + 1);
+        return POISON_TYPE;
+    }
+    foreach (arg : args) {
+        if (tree.expr((ExprId)arg).kind == NAMED_ARG) {
+            self.error(self.expr_span(context.file, (ExprId)arg), "c3sl does not support named arguments here");
+            return POISON_TYPE;
+        }
+    }
+    ExprId first = (ExprId)args[0];
+    ExprId place = first;
+    bool by_address = kind != LOAD && kind != STORE;
+    if (by_address) {
+        Expr* expr = tree.expr(first);
+        while (expr.kind == PAREN) expr = tree.expr(expr.a);
+        if (expr.kind != UNARY || expr.op != AMP) {
+            self.error(
+                self.expr_span(context.file, first),
+                "the target of an atomic operation must be written as '&place', such as '&bins[i]'");
+            return POISON_TYPE;
+        }
+        place = expr.a;
+    }
+    TypeId target = self.check_expr(context, place);
+    if (target == POISON_TYPE) return POISON_TYPE;
+    if (!self.is_addressable(context.file, place)) {
+        self.error(
+            self.expr_span(context.file, place),
+            "the target of an atomic operation must be a variable, an element, or a member that can be changed");
+        return POISON_TYPE;
+    }
+    if (by_address) {
+        self.mark_address(context.file, first, self.types.pointer(target));
+    }
+    TypeId flat = self.types.flat(target);
+    if (flat != INT_TYPE && flat != UINT_TYPE && flat != LONG_TYPE && flat != ULONG_TYPE) {
+        self.error(
+            self.expr_span(context.file, place),
+            "c3sl has atomic operations only on 'int', 'uint', 'long', and 'ulong', not on '%s'",
+            self.types.name(target));
+        return POISON_TYPE;
+    }
+    for (uint i = 1; i <= values; i++) {
+        if (!self.check_atomic_value(context, (ExprId)args[i], target)) return POISON_TYPE;
+    }
+    ExprFacts* facts = self.facts(context.file, id);
+    facts.operation = ATOMIC;
+    facts.index = (uint)kind.ordinal;
+    return kind == STORE ? VOID_TYPE : target;
+}
+
+<* Mark `&place` expressions, including parentheses around them, with the pointer type `type`. *>
+fn void Checker.mark_address(&self, uint file, ExprId id, TypeId type) {
+    while (true) {
+        ExprFacts* facts = self.facts(file, id);
+        facts.type = type;
+        facts.target = type;
+        Expr* expr = self.tree(file).expr(id);
+        if (expr.kind != PAREN) return;
+        id = expr.a;
+    }
+}
+
+<* A value of an atomic operation. Its own type must convert to the type of the target, even when it is a
+   constant, because the C3 functions are macros that take the value with its own type: `c3c` rejects
+   `atomic::fetch_add(&count, 1)` when `count` is a `uint`. *>
+fn bool Checker.check_atomic_value(&self, Context context, ExprId id, TypeId target) {
+    TypeId type = self.check_expr(context, id, target);
+    if (type == POISON_TYPE) return false;
+    ExprFacts* facts = self.facts(context.file, id);
+    uint saved = facts.constant;
+    facts.constant = 0;
+    Conversion conversion = self.conversion(
+        file:   context.file,
+        id:     id,
+        from:   type,
+        target: target,
+    );
+    self.facts(context.file, id).constant = saved;
+    if (conversion != ALLOWED) {
+        self.error(
+            self.expr_span(context.file, id), "the value must have the type '%s', not '%s' (write '1u' for a 'uint')",
+            self.types.name(target), self.types.name(type));
+        return false;
+    }
+    return self.convert(context, id, target);
+}
+
+<* True when the expression names memory that has an address: a variable, an element, a member, or one
+   component of a vector, that can be changed. *>
+fn bool Checker.is_addressable(&self, uint file, ExprId id) {
+    ExprFacts facts = *self.facts(file, id);
+    if (!facts.assignable) return false;
+    if (facts.ref == SWIZZLE && (facts.index & 15) != 1) return false;
+    Expr* expr = self.tree(file).expr(id);
+    return expr.kind != PAREN || self.is_addressable(file, expr.a);
+}
+
+// --- Barriers ---
+
+<* Check a call of `workgroup_barrier` or `memory_barrier` (language, section 16.4). The memory argument must
+   be a constant with at least one `BarrierMemory` value. *>
+fn TypeId Checker.check_barrier(&self, Context context, ExprId id, uint function, uint[] args, SourceSpan span) {
+    bool args_valid = self.check_args(
+        context:     context,
+        call:        id,
+        function:    function,
+        args:        args,
+        first_param: 0,
+    );
+    if (!args_valid) return POISON_TYPE;
+    FunctionInfo info = self.functions[function];
+    String name = self.symbols[info.symbol].name;
+    ConstValue* memory;
+    if (args.len == 0) {
+        ParamInfo param = self.params[(sz)info.params_start];
+        memory = self.constant_of(info.decl.file, param.default_value);
+    } else {
+        memory = self.constant_of(context.file, self.arg_value(context.file, (ExprId)args[0]));
+    }
+    if (!memory) {
+        self.error(span, "the memory argument of '%s' must be a constant", name);
+        return POISON_TYPE;
+    }
+    ulong bits = (ulong)memory.integer;
+    if (bits == 0 || (bits & ~BARRIER_MEMORY_BITS) != 0) {
+        self.error(span, "the memory argument of '%s' needs one or more values of 'BarrierMemory'", name);
+        return POISON_TYPE;
+    }
+    ExprFacts* facts = self.facts(context.file, id);
+    facts.operation = BARRIER;
+    facts.index = (uint)bits;
+    facts.function = name == "workgroup_barrier" ? 1 : 0;
+    return VOID_TYPE;
+}

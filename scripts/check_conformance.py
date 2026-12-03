@@ -32,7 +32,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 SHARED = ROOT / "test" / "shaders" / "doubler.c3i"
 
 TEMPLATE = """module conformance_case;
-import c3sl, shader_test::doubler;
+import std::atomic, c3sl, shader_test::doubler;
 
 {decls}
 

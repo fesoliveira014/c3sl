@@ -4,6 +4,12 @@ import c3slc::check @public;
 
 <* Write the IR of every function as text, for `c3slc --dump-ir` and for tests. *>
 fn void? write_module(Module* program, OutStream out) {
+    foreach (index, &global : program.globals) {
+        io::fprintf(out, "global %d %s: %s %s", index, global.name, program.types.name(global.type), global.kind)!;
+        if (global.noinit) io::fprint(out, " @noinit")!;
+        if (global.constant != 0) io::fprintf(out, " = constant %d", global.constant - 1)!;
+        io::fprintn(out)!;
+    }
     foreach (&function : program.functions) {
         io::fprintf(out, "fn %s::%s: %s", function.module_name, function.name, program.types.name(function.result))!;
         if (function.stage != NONE) {
@@ -151,6 +157,16 @@ fn void? write_inst(Module* program, Function* function, ValueId id, OutStream o
             io::fprintf(out, " slot %d", inst.a)!;
         case STORE:
             io::fprintf(out, " slot %d, %%%d", inst.a, inst.b)!;
+        case GLOBAL_LOAD:
+            io::fprintf(out, " global %d", inst.a)!;
+        case GLOBAL_STORE:
+            io::fprintf(out, " global %d, %%%d", inst.a, inst.b)!;
+        case GPU_ATOMIC:
+            io::fprintf(out, " %s %%%d", AtomicKind::from_ordinal(inst.b), inst.a)!;
+        case GLOBAL_ATOMIC:
+            io::fprintf(out, " %s global %d", AtomicKind::from_ordinal(inst.b), inst.a)!;
+        case BARRIER:
+            io::fprintf(out, " %s 0x%x", inst.a == 1 ? "workgroup" : "memory", inst.b)!;
         case GPU_LOAD:
             io::fprintf(out, " %%%d align %d", inst.a, inst.b)!;
         case GPU_STORE:
@@ -176,7 +192,8 @@ fn void? write_inst(Module* program, Function* function, ValueId id, OutStream o
     uint[] args = function.args_of(inst);
     if (args.len > 0) {
         bool literal = inst.op == SHUFFLE;
-        io::fprint(out, inst.op == LOAD || inst.op == STORE ? " path" : "")!;
+        bool path = inst.op == LOAD || inst.op == STORE || inst.op == GLOBAL_LOAD || inst.op == GLOBAL_STORE;
+        io::fprint(out, path ? " path" : "")!;
         foreach (index, arg : args) {
             io::fprint(out, index == 0 ? " (" : ", ")!;
             io::fprintf(out, literal ? "%d" : "%%%d", arg)!;

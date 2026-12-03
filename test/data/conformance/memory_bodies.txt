@@ -1,0 +1,67 @@
+# Module variables, atomic operations, and barriers (language, section 16). The template declares: root, u (uint),
+# i (int), f (float), d (double), c (char), l (long), fv (float[<3>]), and uv (uint[<3>]). Text before "@@" goes
+# before the entry point.
+
+# Module variables
+tlocal uint seed; @@ seed = u; seed = seed * 1664525u + 1013904223u; u = seed;
+tlocal uint seed = 7; @@ u += seed;
+tlocal float[<3>] offset = 1.5f; @@ fv += offset;
+tlocal uint[4] history; @@ history[u % 4] = u; u = history[0];
+tlocal uint seed; fn uint next() { seed = seed * 3 + 1; return seed; } @@ u = next() + next();
+uint[64] bins @Workgroup; @@ bins[u % 64] = 1; u = bins[0];
+uint[64] scratch @Workgroup @noinit; @@ scratch[u % 64] = u;
+float total @Workgroup; @@ total += f;
+reject: uint seed; @@ u = seed; # c3sl needs 'tlocal' or '@Workgroup'
+reject: uint bins @Workgroup = 3; @@ u = bins; # Vulkan accepts only zero as the first value
+reject: tlocal uint seed @Workgroup; @@ u = seed; # the two storage forms exclude each other
+tlocal uint seed = u; @@ u = seed;
+reject: tlocal uint* p; @@ u = 1; # a module variable cannot hold a local pointer
+
+# Atomic operations on GPU memory
+GpuPtr{uint} counts = { root.input.address }; uint old = atomic::fetch_add(&counts[u], 1u);
+GpuPtr{uint} counts = { root.input.address }; atomic::fetch_sub(&counts[0], 2u); atomic::fetch_and(&counts[1], 3u); atomic::fetch_or(&counts[2], 4u); atomic::fetch_xor(&counts[3], 5u);
+GpuPtr{int} counts = { root.input.address }; int low = atomic::fetch_min(&counts[0], i); int high = atomic::fetch_max(&counts[1], i);
+GpuPtr{uint} counts = { root.input.address }; uint low = atomic::fetch_min(&counts[0], u); uint high = atomic::fetch_max(&counts[1], u);
+GpuPtr{uint} counts = { root.input.address }; uint old = mem::compare_exchange(&counts[u], 0u, 1u);
+GpuPtr{uint} counts = { root.input.address }; uint old = c3sl::atomic_exchange(&counts[u], 9u);
+GpuPtr{uint} counts = { root.input.address }; uint seen = @atomic_load(counts[u]); @atomic_store(counts[u + 1], seen);
+GpuPtr{ulong} counts = { root.input.address }; ulong old = atomic::fetch_add(&counts[0], 1UL);
+struct Cell { float weight; uint hits; } @@ GpuPtr{Cell} cells = { root.input.address }; uint old = atomic::fetch_add(&cells[u].hits, 1u);
+GpuPtr{uint} counts = { root.input.address }; uint old = atomic::fetch_add(&(counts[u]), 1u);
+GpuPtr{uint} counts = { root.input.address }; atomic::fetch_add(&counts[u], c);
+GpuPtr{uint} counts = { root.input.address }; atomic::fetch_add(&counts[u], 1);
+GpuPtr{uint} counts = { root.input.address }; atomic::fetch_add(&counts[u], i);
+
+# Atomic operations on module variables and on local memory
+uint[64] bins @Workgroup; @@ uint old = atomic::fetch_add(&bins[u % 64], 1u);
+uint hits @Workgroup; @@ atomic::fetch_max(&hits, u); u = @atomic_load(hits); @atomic_store(hits, 0u);
+int hits @Workgroup; @@ int old = mem::compare_exchange(&hits, 0, i);
+tlocal uint seed; @@ uint old = atomic::fetch_add(&seed, 1u);
+uint old = atomic::fetch_add(&u, 3u); old = atomic::fetch_min(&u, 2u); old = mem::compare_exchange(&u, 2u, 5u);
+uint old = atomic::fetch_add(&uv.x, 1u);
+int x = 4; int old = atomic::fetch_max(&x, i);
+reject: atomic::fetch_add(&f, 1.0f); # c3sl has atomic operations only on int, uint, long, and ulong
+reject: char k; atomic::fetch_add(&k, (char)1); # c3sl has atomic operations only on int, uint, long, and ulong
+reject: uint* p = &u; # local pointers are part 4
+reject: uint old = atomic::fetch_mul(&u, 2u); # computed with a compare-exchange loop in C3
+
+# Barriers
+c3sl::workgroup_barrier();
+c3sl::workgroup_barrier(WORKGROUP | BUFFER);
+c3sl::memory_barrier(BUFFER);
+c3sl::memory_barrier(BarrierMemory.IMAGE | BarrierMemory.BUFFER);
+c3sl::memory_barrier(memory: WORKGROUP);
+reject: BarrierMemory m = BUFFER; c3sl::memory_barrier(m); # the memory argument is a constant
+c3sl::memory_barrier(0x40);
+c3sl::memory_barrier((BarrierMemory)0x40);
+reject: c3sl::memory_barrier((BarrierMemory)0); # the memory argument needs at least one value
+reject: c3sl::memory_barrier(~WORKGROUP); # only BarrierMemory bits
+
+# Enum and constdef values
+enum Kind : uint { FIRST, SECOND } @@ Kind k = SECOND; if (k == FIRST) u = 1; u = (uint)Kind.SECOND;
+enum Kind : uint { FIRST, SECOND } fn uint pick(Kind k) => (uint)k; @@ u = pick(FIRST) + pick(Kind.SECOND);
+constdef Flags : uint { ONE = 1, TWO = 2 } @@ Flags flags = ONE | TWO; u = (uint)flags;
+constdef Flags : uint { ONE = 1, TWO = 2 } @@ Flags flags = ONE; flags |= TWO; bool b = flags == TWO;
+constdef Flags : uint { ONE = 1, TWO = 2 } @@ uint x = ONE;
+constdef Flags : uint { ONE = 1, TWO = 2 } @@ bool b = ONE == TWO;
+constdef Flags : uint { ONE = 1, TWO = 2 } @@ Flags flags = u > 2 ? ONE : TWO;

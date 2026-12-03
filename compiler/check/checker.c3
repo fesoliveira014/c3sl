@@ -22,6 +22,7 @@ struct Symbol {
     TypeId type;
     uint constant;
     uint function;
+    uint global;
 }
 
 struct ModuleInfo {
@@ -56,6 +57,7 @@ struct AttributeSet {
     uint tags_count;
     uint alignment;
     bool packed;
+    bool noinit;
 }
 
 <* The use of an attribute definition: the arguments that its parameters stand for. *>
@@ -83,6 +85,7 @@ struct Checker {
     List{FileFacts} files;
     List{ParamInfo} params;
     List{LocalInfo} locals;
+    List{GlobalInfo} globals;
     List{FunctionInfo} functions;
     List{uint} calls;
     List{String} owned;
@@ -114,6 +117,7 @@ fn void init_checker(
     checker.files.init(allocator);
     checker.params.init(allocator);
     checker.locals.init(allocator);
+    checker.globals.init(allocator);
     checker.functions.init(allocator);
     checker.calls.init(allocator);
     checker.owned.init(allocator);
@@ -146,6 +150,7 @@ fn void destroy_checker(Checker* checker) {
     checker.files.free();
     checker.params.free();
     checker.locals.free();
+    checker.globals.free();
     checker.functions.free();
     checker.calls.free();
     foreach (&text : checker.owned) text.free(checker.allocator);
@@ -757,6 +762,10 @@ fn void Checker.read_attribute(
     }
     if (name == "@packed") {
         set.packed = true;
+        return;
+    }
+    if (name == "@noinit") {
+        set.noinit = true;
         return;
     }
     if (tree.token(attribute.name.last).kind != AT_TYPE_IDENT) return;

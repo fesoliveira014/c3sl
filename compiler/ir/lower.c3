@@ -6,14 +6,15 @@ const uint MAX_PATH = 16;
 
 enum PlaceKind {
     SLOT,
+    GLOBAL,
     GPU,
     VALUE,
 }
 
 <* Something that an expression can read and, when it is assignable, write. SLOT: a part of a slot,
-   selected by `path` (index values). GPU: GPU memory at `address` + `offset`, aligned to `align`. VALUE: the
-   value `value`. `type` is the type of the selected part. `swizzle` selects components of a vector part, as
-   in `ExprFacts.index` of a SWIZZLE, or is 0. *>
+   selected by `path` (index values). GLOBAL: the same for the module variable `slot`. GPU: GPU memory at
+   `address` + `offset`, aligned to `align`. VALUE: the value `value`. `type` is the type of the selected part.
+   `swizzle` selects components of a vector part, as in `ExprFacts.index` of a SWIZZLE, or is 0. *>
 struct Place {
     PlaceKind kind;
     TypeId type;
@@ -47,6 +48,17 @@ fn Module lower_program(Checker* checker, Allocator allocator) {
     Module program = create_module(allocator, &checker.types);
     @pool() {
         Lowerer lowerer = { .checker = checker, .types = &checker.types, .program = &program };
+        foreach (&global : checker.globals) {
+            uint constant = 0;
+            if (global.constant != 0) constant = program.add_constant(checker.constants[(sz)global.constant - 1]) + 1;
+            program.globals.push({
+                .name     = global.name,
+                .type     = global.type,
+                .kind     = global.kind,
+                .noinit   = global.noinit,
+                .constant = constant,
+            });
+        }
         lowerer.function_map.tinit();
         foreach (&info : checker.functions) {
             uint mapped = 0;
@@ -527,9 +539,109 @@ fn ValueId Lowerer.lower_call(&self, ExprId id, Expr expr, ExprFacts facts) {
             TypeId pointee = self.types.args_of(self.facts(callee.a).type)[0];
             ValueId address = self.element_address(pointer, index, self.types.get(pointee).size);
             return self.emit({ .op = CONVERT, .type = facts.type, .a = (uint)address });
+        case ATOMIC:
+            return self.lower_atomic(args, AtomicKind::from_ordinal(facts.index), facts.type);
+        case BARRIER:
+            self.emit({ .op = BARRIER, .type = check::VOID_TYPE, .a = facts.function, .b = facts.index });
+            return NO_VALUE;
         default:
             unreachable("the checker accepted a call that the lowering does not know");
     }
+}
+
+<* An atomic operation (language, section 16.3). On GPU memory and on a workgroup variable it is an atomic
+   instruction. Other memory is visible to one invocation only, so a plain read and write give the same
+   result; Vulkan does not accept an atomic instruction there. *>
+fn ValueId Lowerer.lower_atomic(&self, uint[] args, AtomicKind kind, TypeId result) {
+    SyntaxTree* tree = self.tree();
+    ExprId target = (ExprId)args[0];
+    if (kind != LOAD && kind != STORE) {
+        Expr* expr = tree.expr(target);
+        while (expr.kind == PAREN) expr = tree.expr(expr.a);
+        target = expr.a;
+    }
+    Place place = self.place(target);
+    self.fix_address(&place);
+    uint count = kind == COMPARE_EXCHANGE ? 2 : kind == LOAD ? 0 : 1;
+    uint[2] values;
+    for (uint i = 0; i < count; i++) values[i] = (uint)self.lower_expr((ExprId)args[i + 1]);
+    if (place.kind == GPU) {
+        Inst inst = { .op = GPU_ATOMIC, .type = result, .a = (uint)place.address, .b = (uint)kind.ordinal };
+        return self.emit(inst, values[:count]);
+    }
+    if (place.kind == GLOBAL && self.program.globals[(sz)place.slot].kind == WORKGROUP) {
+        List{uint} operands;
+        operands.tinit();
+        foreach (step : place.path[:place.path_count]) operands.push(step);
+        foreach (value : values[:count]) operands.push(value);
+        Inst inst = {
+            .op = GLOBAL_ATOMIC,
+            .type = result,
+            .a = (uint)place.slot,
+            .b = (uint)kind.ordinal,
+            .c = place.path_count,
+        };
+        return self.emit(inst, operands.array_view());
+    }
+    ValueId old = self.read(&place);
+    ValueId value = (ValueId)values[0];
+    switch (kind) {
+        case ADD:
+        case SUB:
+        case AND:
+        case OR:
+        case XOR:
+            ValueId changed = self.binary(
+                op:   plain_atomic_op(kind),
+                type: place.type,
+                a:    old,
+                b:    value,
+            );
+            self.write(&place, changed);
+        case MIN:
+        case MAX:
+            ValueId better = self.binary(
+                op:   kind == MIN ? Op.LT : Op.GT,
+                type: check::BOOL_TYPE,
+                a:    value,
+                b:    old,
+            );
+            self.write_if(&place, better, value);
+        case COMPARE_EXCHANGE:
+            ValueId equal = self.binary(
+                op:   EQ,
+                type: check::BOOL_TYPE,
+                a:    old,
+                b:    value,
+            );
+            self.write_if(&place, equal, (ValueId)values[1]);
+        case EXCHANGE:
+        case STORE:
+            self.write(&place, value);
+        case LOAD:
+            break;
+    }
+    return kind == STORE ? NO_VALUE : old;
+}
+
+fn Op plain_atomic_op(AtomicKind kind) {
+    switch (kind) {
+        case ADD: return ADD;
+        case SUB: return SUB;
+        case AND: return BIT_AND;
+        case OR: return BIT_OR;
+        default: return BIT_XOR;
+    }
+}
+
+<* Write `value` to `place` when `condition` is true. *>
+fn void Lowerer.write_if(&self, Place* place, ValueId condition, ValueId value) {
+    BlockId then_block = self.current().add_block();
+    self.add_item({ .kind = IF, .value = condition, .first = then_block });
+    BlockId saved = self.block;
+    self.block = then_block;
+    self.write(place, value);
+    self.block = saved;
 }
 
 fn ValueId Lowerer.lower_function_call(&self, Expr expr, ExprFacts facts) {
@@ -596,6 +708,7 @@ fn Place Lowerer.place(&self, ExprId id) {
         case PAREN:
             return self.place(expr.a);
         case NAME:
+            if (facts.ref == GLOBAL) return { .kind = GLOBAL, .type = facts.type, .slot = (SlotId)facts.index };
             if (facts.ref != LOCAL) break;
             return { .kind = SLOT, .type = facts.type, .slot = (SlotId)(facts.index - self.info.locals_start) };
         case MEMBER:
@@ -652,6 +765,7 @@ fn Place Lowerer.part_place(&self, Place base, TypeId type, ValueId index, long 
     result.type = type;
     switch (base.kind) {
         case SLOT:
+        case GLOBAL:
             assert(base.path_count < MAX_PATH, "the access path is too long");
             result.path[base.path_count] = (uint)index;
             result.path_count++;
@@ -738,7 +852,9 @@ fn ValueId Lowerer.read(&self, Place* place) {
     ValueId value;
     switch (place.kind) {
         case SLOT:
-            value = self.emit({ .op = LOAD, .type = place.type, .a = (uint)place.slot }, place.path[:place.path_count]);
+        case GLOBAL:
+            Op op = place.kind == SLOT ? Op.LOAD : Op.GLOBAL_LOAD;
+            value = self.emit({ .op = op, .type = place.type, .a = (uint)place.slot }, place.path[:place.path_count]);
         case GPU:
             self.fix_address(place);
             value = self.emit({ .op = GPU_LOAD, .type = place.type, .a = (uint)place.address, .b = (uint)place.align });
@@ -768,7 +884,9 @@ fn void Lowerer.write(&self, Place* place, ValueId value) {
     }
     switch (place.kind) {
         case SLOT:
-            Inst store = { .op = STORE, .type = check::VOID_TYPE, .a = (uint)place.slot, .b = (uint)value };
+        case GLOBAL:
+            Op op = place.kind == SLOT ? Op.STORE : Op.GLOBAL_STORE;
+            Inst store = { .op = op, .type = check::VOID_TYPE, .a = (uint)place.slot, .b = (uint)value };
             self.emit(store, place.path[:place.path_count]);
         case GPU:
             self.fix_address(place);

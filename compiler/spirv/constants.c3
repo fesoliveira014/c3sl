@@ -140,3 +140,30 @@ const uint BUILT_IN_WORKGROUP_ID = 26;
 const uint BUILT_IN_NUM_WORKGROUPS = 24;
 
 const uint MEMORY_ACCESS_ALIGNED = 2;
+
+// Atomic operations, barriers, and module variables.
+const ushort OP_ATOMIC_LOAD = 227;
+const ushort OP_ATOMIC_STORE = 228;
+const ushort OP_ATOMIC_EXCHANGE = 229;
+const ushort OP_ATOMIC_COMPARE_EXCHANGE = 230;
+const ushort OP_ATOMIC_I_ADD = 234;
+const ushort OP_ATOMIC_I_SUB = 235;
+const ushort OP_ATOMIC_S_MIN = 236;
+const ushort OP_ATOMIC_U_MIN = 237;
+const ushort OP_ATOMIC_S_MAX = 238;
+const ushort OP_ATOMIC_U_MAX = 239;
+const ushort OP_ATOMIC_AND = 240;
+const ushort OP_ATOMIC_OR = 241;
+const ushort OP_ATOMIC_XOR = 242;
+const ushort OP_CONTROL_BARRIER = 224;
+const ushort OP_MEMORY_BARRIER = 225;
+const ushort OP_CONSTANT_COMPOSITE = 44;
+const uint CAPABILITY_INT64_ATOMICS = 12;
+const uint STORAGE_CLASS_PRIVATE = 6;
+const uint STORAGE_CLASS_WORKGROUP = 4;
+const uint SCOPE_DEVICE = 1;
+const uint SCOPE_WORKGROUP = 2;
+const uint MEMORY_SEMANTICS_ACQUIRE_RELEASE = 8;
+const uint MEMORY_SEMANTICS_UNIFORM_MEMORY = 64;
+const uint MEMORY_SEMANTICS_WORKGROUP_MEMORY = 256;
+const uint MEMORY_SEMANTICS_IMAGE_MEMORY = 2048;

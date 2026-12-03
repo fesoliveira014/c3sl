@@ -207,7 +207,7 @@ fn void Checker.check_declaration(&self, uint symbol) {
             if (decl.flags.has_body) self.check_body(function);
             if (self.functions[function].stage == COMPUTE) self.check_entry_point(function);
         case GLOBAL:
-            self.reject_global(symbol);
+            self.symbol_global(symbol);
         case UNION:
             self.error(span, "a shader file cannot declare a union");
         case HOST_ONLY:

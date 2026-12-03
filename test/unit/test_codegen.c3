@@ -14,6 +14,29 @@ fn String lower_text(String text) {
     return dump.str_view();
 }
 
+<* Check `text` after CHECK_PREFIX, lower it, and return the SPIR-V of its entry point `compute`, in the
+   temporary allocator. *>
+fn uint[] spirv_text(String text) {
+    Compilation compilation = check_text(string::tformat("%s%s", CHECK_PREFIX, text));
+    defer c3slc::destroy_compilation(&compilation);
+    assert_no_check_errors(&compilation);
+    c3slc::lower_modules(&compilation);
+    foreach (index, &function : compilation.program.functions) {
+        if (function.stage == COMPUTE) return spirv::write_entry_point(&compilation.program, (uint)index);
+    }
+    unreachable("no entry point");
+}
+
+fn usz count_instructions(uint[] words, ushort op) {
+    usz count = 0;
+    usz index = 5;
+    while (index < words.len) {
+        if ((ushort)(words[index] & 0xffff) == op) count++;
+        index += (usz)(words[index] >> 16);
+    }
+    return count;
+}
+
 <* The operands of the first instruction with the opcode `op` in a SPIR-V module, or an empty slice. *>
 fn uint[] find_instruction(uint[] words, ushort op) {
     usz index = 5;
@@ -86,4 +109,33 @@ fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compu
     sz? gpu_load = dump.index_of("GPU_LOAD float");
     assert(@ok(first_if) && @ok(gpu_load), "%s", dump);
     assert(first_if!! < gpu_load!!, "the load of the right operand is not inside the region:\n%s", dump);
+}
+
+fn void test_workgroup_atomics_and_barrier() @test {
+    @pool() {
+        uint[] words = spirv_text(`
+uint[64] bins @Workgroup;
+tlocal uint seed = 7;
+fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {
+    seed += id.x;
+    atomic::fetch_add(&bins[seed % 64], 1u);
+    c3sl::workgroup_barrier();
+    GpuPtr{uint} totals = { push.root.load().output.address };
+    atomic::fetch_add(&totals[id.x], bins[id.x % 64]);
+}`);
+        assert(count_instructions(words, spirv::OP_ATOMIC_I_ADD) == 2);
+        assert(count_instructions(words, spirv::OP_CONTROL_BARRIER) == 1);
+        uint[] entry_point = find_instruction(words, spirv::OP_ENTRY_POINT);
+        assert(entry_point.len == 2 + 2 + 4, "the interface does not list push, id, seed, and bins");
+    };
+}
+
+fn void test_local_atomic_is_plain() @test {
+    String dump = lower_text(`
+fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {
+    uint count = 1;
+    uint old = atomic::fetch_max(&count, id.x);
+}`);
+    assert(!dump.contains("ATOMIC"), "an atomic instruction on a local variable:\n%s", dump);
+    assert(dump.contains("if %"), "fetch_max does not compare:\n%s", dump);
 }

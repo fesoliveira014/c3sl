@@ -1,7 +1,7 @@
 module c3slc_test;
 import c3slc, c3slc::check @public, c3slc::syntax @public;
 
-const String CHECK_PREFIX = "module case_shader;\nimport c3sl, shader_test::doubler;\n";
+const String CHECK_PREFIX = "module case_shader;\nimport std::atomic, c3sl, shader_test::doubler;\n";
 
 <* Find the imports of one shader file `text`, then parse and check it with the support library and the
    test shaders. Destroy the result with c3slc::destroy_compilation. *>

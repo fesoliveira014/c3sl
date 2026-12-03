@@ -144,7 +144,7 @@ fn void test_declaration_errors() @test {
     expect_check_error("const uint A = 1;\nconst uint A = 2;", "already declared", "A = 2");
     expect_check_error("struct Node { Node next; }", "contains itself", "Node {");
     expect_check_error(
-        "uint seed;\nfn uint next() { seed = seed + 1; return seed; }", "such as 'seed', are not supported", "seed;");
+        "uint seed;\nfn uint next() { seed = seed + 1; return seed; }", "needs 'tlocal'", "seed;");
     expect_check_error("struct Sized { usz size; }", "host-only", "usz");
     expect_check_error("struct Values { GpuPtr values; }", "is generic", "GpuPtr values");
     expect_check_error(
@@ -154,6 +154,20 @@ fn void test_declaration_errors() @test {
     expect_check_error(
         "fn void compute(DoublerPush push @Push) @Compute @LocalSize(64, 1, 1) { compute(push); }",
         "cannot be called", "compute(push)");
+}
+
+fn void test_memory_errors() @test {
+    const String ENTRY = "fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId)"
+        " @Compute @LocalSize(64, 1, 1) {\n";
+    expect_check_error("uint bins @Workgroup = 3;", "cannot have an initializer", "3;");
+    expect_check_error("tlocal uint seed @Workgroup;", "both 'tlocal' and '@Workgroup'", "seed @");
+    expect_check_error(
+        ENTRY +++ "    float x = 1;\n    atomic::fetch_add(&x, 1.0f);\n}", "only on 'int', 'uint'", "x, 1.0f");
+    expect_check_error(ENTRY +++ "    uint x;\n    atomic::fetch_add(&x, 1);\n}", "must have the type 'uint'", "1);");
+    expect_check_error(ENTRY +++ "    uint x;\n    atomic::fetch_add(x, 1u);\n}", "'&place'", "x, 1u");
+    expect_check_error(ENTRY +++ "    uint x;\n    atomic::fetch_mul(&x, 2u);\n}", "not available", "fetch_mul");
+    expect_check_error(
+        ENTRY +++ "    c3sl::memory_barrier((BarrierMemory)0);\n}", "one or more values", "memory_barrier");
 }
 
 fn void test_expression_errors() @test {

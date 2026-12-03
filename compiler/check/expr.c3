@@ -9,6 +9,7 @@ enum RefKind {
     MEMBER,
     SWIZZLE,
     GPU_ELEMENT,
+    GLOBAL,
 }
 
 enum Operation {
@@ -18,13 +19,17 @@ enum Operation {
     GPU_LOAD,
     GPU_STORE,
     GPU_OFFSET,
+    ATOMIC,
+    BARRIER,
 }
 
 <* What the checker knows about one expression. `type` is the type of the expression; `target` is the type
    after an implicit conversion, and equals `type` when there is none. `constant` is an index + 1 into
-   `Checker.constants`, or 0. `index` is the local of a LOCAL, the symbol of a CONSTANT, the member of a
-   MEMBER or a DESIGNATOR, the parameter of a NAMED_ARG, and the components of a SWIZZLE (two bits each,
-   from bit 4; the count in bits 0 to 3). *>
+   `Checker.constants`, or 0. `index` is the local of a LOCAL, the symbol of a CONSTANT, the module variable
+   of a GLOBAL, the member of a MEMBER or a DESIGNATOR, the parameter of a NAMED_ARG, the components of a
+   SWIZZLE (two bits each, from bit 4; the count in bits 0 to 3), the AtomicKind of an ATOMIC call, and the
+   memory bits of a BARRIER call. `function` is the called function of a CALL, and 1 for a BARRIER call of
+   `workgroup_barrier`. *>
 struct ExprFacts {
     TypeId type;
     TypeId target;
@@ -155,18 +160,38 @@ fn TypeId Checker.check_expr_kind(&self, Context context, ExprId id, Expr expr, 
             facts.assignable = inner.assignable;
             return type;
         case NAME:
-            return self.check_name(context, id, expr);
+            return self.check_name(
+                context:  context,
+                id:       id,
+                expr:     expr,
+                expected: expected,
+            );
         case UNARY:
-            return self.check_unary(context, id, expr);
+            return self.check_unary(
+                context:  context,
+                id:       id,
+                expr:     expr,
+                expected: expected,
+            );
         case POSTFIX:
             if (expr.op != PLUS_PLUS && expr.op != MINUS_MINUS) break;
             return self.check_increment(context, expr.a, span);
         case BINARY:
-            return self.check_binary(context, id, expr);
+            return self.check_binary(
+                context:  context,
+                id:       id,
+                expr:     expr,
+                expected: expected,
+            );
         case ASSIGN:
             return self.check_assign(context, id, expr);
         case TERNARY:
-            return self.check_ternary(context, id, expr);
+            return self.check_ternary(
+                context:  context,
+                id:       id,
+                expr:     expr,
+                expected: expected,
+            );
         case CALL:
             return self.check_call(context, id, expr);
         case INDEX:
@@ -204,7 +229,9 @@ fn TypeId Checker.check_expr_kind(&self, Context context, ExprId id, Expr expr, 
 
 // --- Names ---
 
-fn TypeId Checker.check_name(&self, Context context, ExprId id, Expr expr) {
+<* A name. When `expected` is an enum or a constdef type, a value of that type can be named without its type,
+   as in `f(WORKGROUP)`: C3 infers the type. *>
+fn TypeId Checker.check_name(&self, Context context, ExprId id, Expr expr, TypeId expected) {
     SyntaxTree* tree = self.tree(context.file);
     SourceSpan span = tree.span(expr.token);
     if (expr.list.count > 0) {
@@ -224,6 +251,18 @@ fn TypeId Checker.check_name(&self, Context context, ExprId id, Expr expr) {
             return info.type;
         }
     }
+    if (expr.name.first == expr.name.last && expected != POISON_TYPE) {
+        ConstValue value;
+        switch (self.type_value(expected, text, &value)) {
+            case FOUND:
+                self.facts(context.file, id).constant = self.add_constant(value);
+                return expected;
+            case FAILED:
+                return POISON_TYPE;
+            case NONE:
+                break;
+        }
+    }
     uint symbol = self.lookup(context, expr.name, true);
     if (symbol == NO_SYMBOL) return POISON_TYPE;
     Decl* decl = self.decl_of(self.symbols[symbol].decl);
@@ -237,7 +276,13 @@ fn TypeId Checker.check_name(&self, Context context, ExprId id, Expr expr) {
             facts.constant = constant;
             return self.symbols[symbol].type;
         case GLOBAL:
-            self.reject_global(symbol);
+            uint global = self.symbol_global(symbol);
+            if (global == 0) return POISON_TYPE;
+            ExprFacts* facts = self.facts(context.file, id);
+            facts.ref = GLOBAL;
+            facts.index = global - 1;
+            facts.assignable = true;
+            return self.globals[(sz)global - 1].type;
         case FUNCTION:
             self.error(
                 span, "'%s' is a function; c3sl has no function pointers, so a function can only be called", text);
@@ -277,15 +322,6 @@ fn uint Checker.symbol_constant(&self, uint index) {
     symbol.type = result == 0 ? POISON_TYPE : type;
     symbol.constant = result;
     return result;
-}
-
-<* Report one time, at the declaration, that the module variable `index` is not supported. *>
-fn void Checker.reject_global(&self, uint index) {
-    Symbol* symbol = self.symbols.get_ref(index);
-    if (symbol.state == DONE) return;
-    symbol.state = DONE;
-    self.error(self.tree(symbol.decl.file).span(self.decl_of(symbol.decl).name),
-        "module variables, such as '%s', are not supported yet", symbol.name);
 }
 
 fn uint Checker.find_local(&self, String name) {
@@ -599,7 +635,7 @@ fn bool truth(ConstValue value) {
     }
 }
 
-fn TypeId Checker.check_unary(&self, Context context, ExprId id, Expr expr) {
+fn TypeId Checker.check_unary(&self, Context context, ExprId id, Expr expr, TypeId expected) {
     SyntaxTree* tree = self.tree(context.file);
     SourceSpan span = tree.span(expr.token);
     Expr operand = *tree.expr(expr.a);
@@ -617,7 +653,7 @@ fn TypeId Checker.check_unary(&self, Context context, ExprId id, Expr expr) {
         case MINUS:
         case PLUS:
         case TILDE:
-            TypeId type = self.check_expr(context, expr.a);
+            TypeId type = self.check_expr(context, expr.a, expr.op == TILDE ? expected : POISON_TYPE);
             if (type == POISON_TYPE) return POISON_TYPE;
             TypeId flat = self.types.flat(type);
             TypeId scalar = self.types.flat(self.types.scalar_of(flat));
@@ -694,7 +730,7 @@ fn bool Checker.require_assignable(&self, Context context, ExprId id) {
     return false;
 }
 
-fn TypeId Checker.check_binary(&self, Context context, ExprId id, Expr expr) {
+fn TypeId Checker.check_binary(&self, Context context, ExprId id, Expr expr, TypeId expected) {
     SyntaxTree* tree = self.tree(context.file);
     SourceSpan span = tree.span(expr.token);
     String op = tree.text(expr.token);
@@ -726,8 +762,10 @@ fn TypeId Checker.check_binary(&self, Context context, ExprId id, Expr expr) {
             self.error(span, "c3sl does not support the operator '%s'", op);
             return POISON_TYPE;
     }
-    TypeId left = self.check_expr(context, expr.a);
-    TypeId right = self.check_expr(context, expr.b);
+    TypeId inferred = is_bitwise(expr.op) ? expected : POISON_TYPE;
+    TypeId left = self.check_expr(context, expr.a, inferred);
+    if ((expr.op == EQUAL || expr.op == NOT_EQUAL) && self.has_values(left)) inferred = left;
+    TypeId right = self.check_expr(context, expr.b, inferred);
     if (left == POISON_TYPE || right == POISON_TYPE) return POISON_TYPE;
     switch (expr.op) {
         case AND:
@@ -775,10 +813,46 @@ fn TypeId Checker.check_binary(&self, Context context, ExprId id, Expr expr) {
 
 fn bool is_bitwise(TokenKind op) => op == AMP || op == BAR || op == CARET;
 
-<* True for a typedef without `inline`. C3 keeps such a type apart from its backing type. *>
+<* True for a typedef without `inline`, and for a constdef. C3 keeps such a type apart from its backing type. *>
 fn bool Checker.is_distinct(&self, TypeId type) {
     TypeInfo* info = self.types.get(type);
-    return info.kind == TYPEDEF && !info.is_inline;
+    return (info.kind == TYPEDEF && !info.is_inline) || info.kind == CONSTDEF;
+}
+
+fn bool Checker.has_values(&self, TypeId type) {
+    TypeKind kind = self.types.kind(type);
+    return kind == ENUM || kind == CONSTDEF;
+}
+
+enum Lookup {
+    NONE,
+    FOUND,
+    FAILED,
+}
+
+<* The value `name` of the enum or the constdef `type`. NONE when `type` has no such value; FAILED after an
+   error in the value. *>
+fn Lookup Checker.type_value(&self, TypeId type, String name, ConstValue* value) {
+    if (!self.has_values(type)) return NONE;
+    TypeInfo info = *self.types.get(type);
+    SyntaxTree* tree = self.tree(info.decl.file);
+    Decl decl = *tree.decl(info.decl.decl);
+    foreach (index, id : tree.ids(decl.members)) {
+        Member member = *tree.member((MemberId)id);
+        if (tree.text(member.name) != name) continue;
+        if (info.kind == ENUM) {
+            *value = int_value(index);
+            return FOUND;
+        }
+        Context context = self.decl_context(info.decl);
+        ConstValue? found = self.check_constant(context, member.value, info.element);
+        if (catch found) return FAILED;
+        TypeId found_type = self.facts(context.file, member.value).type;
+        if (!self.convert(context, member.value, info.element)) return FAILED;
+        *value = self.convert_value(found, found_type, info.element);
+        return FOUND;
+    }
+    return NONE;
 }
 
 <* The type of an arithmetic operation with a distinct typedef. Both operands have that type, or one is a
@@ -1039,7 +1113,8 @@ fn TypeId Checker.check_assign(&self, Context context, ExprId id, Expr expr) {
         self.convert(context, expr.b, left);
         return left;
     }
-    TypeId right = self.check_expr(context, expr.b);
+    bool bitwise = expr.op == AMP_ASSIGN || expr.op == BAR_ASSIGN || expr.op == CARET_ASSIGN;
+    TypeId right = self.check_expr(context, expr.b, bitwise && self.has_values(left) ? left : POISON_TYPE);
     if (right == POISON_TYPE) return POISON_TYPE;
     TypeId flat = self.types.flat(left);
     TypeId scalar = self.types.flat(self.types.scalar_of(flat));
@@ -1081,11 +1156,11 @@ fn TypeId Checker.check_assign(&self, Context context, ExprId id, Expr expr) {
     return left;
 }
 
-fn TypeId Checker.check_ternary(&self, Context context, ExprId id, Expr expr) {
+fn TypeId Checker.check_ternary(&self, Context context, ExprId id, Expr expr, TypeId expected) {
     self.check_expr(context, expr.a);
     bool condition = self.check_condition(context, expr.a);
-    TypeId then_type = self.check_expr(context, expr.b);
-    TypeId else_type = self.check_expr(context, expr.c);
+    TypeId then_type = self.check_expr(context, expr.b, self.has_values(expected) ? expected : POISON_TYPE);
+    TypeId else_type = self.check_expr(context, expr.c, self.has_values(expected) ? expected : POISON_TYPE);
     if (!condition || then_type == POISON_TYPE || else_type == POISON_TYPE) return POISON_TYPE;
     TypeId result = then_type;
     if (then_type != else_type) {
@@ -1162,8 +1237,20 @@ fn TypeId Checker.check_member(&self, Context context, ExprId id, Expr expr) {
     SourceSpan span = tree.span(expr.token);
     String name = tree.text(expr.token);
     if (tree.expr(expr.a).kind == TYPE) {
-        self.error(span, "a member of a type, such as an enum value, is not supported yet");
-        return POISON_TYPE;
+        TypeId owner = self.resolve_type(context, tree.expr(expr.a).type);
+        if (owner == POISON_TYPE) return POISON_TYPE;
+        ConstValue value;
+        switch (self.type_value(owner, name, &value)) {
+            case FOUND:
+                self.facts(context.file, id).constant = self.add_constant(value);
+                return owner;
+            case FAILED:
+                return POISON_TYPE;
+            case NONE:
+                self.error(span, "'%s' has no value '%s'; c3sl does not support type properties yet",
+                    self.types.name(owner), name);
+                return POISON_TYPE;
+        }
     }
     TypeId base = self.check_expr(context, expr.a);
     if (base == POISON_TYPE) return POISON_TYPE;
@@ -1396,6 +1483,21 @@ fn TypeId Checker.check_call(&self, Context context, ExprId id, Expr expr) {
                 self.error(span, "generic functions are planned for phase 3");
                 return POISON_TYPE;
             }
+            AtomicKind atomic;
+            switch (self.atomic_named(context, callee.name, &atomic)) {
+                case FOUND:
+                    return self.check_atomic(
+                        context: context,
+                        id:      id,
+                        kind:    atomic,
+                        args:    args,
+                        span:    span,
+                    );
+                case FAILED:
+                    return POISON_TYPE;
+                case NONE:
+                    break;
+            }
             uint symbol = self.lookup(context, callee.name, true);
             if (symbol == NO_SYMBOL) {
                 foreach (arg : args) self.check_expr(context, self.arg_value(context.file, (ExprId)arg));
@@ -1404,6 +1506,15 @@ fn TypeId Checker.check_call(&self, Context context, ExprId id, Expr expr) {
             Decl* decl = self.decl_of(self.symbols[symbol].decl);
             String name = self.symbols[symbol].name;
             if (decl.kind == HOST_ONLY && decl.host_kind == MACRO && self.is_c3sl_symbol(symbol)) {
+                if (name == "atomic_exchange") {
+                    return self.check_atomic(
+                        context: context,
+                        id:      id,
+                        kind:    EXCHANGE,
+                        args:    args,
+                        span:    span,
+                    );
+                }
                 self.error(span, "the built-in '%s' is not supported yet", name);
                 return POISON_TYPE;
             }
@@ -1420,6 +1531,15 @@ fn TypeId Checker.check_call(&self, Context context, ExprId id, Expr expr) {
             if (!decl.flags.has_body && !info.is_builtin) {
                 self.error(span, "'%s' has no body that c3sl can compile; it is host-only", name);
                 return POISON_TYPE;
+            }
+            if (info.is_builtin && (name == "workgroup_barrier" || name == "memory_barrier")) {
+                return self.check_barrier(
+                    context:  context,
+                    id:       id,
+                    function: function,
+                    args:     args,
+                    span:     span,
+                );
             }
             if (info.is_builtin) {
                 self.error(span, "the built-in '%s' is not supported yet", name);

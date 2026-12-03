@@ -320,7 +320,7 @@ has the measurements.
 | Declaration | In a shader |
 |---|---|
 | `enum Kind : uint { A, B }` | An integer of the backing type. The value is the ordinal. Name inference works as in C3 (`kind == POINT`). Associated values are not available. |
-| `constdef Flags : uint { A = 1, B = 4 }` | Named constants of the backing type. |
+| `constdef Flags : uint { A = 1, B = 4 }` | Named constants of the backing type. A value is written `Flags.A`, or `A` where C3 infers the type. Arithmetic follows the rule of a `typedef`: `A \| B` and `A \| 0x40` have the type `Flags`. |
 | `bitstruct Bits : uint { bool a : 0; uint b : 8..15; }` | An integer of the backing type. Field access becomes shift and mask operations. `@bigendian` is not available. |
 | `typedef Id = uint;` | A distinct type with the layout of `uint`. Conversions need a cast, as in C3. Arithmetic works on two values of the type, or on one value and a constant that fits `uint`; the result has the type `Id`. A comparison needs two values of the type. These are the rules of `c3c` 0.8.6, checked by `test/data/conformance/codegen_bodies.txt`. |
 | `alias Vec3f = float[<3>];` | Another name for the same type. |
@@ -1138,7 +1138,8 @@ the same meaning on the host:
 | `@atomic_load(place)` | The value | None |
 | `@atomic_store(place, value)` | None | Stores `value` |
 
-The `atomic::` functions are in `std::atomic`. The first argument is a local
+The `atomic::` functions are in `std::atomic`, so the shader file imports
+`std::atomic`, as in C3. The first argument is a local
 pointer (section 4.5). The two `@` macros take the place itself. The place is
 one `int` or `uint`: a variable, an array element, or a struct member.
 

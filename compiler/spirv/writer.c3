@@ -54,6 +54,7 @@ struct Writer {
     List{uint} function_ids;
     List{uint} builtin_inputs;
     uint push_variable;
+    List{uint} global_variables;
     List{PushMember} push_members;
     ir::Function* function;
     List{uint} values;
@@ -98,6 +99,8 @@ fn void Writer.init_lists(&self) {
     self.push_members.tinit();
     self.values.tinit();
     self.slot_variables.tinit();
+    self.global_variables.tinit();
+    foreach (g : self.program.globals) self.global_variables.push(0);
     self.param_ids.tinit();
     self.loops.tinit();
     foreach (f : self.program.functions) self.function_ids.push(0);
@@ -551,6 +554,40 @@ fn void Writer.write_inst(&self, ValueId id) {
         case STORE:
             uint pointer = self.slot_pointer(inst.a, f.type_of((ValueId)inst.b), args);
             emit(&self.code, OP_STORE, { pointer, self.value((ValueId)inst.b) });
+        case GLOBAL_LOAD:
+            uint pointer = self.global_pointer(inst.a, inst.type, args);
+            result = self.op(OP_LOAD, self.type_id(inst.type), { pointer });
+        case GLOBAL_STORE:
+            uint pointer = self.global_pointer(inst.a, f.type_of((ValueId)inst.b), args);
+            emit(&self.code, OP_STORE, { pointer, self.value((ValueId)inst.b) });
+        case GPU_ATOMIC:
+            TypeId type = self.atomic_type(&inst, args);
+            uint pointer_type = self.pointer_id(STORAGE_CLASS_PHYSICAL_STORAGE_BUFFER, self.type_id(type));
+            uint pointer = self.op(OP_CONVERT_U_TO_PTR, pointer_type, { self.value((ValueId)inst.a) });
+            result = self.atomic(
+                kind:    AtomicKind::from_ordinal(inst.b),
+                pointer: pointer,
+                type:    type,
+                values:  args,
+            );
+        case GLOBAL_ATOMIC:
+            uint[] values = args[inst.c..];
+            TypeId type = self.atomic_type(&inst, values);
+            uint pointer = self.global_pointer(inst.a, type, args[:inst.c]);
+            result = self.atomic(
+                kind:    AtomicKind::from_ordinal(inst.b),
+                pointer: pointer,
+                type:    type,
+                values:  values,
+            );
+        case BARRIER:
+            uint semantics = self.uint_constant(inst.b | MEMORY_SEMANTICS_ACQUIRE_RELEASE);
+            if (inst.a == 1) {
+                uint workgroup = self.uint_constant(SCOPE_WORKGROUP);
+                emit(&self.code, OP_CONTROL_BARRIER, { workgroup, workgroup, semantics });
+            } else {
+                emit(&self.code, OP_MEMORY_BARRIER, { self.uint_constant(SCOPE_DEVICE), semantics });
+            }
         case GPU_LOAD:
             self.note_storage(inst.type, false);
             uint layout = self.type_id(inst.type, true);
@@ -646,14 +683,116 @@ fn uint Writer.op(&self, ushort op, uint type, uint[] operands) {
 }
 
 fn uint Writer.slot_pointer(&self, uint slot, TypeId type, uint[] path) {
-    uint variable = self.slot_variables[(sz)slot];
+    return self.chain(
+        variable: self.slot_variables[(sz)slot],
+        storage:  STORAGE_CLASS_FUNCTION,
+        type:     type,
+        path:     path,
+    );
+}
+
+fn uint Writer.global_pointer(&self, uint global, TypeId type, uint[] path) {
+    uint storage = self.program.globals[(sz)global].kind == TLOCAL ? STORAGE_CLASS_PRIVATE : STORAGE_CLASS_WORKGROUP;
+    return self.chain(
+        variable: self.global_variable(global),
+        storage:  storage,
+        type:     type,
+        path:     path,
+    );
+}
+
+<* A pointer to the part `path` of `variable`, which has the type `type`. *>
+fn uint Writer.chain(&self, uint variable, uint storage, TypeId type, uint[] path) {
     if (path.len == 0) return variable;
     List{uint} operands;
     operands.tinit();
     operands.push(variable);
     foreach (step : path) operands.push(self.value((ValueId)step));
-    uint pointer_type = self.pointer_id(STORAGE_CLASS_FUNCTION, self.type_id(type));
+    uint pointer_type = self.pointer_id(storage, self.type_id(type));
     return self.op(OP_ACCESS_CHAIN, pointer_type, operands.array_view());
+}
+
+<* The variable of a module variable, declared at its first use. A `tlocal` variable is `Private` and starts
+   with its initializer or zero. A workgroup variable starts at zero unless it has `@noinit`. A SPIR-V 1.4 or
+   later entry point lists every module variable that it uses. *>
+fn uint Writer.global_variable(&self, uint index) {
+    if (self.global_variables[(sz)index] != 0) return self.global_variables[(sz)index];
+    ir::Global global = self.program.globals[(sz)index];
+    bool private = global.kind == TLOCAL;
+    uint storage = private ? STORAGE_CLASS_PRIVATE : STORAGE_CLASS_WORKGROUP;
+    uint pointer = self.pointer_id(storage, self.type_id(global.type));
+    uint initializer = 0;
+    if (global.constant != 0) {
+        initializer = self.initial_value(global.type, self.program.constants[(sz)global.constant - 1]);
+    } else if (private || !global.noinit) {
+        initializer = self.null_id(global.type);
+    }
+    uint variable = self.new_id();
+    if (initializer != 0) {
+        emit(&self.globals, OP_VARIABLE, { pointer, variable, storage, initializer });
+    } else {
+        emit(&self.globals, OP_VARIABLE, { pointer, variable, storage });
+    }
+    self.name(variable, global.name);
+    self.interface_variables.push(variable);
+    self.global_variables.set((sz)index, variable);
+    return variable;
+}
+
+<* A constant of `type` with the scalar `value`; a vector has the value in each component. *>
+fn uint Writer.initial_value(&self, TypeId type, ConstValue value) {
+    TypeInfo info = *self.types.get(self.flat(type));
+    if (info.kind != VECTOR) return self.constant_id(type, value);
+    uint scalar = self.constant_id(info.element, value);
+    List{uint} operands;
+    operands.tinit();
+    operands.push(self.type_id(type));
+    uint id = self.new_id();
+    operands.push(id);
+    for (uint i = 0; i < info.length; i++) operands.push(scalar);
+    emit(&self.globals, OP_CONSTANT_COMPOSITE, operands.array_view());
+    return id;
+}
+
+<* An atomic instruction on `pointer`, with the device scope and relaxed semantics, as glslang writes them for
+   GLSL (language, section 16.3). `type` is the type of the target. *>
+fn uint Writer.atomic(&self, AtomicKind kind, uint pointer, TypeId type, uint[] values) {
+    uint result_type = self.type_id(type);
+    if (self.types.get(self.flat(type)).size == 8) self.add_capability(CAPABILITY_INT64_ATOMICS);
+    bool signed = self.component_signed(type);
+    uint scope = self.uint_constant(SCOPE_DEVICE);
+    uint relaxed = self.uint_constant(0);
+    switch (kind) {
+        case LOAD:
+            return self.op(OP_ATOMIC_LOAD, result_type, { pointer, scope, relaxed });
+        case STORE:
+            emit(&self.code, OP_ATOMIC_STORE, { pointer, scope, relaxed, self.value((ValueId)values[0]) });
+            return 0;
+        case COMPARE_EXCHANGE:
+            uint compare = self.value((ValueId)values[0]);
+            uint value = self.value((ValueId)values[1]);
+            uint[6] operands = { pointer, scope, relaxed, relaxed, value, compare };
+            return self.op(OP_ATOMIC_COMPARE_EXCHANGE, result_type, operands[..]);
+        default:
+            break;
+    }
+    ushort op;
+    switch (kind) {
+        case ADD: op = OP_ATOMIC_I_ADD;
+        case SUB: op = OP_ATOMIC_I_SUB;
+        case AND: op = OP_ATOMIC_AND;
+        case OR: op = OP_ATOMIC_OR;
+        case XOR: op = OP_ATOMIC_XOR;
+        case MIN: op = signed ? OP_ATOMIC_S_MIN : OP_ATOMIC_U_MIN;
+        case MAX: op = signed ? OP_ATOMIC_S_MAX : OP_ATOMIC_U_MAX;
+        default: op = OP_ATOMIC_EXCHANGE;
+    }
+    return self.op(op, result_type, { pointer, scope, relaxed, self.value((ValueId)values[0]) });
+}
+
+<* The type of the target of an atomic instruction: its result, or the stored value for STORE. *>
+fn TypeId Writer.atomic_type(&self, Inst* inst, uint[] values) {
+    return inst.type != check::VOID_TYPE ? inst.type : self.function.type_of((ValueId)values[^1]);
 }
 
 // --- Operations ---
