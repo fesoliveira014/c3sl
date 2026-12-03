@@ -142,6 +142,8 @@ fn int run(Arguments* arguments) {
                 if (!failure && arguments.mode == COMPILE) {
                     c3slc::lower_modules(&compilation);
                     failure = @catch(c3slc::write_spirv(&compilation, arguments.output_dir));
+                    if (!failure) failure = @catch(c3slc::write_bindings(&compilation, arguments.output_dir));
+                    if (!failure) failure = @catch(c3slc::write_bindings(&compilation, arguments.output_dir));
                 }
             }
         }

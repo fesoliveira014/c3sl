@@ -136,7 +136,15 @@ struct Param {
     bool by_pointer;
 }
 
-<* One function. Index 0 of `insts`, `items`, and `blocks` is unused, so 0 can mean "none". *>
+<* A type that a function reads or writes in GPU memory. `indexed` is true when the function selects an
+   element of an array of it, as in `ptr[i]`. *>
+struct GpuUse {
+    TypeId type;
+    bool indexed;
+}
+
+<* One function. Index 0 of `insts`, `items`, and `blocks` is unused, so 0 can mean "none". `gpu_uses`
+   lists the types that the function reads or writes in GPU memory, apart from its push block. *>
 struct Function {
     String name;
     String module_name;
@@ -144,6 +152,7 @@ struct Function {
     Stage stage;
     uint[3] local_size;
     BlockId body;
+    List{GpuUse} gpu_uses;
     List{Param} params;
     List{Slot} slots;
     List{Inst} insts;
@@ -171,6 +180,7 @@ fn Module create_module(Allocator allocator, TypeTable* types) {
 
 fn void destroy_module(Module* program) {
     foreach (&function : program.functions) {
+        function.gpu_uses.free();
         function.params.free();
         function.slots.free();
         function.insts.free();
@@ -185,6 +195,7 @@ fn void destroy_module(Module* program) {
 
 fn uint Module.add_function(&self, String name, String module_name, TypeId result) {
     Function function = { .name = name, .module_name = module_name, .result = result };
+    function.gpu_uses.init(self.allocator);
     function.params.init(self.allocator);
     function.slots.init(self.allocator);
     function.insts.init(self.allocator);

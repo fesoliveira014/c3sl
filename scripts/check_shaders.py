@@ -1,9 +1,14 @@
-"""Type-check c3sl files with the C3 compiler.
+"""Type-check c3sl files with the C3 compiler, and check the generated bindings.
 
 c3c compiles only files whose names end in .c3 or .c3i, so this script copies
 each .c3sl file to a temporary .c3 file. It runs
 `c3c compile -C -D C3SL` with the support library and prints the output of
 c3c with the original paths.
+
+Then it compiles each shader with build/c3slc and compiles the generated C3
+bindings with the shared files as host code, without `-D C3SL`. So the
+layout checks of each binding run, and each `$embed` must find its SPIR-V
+file. A shader that c3slc rejects is listed and not counted. Build c3slc first.
 
 Usage: python3 scripts/check_shaders.py [directory or file ...]
 Without arguments it checks test/shaders.
@@ -59,9 +64,43 @@ def main(arguments):
         for copy, original in copies.items():
             output = output.replace(copy, original)
         sys.stdout.write(output)
+        if result.returncode != 0:
+            return result.returncode
+        print(f"check_shaders: {len(shaders)} shader files and "
+              f"{len(files) - len(shaders)} shared files pass the C3 type checker")
+    return check_bindings(files, shaders)
+
+
+def check_bindings(files, shaders):
+    shared = [str(file) for file in files if file.suffix == ".c3i"]
+    search = []
+    for directory in sorted({str(file.parent) for file in files}):
+        search += ["-I", directory]
+    with tempfile.TemporaryDirectory(prefix="c3sl_binding_") as temp:
+        compiled = []
+        for shader in shaders:
+            out = pathlib.Path(temp) / shader.stem
+            out.mkdir()
+            command = [str(ROOT / "build" / "c3slc"), "-o", str(out), "-I", str(ROOT / "lib" / "c3sl.c3l"),
+                       *search, str(shader)]
+            result = subprocess.run(command, capture_output=True, text=True)
+            if result.returncode != 0:
+                print(f"check_shaders: c3slc rejects {shader.name}; its binding is not checked")
+                continue
+            compiled.append(shader)
+        bindings = sorted(str(path) for path in pathlib.Path(temp).rglob("*.c3"))
+        if not bindings:
+            print("check_shaders: no binding to check", file=sys.stderr)
+            return 1
+        command = [
+            "c3c", "compile", "-C",
+            "--libdir", str(ROOT / "lib"), "--lib", "c3sl",
+            *shared, *bindings,
+        ]
+        result = subprocess.run(command, capture_output=True, text=True)
+        sys.stdout.write(result.stdout + result.stderr)
         if result.returncode == 0:
-            print(f"check_shaders: {len(shaders)} shader files and "
-                  f"{len(files) - len(shaders)} shared files pass the C3 type checker")
+            print(f"check_shaders: the bindings of {len(compiled)} shader files compile with c3c")
         return result.returncode
 
 

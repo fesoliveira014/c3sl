@@ -461,9 +461,9 @@ For each shader module `c3slc` writes:
   that it needs.
 - **A dependency file**, so a build tool can tell when a shader is stale.
 
-Today `c3slc` writes only the SPIR-V files. The option `-o <dir>` names the
-directory for them; the default is the current directory. The generated
-binding, the reflection data, and the dependency file do not exist yet.
+Today `c3slc` writes the SPIR-V files and the generated binding. The option
+`-o <dir>` names the directory for them; the default is the current
+directory. The reflection data and the dependency file do not exist yet.
 
 For example, `triangle.c3sl` declares `module demo::triangle;` and has the
 entry points `vertex` and `fragment`. It imports the shared file
@@ -539,10 +539,38 @@ $assert Matrix4f::size == 64;
 $assert $reflect(Matrix4f.m10).offset == 4;
 ```
 
-The feature constant is exact for each entry point. In this example the
+The feature constant has its own value for each entry point. In this example the
 compute entry point reads only `AnimateRoot` and `Light`. Both pass the
 `std430` rules, so its constant is `false`. The last two `$assert` lines guard
 the storage order of the standard matrix type.
+
+`c3slc` writes the binding with these rules:
+
+- A type name has the full module path, such as
+  `demo::scene::Material`, so two modules whose names end in the same word
+  cannot clash. The binding imports each module that it names.
+- `$embed` finds the SPIR-V file next to the binding file. I checked with
+  `c3c` 0.8.6 that `$embed` resolves a path from the directory of the file
+  that contains it, not from the current directory.
+- An entry point *uses* a type when it reads or writes the type in GPU
+  memory (through `ptr[i]`, `ptr.load()`, or `ptr.store()`) in its own body or
+  in a function that it calls, or when the type is its push block. A layout
+  check goes in for each struct that a used type holds, with its members,
+  except a struct of a shader file, which the host cannot see, and `GpuPtr`,
+  which the support library owns.
+- `<ENTRY>_NEEDS_SCALAR_BLOCK_LAYOUT` is `true` when a used type does not
+  pass the `std430` rules (language, section 5.2). For a type that the entry
+  point indexes as `ptr[i]`, its size must also be a multiple of its `std430`
+  alignment.
+
+The feature rule is conservative. `spirv-val` checks the layout only of a
+struct type that the SPIR-V declares. `c3slc` reads one member at a time
+where it can, so it often declares no struct type. For example,
+`test/shaders/histogram.c3sl` reads a `Sample` with a member at offset 4.
+Its constant is `true`, but `spirv-val --target-env vulkan1.3` accepts its
+SPIR-V without `--scalar-block-layout`. A narrower rule needs the alignment
+rules of the Vulkan specification for physical pointers. That check is not
+done yet.
 
 ## 9. Build and load paths
 
@@ -671,7 +699,9 @@ when it has code.
   (`c3c compile -C -D C3SL`). This keeps the rule that a shader is valid C3.
   `c3c` reads only files that end in `.c3` or `.c3i`, so
   `scripts/check_shaders.py` gives it a copy of each `.c3sl` file with a
-  `.c3` name.
+  `.c3` name. Then the script compiles each test shader with `c3slc` and
+  compiles the generated bindings with the shared files as host code. So the
+  layout checks run, and each `$embed` must find its file.
 - **Agreement with C3.** `scripts/check_conformance.py` puts each line of
   `test/data/conformance/*.txt` in the body of a compute entry point. It
   checks the shader with `c3slc --check` and with `c3c`. The two results must

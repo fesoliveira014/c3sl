@@ -557,7 +557,8 @@ The profile is a compiler option for the whole build. The default is
 until they enable the feature.
 
 With the `scalar` profile, `c3slc` still applies the `std430` rules to every
-type and records the result for each entry point. The generated binding file
+type that an entry point uses in GPU memory and records the result for each
+entry point (architecture, section 8). The generated binding file
 has one constant for each entry point, such as
 `VERTEX_NEEDS_SCALAR_BLOCK_LAYOUT`. The host program passes it to `gpu.c3l`
 in the shader description. Pipeline creation then fails with a clear error on

@@ -593,6 +593,7 @@ fn ValueId Lowerer.lower_call(&self, ExprId id, Expr expr, ExprFacts facts) {
             ValueId pointer = self.lower_expr(callee.a);
             ValueId value = self.lower_expr(self.checker.arg_value(self.file, (ExprId)args[0]));
             TypeId pointee = self.types.args_of(self.facts(callee.a).type)[0];
+            self.note_gpu_use(pointee, false);
             uint align = self.types.get(pointee).alignment;
             self.emit({ .op = GPU_STORE, .type = check::VOID_TYPE, .a = (uint)pointer, .b = (uint)value, .c = align });
             return NO_VALUE;
@@ -905,6 +906,7 @@ fn Place Lowerer.place(&self, ExprId id) {
             );
         case INDEX:
             if (facts.ref == GPU_ELEMENT) {
+                self.note_gpu_use(facts.type, true);
                 ValueId pointer = self.lower_expr(expr.a);
                 ValueId index = self.lower_expr(expr.b);
                 uint stride = self.types.get(facts.type).size;
@@ -920,6 +922,7 @@ fn Place Lowerer.place(&self, ExprId id) {
             if (expr.op == STAR || expr.op == AMP) return self.place(expr.a);
         case CALL:
             if (facts.operation != GPU_LOAD) break;
+            self.note_gpu_use(facts.type, false);
             Expr callee = *self.tree().expr(expr.a);
             return {
                 .kind    = GPU,
@@ -931,6 +934,15 @@ fn Place Lowerer.place(&self, ExprId id) {
             break;
     }
     return { .kind = VALUE, .type = facts.target, .value = self.lower_expr(id) };
+}
+
+fn void Lowerer.note_gpu_use(&self, TypeId type, bool indexed) {
+    foreach (&use : self.current().gpu_uses) {
+        if (use.type != type) continue;
+        use.indexed |= indexed;
+        return;
+    }
+    self.current().gpu_uses.push({ type, indexed });
 }
 
 <* The part `index` of a struct, an array, or a vector place, with the type `type`. `constant` is the index

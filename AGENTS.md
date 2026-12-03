@@ -13,7 +13,9 @@ is [`gpu.c3l`](https://github.com/fesoliveira014/gpu.c3l). The project targets
 The support library, the lexer, the module search, the parser, and the `c3slc`
 command line exist. The checker, the c3sl IR, and the SPIR-V writer exist
 for compute shaders, with module variables, local pointers, atomic
-operations, and barriers. The generated C3 binding does not exist yet.
+operations, and barriers. `c3slc` writes the SPIR-V files and the generated
+C3 binding. The `std430` profile option and the `@Std430` attribute do not
+exist yet.
 These documents are the source of truth:
 
 - [docs/architecture.md](docs/architecture.md): the parts of the system, the
@@ -95,7 +97,8 @@ c3c build c3slc                     # the program: build/c3slc
 c3c test unit                       # compiler library tests
 c3c test unit --test-filter <name>  # one test
 c3c test support                    # host side of the support library
-python3 scripts/check_shaders.py    # every test shader passes the C3 type checker
+python3 scripts/check_shaders.py    # every test shader passes the C3 type checker; the bindings compile
+                                    # (build c3slc first)
 python3 scripts/check_conformance.py  # c3slc and c3c agree on each case; spirv-val accepts the SPIR-V
                                       # (build c3slc first; spirv-val must be on PATH)
 ```
@@ -105,7 +108,8 @@ python3 scripts/check_conformance.py  # c3slc and c3c agree on each case; spirv-
 file before it runs `c3c compile -C -D C3SL`.
 
 The program writes one SPIR-V file for each entry point, as
-`<module>.<entry>.spv`:
+`<module>.<entry>.spv`, and one C3 binding for each shader module, as
+`<module>.c3`:
 
 ```sh
 build/c3slc -o build -I lib/c3sl.c3l -I test/shaders test/shaders/doubler.c3sl

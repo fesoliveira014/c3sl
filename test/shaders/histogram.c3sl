@@ -1,0 +1,19 @@
+module shader_test::histogram_pass;
+import std::atomic, c3sl, shader_test::histogram;
+
+uint[histogram::BIN_COUNT] bins @Workgroup;
+
+fn void add_sample(uint* bin) {
+    atomic::fetch_add(bin, 1u);
+}
+
+fn void compute(HistogramPush push @Push, uint[<3>] id @GlobalInvocationId, uint local @LocalInvocationIndex)
+    @Compute @LocalSize(histogram::BIN_COUNT, 1, 1) {
+    HistogramRoot root = push.root.load();
+    if (id.x < root.count) {
+        Sample sample = root.samples[id.x];
+        add_sample(&bins[(uint)sample.weight % histogram::BIN_COUNT]);
+    }
+    c3sl::workgroup_barrier();
+    atomic::fetch_add(&root.bins[local], bins[local]);
+}
