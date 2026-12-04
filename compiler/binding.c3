@@ -106,34 +106,18 @@ fn String BindingWriter.source_name(&self, String module_name, String entry) {
     return module_name;
 }
 
-<* Add the types in GPU memory of the entry point `entry` and of the functions that it calls, and return
-   true when one of them does not pass the std430 rules. *>
+<* Add the types in GPU memory of the entry point `entry` to the layout checks, and return true when one of
+   them does not pass the std430 rules. *>
 fn bool BindingWriter.add_entry_point(&self, uint entry) {
-    ir::Module* program = &self.compilation.program;
-    List{uint} reached;
-    reached.tinit();
-    collect_functions(program, entry, &reached);
+    List{GpuUse} uses;
+    uses.tinit();
+    entry_uses(&self.compilation.program, entry, &uses);
     bool needs_scalar = false;
-    foreach (&param : program.functions.get_ref(entry).params) {
-        if (param.role != PUSH) continue;
-        self.add_layout(param.type);
-        if (self.types.std430_problem(param.type).len > 0) needs_scalar = true;
-    }
-    foreach (index : reached) {
-        foreach (use : program.functions.get_ref(index).gpu_uses) {
-            self.add_layout(use.type);
-            if (self.types.std430_problem(use.type, use.indexed).len > 0) needs_scalar = true;
-        }
+    foreach (use : uses) {
+        self.add_layout(use.type);
+        if (self.types.std430_problem(use.type, use.indexed).message.len > 0) needs_scalar = true;
     }
     return needs_scalar;
-}
-
-fn void collect_functions(ir::Module* program, uint index, List{uint}* reached) {
-    if (array::contains(reached.array_view(), index)) return;
-    reached.push(index);
-    foreach (&inst : program.functions.get_ref(index).insts) {
-        if (inst.op == CALL) collect_functions(program, inst.a, reached);
-    }
 }
 
 <* Add the shared structs in `type` to the layout checks. A struct of a shader file is not visible to the

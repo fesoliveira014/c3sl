@@ -711,8 +711,8 @@ when it has code.
   compilers accept a case, the script also compiles it with `c3slc` and runs
   `spirv-val` on each SPIR-V file. `codegen_bodies.txt` holds the cases that
   exist for code generation, `memory_bodies.txt` the cases for module
-  variables, atomic operations, and barriers, and `pointer_bodies.txt` the
-  cases for local pointers.
+  variables, atomic operations, and barriers, `pointer_bodies.txt` the
+  cases for local pointers, and `layout_bodies.txt` the cases for `@Std430`.
 - **Shared memory.** A test shader with a workgroup variable, an atomic
   operation, and a barrier runs with more than one workgroup. The result must
   match the result that the host computes.

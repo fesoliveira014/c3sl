@@ -685,6 +685,11 @@ fn bool Checker.layout_struct(&self, TypeId id) {
     result.size = align_up(offset, alignment);
     result.alignment = alignment;
     result.state = DONE;
+    Tag* layout = self.find_tag(attributes, "c3sl.layout");
+    if (ok && layout && layout.value.kind == STRING && layout.value.text == "std430") {
+        Std430Problem problem = self.types.std430_problem(id, indexed: true, at: tree.span(decl.name));
+        if (problem.message.len > 0) self.error(problem.span, "'%s' has '@Std430', but %s", info.name, problem.message);
+    }
     return ok;
 }
 

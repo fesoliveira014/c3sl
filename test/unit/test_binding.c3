@@ -6,7 +6,7 @@ fn String std430_text(String text, String name, bool indexed = false) {
     Compilation compilation = check_text(string::tformat("%s%s", CHECK_PREFIX, text));
     defer c3slc::destroy_compilation(&compilation);
     assert_no_check_errors(&compilation);
-    return compilation.checker.types.std430_problem(type_named(&compilation, "case_shader", name), indexed);
+    return compilation.checker.types.std430_problem(type_named(&compilation, "case_shader", name), indexed).message;
 }
 
 fn void test_std430_rules() @test {
@@ -39,4 +39,29 @@ fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compu
     assert(text.contains("$assert shader_test::doubler::DoublerRoot::size == 24;"), "%s", text);
     assert(text.contains("$assert $reflect(shader_test::doubler::DoublerRoot.count).offset == 16;"), "%s", text);
     assert(!text.contains("Local"), "a struct of the shader file has a layout check:\n%s", text);
+}
+
+fn void test_std430_attribute() @test {
+    const String USE = "\nfn void compute(DoublerPush push @Push) @Compute @LocalSize(1, 1, 1) { Rec r; }";
+    expect_check_error("struct Rec @Std430 { float f; float[<3>] v; }" +++ USE, "has '@Std430', but 'Rec.v'", "v;");
+    expect_check_error("struct Rec @Std430 { float[<3>] v; }" +++ USE, "'GpuPtr{Rec}' steps by 12", "Rec @");
+    Compilation compilation = check_text(CHECK_PREFIX +++ "struct Rec @Std430 { float[<3>] v; float f; }" +++ USE);
+    defer c3slc::destroy_compilation(&compilation);
+    assert_no_check_errors(&compilation);
+}
+
+fn void test_std430_profile() @test {
+    Compilation compilation = check_text(CHECK_PREFIX +++ `
+struct Bad { float[<3>] v; }
+fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {
+    GpuPtr{Bad} bad = { push.root.load().input.address };
+    bad[id.x].v.x = 1.0f;
+}`);
+    defer c3slc::destroy_compilation(&compilation);
+    assert_no_check_errors(&compilation);
+    c3slc::lower_modules(&compilation);
+    assert(@catch(c3slc::check_std430_profile(&compilation)) == c3slc::SOURCE_ERRORS);
+    assert(compilation.diagnostics.error_count == 1);
+    String message = compilation.diagnostics.items[0].message;
+    assert(message.contains("'GpuPtr{Bad}' steps by 12 bytes") && message.contains("--profile scalar"), "%s", message);
 }

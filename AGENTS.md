@@ -14,8 +14,8 @@ The support library, the lexer, the module search, the parser, and the `c3slc`
 command line exist. The checker, the c3sl IR, and the SPIR-V writer exist
 for compute shaders, with module variables, local pointers, atomic
 operations, and barriers. `c3slc` writes the SPIR-V files and the generated
-C3 binding. The `std430` profile option and the `@Std430` attribute do not
-exist yet.
+C3 binding, and it checks the `std430` layout profile and the `@Std430`
+attribute.
 These documents are the source of truth:
 
 - [docs/architecture.md](docs/architecture.md): the parts of the system, the
@@ -114,6 +114,7 @@ The program writes one SPIR-V file for each entry point, as
 ```sh
 build/c3slc -o build -I lib/c3sl.c3l -I test/shaders test/shaders/doubler.c3sl
 build/c3slc --check -I lib/c3sl.c3l -I test/shaders test/shaders/doubler.c3sl
+build/c3slc --check --profile std430 -I lib/c3sl.c3l -I test/shaders test/shaders/histogram.c3sl
 build/c3slc --dump-ir -I lib/c3sl.c3l -I test/shaders test/shaders/doubler.c3sl
 build/c3slc --list-modules -I lib/c3sl.c3l -I test/shaders test/shaders/sprites.c3sl
 build/c3slc --dump-tokens test/shaders/sprites.c3sl

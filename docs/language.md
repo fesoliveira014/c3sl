@@ -551,10 +551,16 @@ checks the C3 layout against those restrictions. It never changes the layout.
 | `scalar` (default) | Every member whose offset is a multiple of its scalar alignment. Every C3 struct without `@packed` passes. | The `scalarBlockLayout` feature, but only for an entry point that uses a type that does not pass the `std430` rules |
 | `std430` | Only layouts that the default Vulkan rules allow: a 2-element vector at a multiple of 2 elements, a 3- or 4-element vector at a multiple of 4 elements, a struct or an array at a multiple of its largest member alignment, and no member inside the tail padding of the previous struct, array, or matrix. | None |
 
-The profile is a compiler option for the whole build. The default is
-`scalar`. Use `std430` for a project that must run on a device without the
-`scalarBlockLayout` feature. Existing `gpu.c3l` projects are in this group
-until they enable the feature.
+The profile is a compiler option for the whole build: `--profile scalar` or
+`--profile std430`. The default is `scalar`. Use `std430` for a project that
+must run on a device without the `scalarBlockLayout` feature. Existing
+`gpu.c3l` projects are in this group until they enable the feature.
+
+With the `std430` profile, every type that an entry point uses in GPU memory
+must pass the `std430` rules. A type that the entry point indexes as
+`ptr[i]` must also have a size that is a multiple of its `std430`
+alignment. Each failure is an error. The error is at the member that breaks
+a rule, or at the declaration of the type when its size is wrong.
 
 With the `scalar` profile, `c3slc` still applies the `std430` rules to every
 type that an entry point uses in GPU memory and records the result for each
@@ -565,8 +571,9 @@ in the shader description. Pipeline creation then fails with a clear error on
 a device without the feature.
 
 The attribute `@Std430` on a struct makes `c3slc` check that one struct with
-the `std430` rules in every build. Use it for records that must work on every
-device.
+the `std430` rules in every build that uses it, whatever the profile. The
+size of the struct must also be a multiple of its `std430` alignment, so an
+array of it passes too. Use it for records that must work on every device.
 
 The C3 structs that the `.abi` generator of `gpu.c3l` writes today already
 pass the `std430` rules, because that generator rejects implicit padding. A
@@ -576,20 +583,20 @@ project can move them into a shared `.c3i` file with no layout change.
 
 With the `scalar` profile, the example in section 2 compiles as written.
 
-With the `std430` profile, `c3slc` reports two errors. The message format is a
-proposal:
+With the `std430` profile, `c3slc` reports two errors. The first is at the
+member `normal` of `Vertex`. The second is at the declaration of `Material`.
+The messages are these (wrapped here, without the line and column):
 
 ```text
-scene.c3i:34:16: error: 'Vertex.normal' is at offset 12, but the std430 profile
-needs a multiple of 16 for 'float[<3>]'.
-  Hint: put 4 bytes of padding before 'normal', or build with the scalar
-  profile.
+error: 'Vertex.normal' is at offset 12, but the std430 rules need a multiple
+of 16 for 'float[<3>]'; build with '--profile scalar', or change the layout
 
-scene.c3i:41:5: error: 'GpuPtr{Material}' steps by 44 bytes, but the std430 profile
-needs a multiple of 16 for an array of 'Material'.
-  Hint: add 'uint _pad0;' at the end of 'Material' (size 48), or build with the
-  scalar profile.
+error: 'GpuPtr{Material}' steps by 44 bytes, but the std430 rules need a
+multiple of 16; build with '--profile scalar', or change the layout
 ```
+
+To fix the second error, add `uint _pad0;` at the end of `Material`, so that
+its size is 48.
 
 The `std430` profile needs the same padding work that the `.abi` schema needs
 today. After the first fix, `Vertex` still needs padding before `uv` and at

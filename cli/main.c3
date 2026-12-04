@@ -11,6 +11,7 @@ const String USAGE = `usage: c3slc [options] <file>...
 Options:
   -o <dir>         Write the output files to <dir>. The default is the current directory.
   -I <dir>         Search <dir> and its subdirectories for imported modules.
+  --profile <name> The layout validation profile: 'scalar' (the default) or 'std430'.
   --check          Parse and check the input files and the files that they import. Write nothing.
   --list-modules   List the files that the input files import, directly or not.
   --dump-tokens    Write the tokens of each input file.
@@ -35,6 +36,7 @@ struct Arguments {
     List{String} inputs;
     List{String} search_dirs;
     String output_dir;
+    c3slc::LayoutProfile profile;
 }
 
 faultdef INVALID_ARGUMENTS;
@@ -87,6 +89,15 @@ fn void? parse_arguments(String[] args, Arguments* arguments) {
                 arguments.search_dirs.push(args[++i]);
             case arg.starts_with("-I"):
                 arguments.search_dirs.push(arg[2..]);
+            case arg == "--profile":
+                String name = i + 1 < args.len ? args[++i] : "";
+                switch (name) {
+                    case "scalar": arguments.profile = SCALAR;
+                    case "std430": arguments.profile = STD430;
+                    default:
+                        io::eprintfn("c3slc: '--profile' must be followed by 'scalar' or 'std430'");
+                        return INVALID_ARGUMENTS~;
+                }
             case arg == "--check":
                 arguments.mode = CHECK;
             case arg == "--list-modules":
@@ -139,10 +150,13 @@ fn int run(Arguments* arguments) {
                     c3slc::lower_modules(&compilation);
                     failure = @catch(ir::write_module(&compilation.program, io::stdout()));
                 }
-                if (!failure && arguments.mode == COMPILE) {
+                bool lowers = arguments.mode == COMPILE || (arguments.mode == CHECK && arguments.profile == STD430);
+                if (!failure && lowers) {
                     c3slc::lower_modules(&compilation);
+                    if (arguments.profile == STD430) failure = @catch(c3slc::check_std430_profile(&compilation));
+                }
+                if (!failure && arguments.mode == COMPILE) {
                     failure = @catch(c3slc::write_spirv(&compilation, arguments.output_dir));
-                    if (!failure) failure = @catch(c3slc::write_bindings(&compilation, arguments.output_dir));
                     if (!failure) failure = @catch(c3slc::write_bindings(&compilation, arguments.output_dir));
                 }
             }
