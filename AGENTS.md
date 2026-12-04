@@ -26,9 +26,10 @@ source lines (`-g`). Phase 4, the mesh and ray tracing stages, is done:
 the task and mesh stages, ray queries, and the six ray tracing stages. The
 `gpu.c3l` mesh, ray query, and ray tracing tests run from c3sl on the
 migration branch (architecture, section 10.1). The work now goes to parity
-with `gpu.c3l`: the gaps of phase 4, designs for the deferred items, the
-remaining GLSL test shaders, the `.abi` retirement, and phase 5, the
-run-time compile (architecture, section 10.1). Phase 6 stays deferred.
+with `gpu.c3l`. The gaps of phase 4, the designs for the deferred items, the
+port of the remaining GLSL test shaders, the device feature checks, and the
+`.abi` retirement are done. Phase 5, the run-time compile, is next, and then
+the review (architecture, section 10.1). Phase 6 stays deferred.
 These documents are the source of truth:
 
 - [docs/architecture.md](docs/architecture.md): the parts of the system, the

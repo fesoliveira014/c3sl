@@ -717,9 +717,11 @@ takes them through that review. Section 10.1 has the details.
 | Optional: use `GpuPtr{Type}` in public records where a typed address helps. | Convenience |
 | Read the reflection data from `c3slc`, and add the run-time compile utility (phase 5). | Parity: the consumers of `gpu.c3l` need it |
 
-`gpu.c3l` does not enable `shaderZeroInitializeWorkgroupMemory` or the two
-64-bit atomics features today, and it does not read the subgroup properties.
-I checked its device code on 2026-12-02.
+The published `gpu.c3l` does not enable `shaderZeroInitializeWorkgroupMemory`
+or the two 64-bit atomics features, and it does not read the subgroup
+properties. I checked its device code on 2026-12-02. On the migration
+branch, every row is done except the optional row and phase 5 (section
+10.1, step 4 of the plan to parity).
 
 Shader loading does not change. `gpu.c3l` already takes separate bytes for
 each shader field, so one SPIR-V file for each entry point fits the present
@@ -802,7 +804,7 @@ Until then:
 | 1 | The gaps of phase 4: the subgroup built-in values in the ray tracing stages, the object-to-world and world-to-object matrices, and a payload pointer that a helper passes to `trace_ray`. | Done. The subgroup values were not a gap: `@SubgroupSize` and `@SubgroupInvocationId` already worked in every stage, and `spirv-val` rejects `@SubgroupId` and `@NumSubgroups` in the ray tracing stages, as `c3slc` does. The matrices are a `Mat4f` (language, sections 8.5 and 8.6). `c3slc` follows a payload pointer through the pointer parameters of the calls. |
 | 2 | A design for each deferred item of language section 17. | Done. Language sections 17.1 to 17.6. Each SPIR-V form passes `spirv-val`, and each C3 form compiles with `c3c`. Two findings changed the plan of an item: an image atomic needs an image variable with an explicit format, and the barrier check gives a warning, not an error. |
 | 3 | The remaining GLSL test shaders of `gpu.c3l` in c3sl: 35 compute shaders in `test/shaders`. | Done. 32 are c3sl. Three reflection fixtures are SPIR-V assembly, as seven fixtures were already, because they test push blocks or bindings that c3sl does not write: a buffer reference in the push block (`root_ref`), a struct in the push block (`root_nested`; `c3slc` writes the members of a nested push struct as members of the block), and a combined image sampler (`bad_binding`). The shared types moved from `test/abi` to `test/shaders/*.c3i`, so the test ABI schemas are gone. `gpu::shader` has `fetch`, `fetch_ms`, and `fetch_ms_uint`, which replace `multisample_heap.glsl`. |
-| 4 | The rows of the table in section 10 that are not done, and the retirement of the `.abi` files and of the generator part of `gpu_shaders`. | Open |
+| 4 | The rows of the table in section 10 that are not done, and the retirement of the `.abi` files and of the generator part of `gpu_shaders`. | Done. The device enables `scalarBlockLayout`, `shaderBufferInt64Atomics`, and `shaderSharedInt64Atomics` when the adapter has them, and reports them and the subgroup properties in `DeviceCaps`. `ShaderDesc.needs_scalar_block_layout` takes the binding constant. Pipeline creation fails with `UNSUPPORTED_FEATURE` for a missing subgroup group or stage, and for a 64-bit atomic on memory without its feature. The atomic check follows the pointer operand of each atomic instruction to its storage class (`VUID-RuntimeSpirv-None-06278` and `-06279`). The vector names and `Mat4f` are aliases of the support library types, but a file that imports both libraries keeps the module prefix (section 3.3). The `.abi` files and the schema part of `gpu_shaders` are gone. Each `.abi` form has a C3 form, which the shader ABI page of `gpu.c3l` lists. The generated files are hand-written now, and the GLSL headers stay for GLSL shaders. The optional row, `GpuPtr{Type}` in public records, is not done: it changes public records, and no shader needs it. |
 | 5 | Phase 5: the run-time compile in `gpu.c3l`. | Open |
 | 6 | The review: rebase on the `gpu.c3l` main branch, change the old commit messages, and open the pull request. | Open |
 

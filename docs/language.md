@@ -600,8 +600,9 @@ type that an entry point uses in GPU memory and records the result for each
 entry point (architecture, section 8). The generated binding file
 has one constant for each entry point, such as
 `VERTEX_NEEDS_SCALAR_BLOCK_LAYOUT`. The host program passes it to `gpu.c3l`
-in the shader description. Pipeline creation then fails with a clear error on
-a device without the feature.
+in `ShaderDesc.needs_scalar_block_layout`. Pipeline creation then fails with
+`UNSUPPORTED_FEATURE` on a device without the feature
+(`DeviceCaps.scalar_block_layout`).
 
 The attribute `@Std430` on a struct makes `c3slc` check that one struct with
 the `std430` rules in every build that uses it, whatever the profile. The
@@ -1970,8 +1971,11 @@ part in a subgroup operation.
   constant `<ENTRY>_SUBGROUP_OPERATIONS` for each entry point. It holds the
   groups that the entry point and the functions that it calls need, as
   `VkSubgroupFeatureFlagBits` values (from `vulkan_core.h`). Each group also
-  sets the basic bit. `gpu.c3l` compares the constant with the device when it
-  creates the pipeline (architecture, section 10).
+  sets the basic bit. A program can compare the constant with the device
+  before it loads the shader. `gpu.c3l` does not need the constant: when it
+  creates the pipeline, it reads the group capabilities that the SPIR-V
+  declares and compares them, and the stage, with
+  `DeviceCaps.subgroups` (architecture, section 10).
 
 `test/shaders/subgroups.c3sl` calls each function, and `spirv-val` accepts
 its SPIR-V. This is the binding part for its two entry points:
