@@ -13,9 +13,12 @@ fn void? write_module(Module* program, OutStream out) {
     foreach (&function : program.functions) {
         io::fprintf(out, "fn %s::%s: %s", function.module_name, function.name, program.types.name(function.result))!;
         if (function.stage != NONE) io::fprintf(out, " @%s", function.stage)!;
-        if (function.stage == COMPUTE) {
+        if (function.stage == COMPUTE || function.stage == TASK || function.stage == MESH) {
             io::fprintf(out, " @LocalSize(%d, %d, %d)", function.local_size[0], function.local_size[1],
                 function.local_size[2])!;
+        }
+        if (function.stage == MESH) {
+            io::fprintf(out, " @MeshLimits(%d, %d)", function.mesh_limits[0], function.mesh_limits[1])!;
         }
         io::fprintn(out, " {")!;
         foreach (index, &param : function.params) {
@@ -210,6 +213,10 @@ fn void? write_inst(Module* program, Function* function, ValueId id, OutStream o
             io::fprintf(out, " %s global %d", AtomicKind::from_ordinal(inst.b), inst.a)!;
         case BARRIER:
             io::fprintf(out, " %s 0x%x", inst.a == 1 ? "workgroup" : "memory", inst.b)!;
+        case MESH_OUTPUTS:
+            io::fprintf(out, " %%%d, %%%d", inst.a, inst.b)!;
+        case EMIT_MESH_TASKS:
+            io::fprintf(out, " %%%d, %%%d, %%%d", inst.a, inst.b, inst.c)!;
         case RESOURCE:
             io::fprintf(out, " global %d", inst.a)!;
             if (inst.b != (uint)NO_VALUE) io::fprintf(out, " [%%%d]%s", inst.b, inst.c == 1 ? " non-uniform" : "")!;

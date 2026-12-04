@@ -4,10 +4,14 @@ import c3slc, c3slc::syntax @public;
 
 const ulong BARRIER_MEMORY_BITS = 0x40 | 0x100 | 0x800;
 
+<* The kind of a module variable. MESH_OUTPUT and TASK_PAYLOAD are parameters of a mesh or a task entry point
+   (language, section 8.4). *>
 enum GlobalKind {
     TLOCAL,
     WORKGROUP,
     RESOURCE,
+    MESH_OUTPUT,
+    TASK_PAYLOAD,
 }
 
 <* The atomic operations of language section 16.3. *>
@@ -26,7 +30,8 @@ enum AtomicKind {
 }
 
 <* A module variable (language, section 16). `constant` is the initializer of a `tlocal` variable, an index + 1
-   into `Checker.constants`, or 0 for the zero value. *>
+   into `Checker.constants`, or 0 for the zero value. The outputs of a MESH_OUTPUT variable are `parts_count`
+   entries of `Checker.mesh_parts` from `parts_start`. *>
 struct GlobalInfo {
     uint symbol;
     String name;
@@ -36,6 +41,8 @@ struct GlobalInfo {
     uint constant;
     uint set;
     uint binding;
+    uint parts_start;
+    uint parts_count;
 }
 
 // --- Module variables ---

@@ -683,7 +683,9 @@ C3 requires that the name of a user attribute starts with an uppercase letter.
 | `@Push` | The parameter is the push constant block |
 | `@Position`, `@PointSize`, `@ClipDistance` | Vertex and mesh outputs. In a fragment input, `@Position` is the fragment coordinate. |
 | `@VertexIndex`, `@InstanceIndex`, `@DrawIndex` | Vertex inputs |
-| `@FrontFacing`, `@SampleIndex`, `@PrimitiveId` | Fragment inputs |
+| `@FrontFacing`, `@SampleIndex`, `@PrimitiveId` | Fragment inputs. `@PrimitiveId` is also a member of the primitive struct of a mesh shader. |
+| `@CullPrimitive` | A member of the primitive struct of a mesh shader: `true` drops the primitive (section 8.4) |
+| `@PerPrimitive` | A fragment input that receives a member of the primitive struct of a mesh shader (section 8.4) |
 | `@FragDepth`, `@SampleMask` | Fragment outputs |
 | `@GlobalInvocationId`, `@LocalInvocationId`, `@LocalInvocationIndex`, `@WorkGroupId`, `@NumWorkGroups` | Compute, task, and mesh inputs |
 | `@SubgroupSize`, `@SubgroupInvocationId`, `@SubgroupId`, `@NumSubgroups` | Subgroup inputs (section 16.6). `@SubgroupId` and `@NumSubgroups` are for compute, task, and mesh entry points only. |
@@ -731,11 +733,17 @@ C3 requires that the name of a user attribute starts with an uppercase letter.
   outputs of an entry point.
 - An interpolation attribute is legal on a vertex output and on a fragment
   input only. A built-in value takes none.
-- `@LocalSize` is legal on a compute entry point only (task and mesh come in
-  phase 4).
+- A compute, task, or mesh entry point needs `@LocalSize`, and it returns
+  `void`. `@LocalSize` is legal on these entry points only.
+- A mesh entry point needs `@MeshLimits`, which is legal on it only. A task
+  or mesh entry point has no `@Location` parameters (section 8.4).
 - An entry point that is not a fragment shader cannot reach `discard()`,
-  `ddx`, `ddy`, or `fwidth`, directly or through a function call. The error
-  is at the entry point and names the function.
+  `ddx`, `ddy`, or `fwidth`, directly or through a function call. In the same
+  way, only a mesh shader can reach `set_mesh_outputs`, and only a task
+  shader can reach `emit_mesh_tasks`. The error is at the entry point and
+  names the function.
+- An interpolation attribute is legal on a member of the vertex struct of a
+  mesh shader too. `@PerPrimitive` is legal on a fragment input only.
 
 Each built-in value has one type:
 
@@ -744,7 +752,7 @@ Each built-in value has one type:
 | `@Position` | `float[<4>]` |
 | `@PointSize`, `@FragDepth` | `float` |
 | `@ClipDistance` | an array of `float`, such as `float[1]` |
-| `@FrontFacing` | `bool` |
+| `@FrontFacing`, `@CullPrimitive` | `bool` |
 | `@SampleMask` | `uint[1]` |
 | `@GlobalInvocationId`, `@LocalInvocationId`, `@WorkGroupId`, `@NumWorkGroups` | `uint[<3>]` |
 | the other built-in values of this section | `uint` |
@@ -836,48 +844,130 @@ phase 1 with the compute stage.
 
 ### 8.4 Mesh and task (phase 4)
 
-A mesh shader writes into output arrays. These are slice parameters. Their
-length is the limit in `@MeshLimits`. The element type of the index slice
-selects the primitive: `uint[<3>]` for triangles, `uint[<2>]` for lines.
+A mesh shader is an entry point with `@Mesh`, `@LocalSize(x, y, z)`, and
+`@MeshLimits(vertices, primitives)`. It writes its outputs into slice
+parameters. Each kind of output slice has one attribute, and an entry point
+has at most one parameter of each kind:
 
-In the example, `MeshRoot` and `Meshlet` are shared structs like the ones in
-section 2. They are not shown.
+| Attribute | Element type | Length |
+|---|---|---|
+| `@MeshVertices` | A vertex struct. Each member has `@Location(n)` or one of the built-in values `@Position`, `@PointSize`, and `@ClipDistance`. | The first limit |
+| `@MeshTriangles` | The vertex indices of one primitive: `uint[<3>]` for triangles, `uint[<2>]` for lines, or `uint` for points. Without this parameter, the primitives are triangles. | The second limit |
+| `@MeshPrimitives` | A primitive struct. Each member has `@Location(n)` or one of the built-in values `@PrimitiveId` and `@CullPrimitive`. | The second limit |
+
+- `c3sl::set_mesh_outputs(vertex_count, primitive_count)` sets the number of
+  vertices and primitives that the workgroup writes. Only a mesh shader can
+  reach it.
+- A `@Location` member of the vertex struct can have an interpolation
+  attribute. A member of the primitive struct takes none, because it has one
+  value for the whole primitive.
+- A mesh shader can only write its outputs. It cannot read them, also not
+  through a pointer, with a compound assignment such as `+=`, or with
+  `foreach` without `&`. SPIR-V does not allow the read: `spirv-val` reports
+  VUID-StandaloneSpirv-MeshEXT-07107. `c3slc` reports the read at the
+  statement that has it. A write to some components of a vector, such as
+  `vertices[i].position.xy = p;`, is not a read.
+- A fragment input with `@PerPrimitive` receives the member of the primitive
+  struct at the same location.
+
+A task shader is an entry point with `@Task` and `@LocalSize(x, y, z)`.
+`c3sl::emit_mesh_tasks(x, y, z)` starts `x * y * z` mesh workgroups and ends
+the invocation. Only a task shader can reach it.
+
+The task payload is one struct for the whole task workgroup. A task shader
+has a `Payload* payload @TaskPayload` parameter: every invocation of the
+workgroup gets a local pointer to the same payload. The mesh shader receives
+the same struct by value with `Payload payload @TaskPayload`, and it cannot
+change it. Section 16.5 has a task shader that counts with a workgroup
+variable.
+
+In the example, a task workgroup of 32 invocations writes the indices of 32
+meshlets into the payload. Each mesh workgroup draws one meshlet. The
+fragment shader reads the meshlet index of its primitive. `c3slc` and `c3c`
+accept the example, and `spirv-val` accepts its three SPIR-V files.
 
 ```c3
+module meshlet_example;
+import c3sl;
+
+struct Meshlet {
+    uint first_vertex;
+    uint vertex_count;
+    uint first_index;
+    uint triangle_count;
+}
+
+struct MeshRoot {
+    GpuPtr{Meshlet}    meshlets;
+    GpuPtr{float[<4>]} positions;
+    GpuPtr{uint}       indices;
+}
+
+struct MeshPush {
+    GpuPtr{MeshRoot} root;
+}
+
+struct MeshletWork {
+    uint[32] meshlets;
+}
+
 struct MeshletVertex {
     float[<4>] position @Position;
     float[<3>] color    @Location(0);
 }
 
-fn void mesh(
-    GraphicsPush{MeshRoot, FrameRoot} push @Push,
-    uint[<3>]       group     @WorkGroupId,
-    MeshletVertex[] vertices  @MeshVertices,
-    uint[<3>][]     triangles @MeshTriangles) @Mesh @LocalSize(1, 1, 1) @MeshLimits(64, 126)
+struct MeshletPrimitive {
+    uint meshlet @Location(1);
+}
+
+fn void task(
+    MeshPush     push  @Push,
+    uint[<3>]    group @WorkGroupId,
+    uint         local @LocalInvocationIndex,
+    MeshletWork* work  @TaskPayload) @Task @LocalSize(32, 1, 1)
 {
-    MeshRoot root = push.vertex_root.load();
-    Meshlet meshlet = root.meshlets[group.x];
+    work.meshlets[local] = group.x * 32 + local;
+    c3sl::emit_mesh_tasks(32, 1, 1);
+}
+
+fn void mesh(
+    MeshPush           push       @Push,
+    MeshletWork        work       @TaskPayload,
+    uint[<3>]          group      @WorkGroupId,
+    uint               local      @LocalInvocationIndex,
+    MeshletVertex[]    vertices   @MeshVertices,
+    uint[<3>][]        triangles  @MeshTriangles,
+    MeshletPrimitive[] primitives @MeshPrimitives) @Mesh @LocalSize(32, 1, 1) @MeshLimits(64, 126)
+{
+    MeshRoot root = push.root.load();
+    uint index = work.meshlets[group.x];
+    Meshlet meshlet = root.meshlets[index];
     c3sl::set_mesh_outputs(meshlet.vertex_count, meshlet.triangle_count);
-    for (uint i = 0; i < meshlet.vertex_count; i++)
+    for (uint i = local; i < meshlet.vertex_count; i += 32)
     {
-        Vertex vertex = root.vertices[meshlet.first_vertex + i];
-        vertices[i].position = root.view_proj * (float[<4>]){ vertex.position.x, vertex.position.y, vertex.position.z, 1.0f };
-        vertices[i].color = vertex.normal * 0.5f + 0.5f;
+        float[<4>] position = root.positions[meshlet.first_vertex + i];
+        vertices[i].position = position;
+        vertices[i].color = position.xyz * 0.5f + 0.5f;
     }
-    for (uint i = 0; i < meshlet.triangle_count; i++)
+    for (uint i = local; i < meshlet.triangle_count; i += 32)
     {
-        triangles[i] = root.triangles[meshlet.first_triangle + i];
+        uint first = meshlet.first_index + i * 3;
+        triangles[i] = { root.indices[first], root.indices[first + 1], root.indices[first + 2] };
+        primitives[i].meshlet = index;
     }
+}
+
+fn float[<4>] shade(float[<3>] color @Location(0), uint meshlet @Location(1) @Flat @PerPrimitive) @Fragment
+{
+    return { color.x, color.y, (float)(meshlet % 8) / 8.0f, 1.0f };
 }
 ```
 
-A task shader has a `Payload* payload @TaskPayload` parameter and ends with
-`c3sl::emit_mesh_tasks(x, y, z)`. The mesh shader receives the same struct by
-value with `@TaskPayload`.
-
-The payload is one block of memory for the whole task workgroup. Every
-invocation of the workgroup gets a local pointer to the same payload. Section
-16.5 has a task shader with more than one invocation.
+In the SPIR-V, each output slice is one or more `Output` arrays. The
+built-in members of the vertex struct, and those of the primitive struct, are
+one `Block` struct each, as `gl_MeshPerVertexEXT` is in GLSL. Each
+`@Location` member is an array of its own. The payload is a variable in the
+`TaskPayloadWorkgroupEXT` storage class.
 
 ### 8.5 Ray tracing (phase 4)
 
@@ -1110,7 +1200,7 @@ calls it.
 | `switch` with the C3 rule that a case does not fall through; a plain `nextcase` as the last statement of a case | Done in phase 3 |
 | `foreach` and `foreach_r` over a fixed array or a vector | Done in phase 3 |
 | `defer` | Done in phase 3 |
-| `foreach` over the output slice of a mesh shader | Later, with the mesh stages |
+| `foreach` with `&` over the output slice of a mesh shader (section 8.4) | Done in phase 4 |
 | Labelled `break`, `continue`, `switch`, and `foreach`; `nextcase` with an expression or `default`; `nextcase` before the end of a case | Later |
 | `$if`, `$assert`, `$feat(...)` on constants; constant initializer lists | Done in phase 3 |
 | `$switch`, `$for`, `$foreach`, compile-time variables, the other `$` functions, and `@if` | Later |
@@ -1220,8 +1310,9 @@ functions:
 - `inverse(m)` for a matrix;
 - `smoothstep`, `step`, `fract`, `saturate`, which C3 does not have. The
   support library also gives them a body for the host;
-- `set_mesh_outputs`, `emit_mesh_tasks`, `trace_ray`, `report_hit`,
-  `ignore_intersection`, `terminate_ray`, `execute_callable` (phase 4);
+- `set_mesh_outputs` and `emit_mesh_tasks` (section 8.4);
+- `trace_ray`, `report_hit`, `ignore_intersection`, `terminate_ray`,
+  `execute_callable` (phase 4);
 - `workgroup_barrier`, `memory_barrier`, and `atomic_exchange` (section 16);
 - the `subgroup_*` functions (section 16.6).
 
@@ -1332,7 +1423,7 @@ decided against them for its pipelines.
 This section covers memory that lives outside a function, and the operations
 that let several invocations work on the same memory. Everything here came
 in phase 1 with the compute stage, except the subgroup operations, which came
-in phase 3, and the task payload (phase 4).
+in phase 3, and the task payload, which came in phase 4.
 
 A *module variable* is a global variable that is not a constant and not a
 resource. c3sl has two kinds, and the declaration always says which kind it

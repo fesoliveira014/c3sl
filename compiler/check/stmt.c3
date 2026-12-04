@@ -12,11 +12,22 @@ enum Stage {
     RAY_TRACING,
 }
 
-<* The role of a parameter of an entry point: the push block, or an interface value (`Checker.io_vars`). *>
+<* The role of a parameter of an entry point: the push block, an interface value (`Checker.io_vars`), an
+   output array of a mesh shader, or the task payload (language, section 8.4). The last two are module
+   variables of the entry point: `ParamInfo.global`. *>
 enum ParamRole {
     NONE,
     PUSH,
     INTERFACE,
+    MESH_OUTPUT,
+    TASK_PAYLOAD,
+}
+
+<* A built-in function that only some stages can use, directly or through a call. *>
+enum StageUse {
+    FRAGMENT_ONLY,
+    MESH_ONLY,
+    TASK_ONLY,
 }
 
 enum BuiltinValue {
@@ -37,6 +48,10 @@ enum BuiltinValue {
     PRIMITIVE_ID,
     FRAG_DEPTH,
     SAMPLE_MASK,
+    CULL_PRIMITIVE,
+    PRIMITIVE_POINT_INDICES,
+    PRIMITIVE_LINE_INDICES,
+    PRIMITIVE_TRIANGLE_INDICES,
     SUBGROUP_SIZE,
     SUBGROUP_INVOCATION_ID,
     SUBGROUP_ID,
@@ -51,6 +66,7 @@ struct ParamInfo {
     ParamRole role;
     BuiltinValue builtin;
     AttributeSet attributes;
+    uint global;
 }
 
 <* A local variable or a parameter of a function body. `constant` is an index + 1 into
@@ -62,6 +78,7 @@ struct LocalInfo {
     bool is_const;
     bool is_param;
     uint constant;
+    uint global;
 }
 
 <* A function, or a method of one generic instance. The parameters are in `Checker.params`. After its
@@ -78,6 +95,9 @@ struct FunctionInfo {
     AttributeSet attributes;
     Stage stage;
     uint[3] local_size;
+    uint[2] mesh_limits;
+    uint mesh_index_count;
+    uint mesh_parts_start;
     bool is_builtin;
     bool checked;
     bool generic_instance;
@@ -88,7 +108,7 @@ struct FunctionInfo {
     uint calls_count;
     uint io_start;
     uint io_count;
-    String fragment_use;
+    String[3] stage_uses;
 }
 
 struct ScopeEntry {
@@ -145,7 +165,12 @@ fn uint Checker.function_of(&self, uint symbol, TypeId instance) {
             self.error(span, "c3sl does not support variadic, compile-time, or lazy parameters");
         }
         TypeId type;
-        if (param.type != syntax::NO_TYPE) {
+        AttributeSet attributes = self.read_attributes(context, param.attributes);
+        bool output_slice = param.type != syntax::NO_TYPE && tree.type(param.type).kind == SLICE;
+        if (output_slice && self.find_tag(attributes, "c3sl.io")) {
+            TypeId inner = self.resolve_type(context, tree.type(param.type).inner);
+            type = inner == POISON_TYPE ? POISON_TYPE : self.types.array(inner, 0);
+        } else if (param.type != syntax::NO_TYPE) {
             type = self.resolve_type(context, param.type);
         } else if (name == "self" && owner != POISON_TYPE) {
             type = param.flags.by_ref ? self.types.pointer(owner) : owner;
@@ -158,7 +183,7 @@ fn uint Checker.function_of(&self, uint symbol, TypeId instance) {
             .type          = type,
             .span          = span,
             .default_value = param.default_value,
-            .attributes    = self.read_attributes(context, param.attributes),
+            .attributes    = attributes,
         });
     }
     info.params_count = (uint)self.params.len() - info.params_start;
@@ -175,6 +200,12 @@ fn uint Checker.function_of(&self, uint symbol, TypeId instance) {
     self.functions.push(info);
     uint function = (uint)self.functions.len() - 1;
     self.read_stage(function);
+    if (self.functions[function].stage != NONE) return function;
+    foreach (&param : self.params.array_view()[info.params_start:info.params_count]) {
+        Tag* tag = self.find_tag(param.attributes, "c3sl.io");
+        if (!tag) continue;
+        self.error(param.span, "'%s' is only for a parameter of an entry point", stage_io_attribute(tag.value.text));
+    }
     return function;
 }
 
@@ -192,7 +223,6 @@ fn void Checker.read_stage(&self, uint function) {
             info.stage = stage == "vertex" ? Stage.VERTEX : Stage.FRAGMENT;
         case stage == "task" || stage == "mesh":
             info.stage = stage == "task" ? Stage.TASK : Stage.MESH;
-            self.error(span, "the %s stage is planned for phase 4", stage);
         default:
             info.stage = RAY_TRACING;
             self.error(span, "the ray tracing stages are planned for phase 4");
@@ -273,9 +303,9 @@ fn void Checker.check_declaration(&self, uint symbol) {
             }
             if (decl.owner != syntax::NO_TYPE && !self.check_method_decl(symbol)) return;
             uint function = self.function_of(symbol, POISON_TYPE);
-            if (decl.flags.has_body) self.check_body(function);
             Stage stage = self.functions[function].stage;
-            if (stage == COMPUTE || stage == VERTEX || stage == FRAGMENT) self.check_entry_point(function);
+            if (stage != NONE && stage != RAY_TRACING) self.check_entry_point(function);
+            if (decl.flags.has_body) self.check_body(function);
         case GLOBAL:
             self.symbol_global(symbol);
         case UNION:
@@ -314,7 +344,7 @@ fn void Checker.check_body(&self, uint function) {
     for (uint i = 0; i < info.params_count; i++) {
         ParamInfo param = self.params[(sz)(info.params_start + i)];
         if (param.name.len == 0) continue;
-        self.add_local(
+        uint local = self.add_local(
             name:     param.name,
             type:     param.type,
             span:     param.span,
@@ -322,6 +352,7 @@ fn void Checker.check_body(&self, uint function) {
             is_param: true,
             constant: 0,
         );
+        self.locals.get_ref(local).global = param.global;
     }
     if (decl.flags.short_body) {
         if (info.result == VOID_TYPE) {

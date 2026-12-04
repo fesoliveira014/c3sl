@@ -20,6 +20,7 @@ attrdef @Flat           = @tag("c3sl.interpolation", "flat");
 attrdef @NoPerspective  = @tag("c3sl.interpolation", "no_perspective");
 attrdef @Centroid       = @tag("c3sl.interpolation", "centroid");
 attrdef @Sample         = @tag("c3sl.interpolation", "sample");
+attrdef @PerPrimitive   = @tag("c3sl.interpolation", "per_primitive");
 attrdef @Push           = @tag("c3sl.push", true);
 
 attrdef @Position             = @tag("c3sl.builtin", "position");
@@ -33,6 +34,7 @@ attrdef @SampleIndex          = @tag("c3sl.builtin", "sample_index");
 attrdef @PrimitiveId          = @tag("c3sl.builtin", "primitive_id");
 attrdef @FragDepth            = @tag("c3sl.builtin", "frag_depth");
 attrdef @SampleMask           = @tag("c3sl.builtin", "sample_mask");
+attrdef @CullPrimitive        = @tag("c3sl.builtin", "cull_primitive");
 attrdef @GlobalInvocationId   = @tag("c3sl.builtin", "global_invocation_id");
 attrdef @LocalInvocationId    = @tag("c3sl.builtin", "local_invocation_id");
 attrdef @LocalInvocationIndex = @tag("c3sl.builtin", "local_invocation_index");

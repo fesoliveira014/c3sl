@@ -90,10 +90,13 @@ fn Module lower_program(Checker* checker, Allocator allocator) {
                 .kind     = global.kind,
                 .noinit   = global.noinit,
                 .constant = constant,
-                .set      = global.set,
-                .binding  = global.binding,
+                .set         = global.set,
+                .binding     = global.binding,
+                .parts_start = global.parts_start,
+                .parts_count = global.parts_count,
             });
         }
+        foreach (part : checker.mesh_parts) program.mesh_parts.push(part);
         lowerer.function_map.tinit();
         lowerer.forms.tinit();
         lowerer.specializations.tinit();
@@ -159,7 +162,7 @@ fn ItemId Lowerer.add_item(&self, Item item) => self.current().add_item(self.blo
 
 fn bool Lowerer.has_pointer_params(&self, FunctionInfo* info) {
     foreach (&param : self.checker.params.array_view()[info.params_start:info.params_count]) {
-        if (self.types.kind(param.type) == POINTER) return true;
+        if (self.types.kind(param.type) == POINTER && param.role != TASK_PAYLOAD) return true;
     }
     return false;
 }
@@ -176,6 +179,8 @@ fn void Lowerer.lower_function(&self, uint function, uint target, uint forms_sta
     ir.span = self.tree().span(decl.name);
     ir.stage = self.info.stage;
     ir.local_size = self.info.local_size;
+    ir.mesh_limits = self.info.mesh_limits;
+    ir.mesh_index_count = self.info.mesh_index_count;
     foreach (io : self.checker.io_vars.array_view()[self.info.io_start:self.info.io_count]) ir.io.push(io);
     self.block = ir.body;
     self.terminated = false;
@@ -192,6 +197,19 @@ fn void Lowerer.lower_function(&self, uint function, uint target, uint forms_sta
     uint form = forms_start;
     for (uint i = 0; i < self.info.params_count; i++) {
         ParamInfo param = self.checker.params[(sz)(self.info.params_start + i)];
+        if (param.role == MESH_OUTPUT || param.role == TASK_PAYLOAD) {
+            self.current().params.push({
+                .name   = param.name,
+                .type   = param.type,
+                .role   = param.role,
+                .global = param.global,
+            });
+            TypeId type = param.type;
+            if (self.types.kind(type) == POINTER) type = self.types.get(type).element;
+            self.pointers.set(local, { .kind = GLOBAL, .type = type, .slot = (SlotId)(param.global - 1) });
+            local++;
+            continue;
+        }
         if (self.types.kind(param.type) == POINTER) {
             self.pointers.set(local, self.bind_pointer(self.forms[form], param.name));
             form++;
@@ -695,6 +713,13 @@ fn ValueId Lowerer.lower_call(&self, ExprId id, Expr expr, ExprFacts facts) {
         case DISCARD:
             self.emit({ .op = DISCARD, .type = check::VOID_TYPE });
             return NO_VALUE;
+        case MESH_OUTPUTS:
+        case EMIT_MESH_TASKS:
+            uint[3] counts;
+            foreach (i, arg : args) counts[i] = (uint)self.lower_expr(self.checker.arg_value(self.file, (ExprId)arg));
+            Op op = facts.operation == MESH_OUTPUTS ? Op.MESH_OUTPUTS : Op.EMIT_MESH_TASKS;
+            self.emit({ .op = op, .type = check::VOID_TYPE, .a = counts[0], .b = counts[1], .c = counts[2] });
+            return NO_VALUE;
         case RESOURCE_METHOD:
             return self.lower_resource_method(expr, facts);
         case MATH:
@@ -726,7 +751,8 @@ fn ValueId Lowerer.lower_atomic(&self, uint[] args, AtomicKind kind, TypeId resu
         Inst inst = { .op = GPU_ATOMIC, .type = result, .a = (uint)place.address, .b = (uint)kind.ordinal };
         return self.emit(inst, values[:count]);
     }
-    if (place.kind == GLOBAL && self.program.globals[(sz)place.slot].kind == WORKGROUP) {
+    GlobalKind global_kind = place.kind == GLOBAL ? self.program.globals[(sz)place.slot].kind : TLOCAL;
+    if (global_kind == WORKGROUP || global_kind == TASK_PAYLOAD) {
         List{uint} operands;
         operands.tinit();
         foreach (step : place.path[:place.path_count]) operands.push(step);
@@ -1013,7 +1039,9 @@ fn Place Lowerer.place(&self, ExprId id) {
             if (facts.ref == GLOBAL) return { .kind = GLOBAL, .type = facts.type, .slot = (SlotId)facts.index };
             if (facts.ref != LOCAL) break;
             uint local = facts.index - self.info.locals_start;
-            if (self.types.kind(facts.type) == POINTER) return self.pointers[(sz)local];
+            if (self.types.kind(facts.type) == POINTER || self.pointers[(sz)local].kind == GLOBAL) {
+                return self.pointers[(sz)local];
+            }
             return { .kind = SLOT, .type = facts.type, .slot = (SlotId)(facts.index - self.info.locals_start) };
         case MEMBER:
             Place base = self.place(expr.a);
@@ -1184,6 +1212,11 @@ fn ValueId Lowerer.read(&self, Place* place) {
     switch (place.kind) {
         case SLOT:
         case GLOBAL:
+            if (place.kind == GLOBAL && self.program.globals[(sz)place.slot].kind == MESH_OUTPUT) {
+                self.checker.error(
+                    self.current().span, "a mesh shader cannot read its output '%s'; SPIR-V only lets it write "
+                    "the outputs", self.program.globals[(sz)place.slot].name);
+            }
             Op op = place.kind == SLOT ? Op.LOAD : Op.GLOBAL_LOAD;
             value = self.emit({ .op = op, .type = place.type, .a = (uint)place.slot }, place.path[:place.path_count]);
         case GPU:

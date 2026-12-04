@@ -7,7 +7,7 @@ fn String lower_text(String text) {
     Compilation compilation = check_text(string::tformat("%s%s", CHECK_PREFIX, text));
     defer c3slc::destroy_compilation(&compilation);
     assert_no_check_errors(&compilation);
-    c3slc::lower_modules(&compilation);
+    c3slc::lower_modules(&compilation)!!;
     DString dump;
     dump.tinit();
     ir::write_module(&compilation.program, &dump)!!;
@@ -20,7 +20,7 @@ fn uint[] spirv_text(String text, String entry = "compute") {
     Compilation compilation = check_text(string::tformat("%s%s", CHECK_PREFIX, text));
     defer c3slc::destroy_compilation(&compilation);
     assert_no_check_errors(&compilation);
-    c3slc::lower_modules(&compilation);
+    c3slc::lower_modules(&compilation)!!;
     foreach (index, &function : compilation.program.functions) {
         if (function.name == entry) return spirv::write_entry_point(&compilation.program, (uint)index);
     }
@@ -32,7 +32,7 @@ fn uint[] spirv_with_lines(String text) {
     Compilation compilation = check_text(string::tformat("%s%s", CHECK_PREFIX, text));
     defer c3slc::destroy_compilation(&compilation);
     assert_no_check_errors(&compilation);
-    c3slc::lower_modules(&compilation);
+    c3slc::lower_modules(&compilation)!!;
     foreach (index, &function : compilation.program.functions) {
         if (function.stage != NONE) {
             return spirv::write_entry_point(&compilation.program, (uint)index, &compilation.sources);
@@ -62,6 +62,55 @@ fn uint[] find_instruction(uint[] words, ushort op) {
     return {};
 }
 
+fn void test_mesh_spirv() @test {
+    const String TEXT = `
+struct Vert { float[<4>] p @Position; float[<2>] uv @Location(0); }
+struct Prim { uint id @PrimitiveId; uint tag @Location(1); }
+struct Load { uint first; }
+fn void task(Load* load @TaskPayload) @Task @LocalSize(2, 1, 1) {
+    load.first = 4;
+    c3sl::emit_mesh_tasks(1, 1, 1);
+}
+fn void mesh(Load load @TaskPayload, Vert[] v @MeshVertices, uint[<2>][] lines @MeshTriangles,
+             Prim[] p @MeshPrimitives) @Mesh @LocalSize(1, 1, 1) @MeshLimits(3, 2) {
+    c3sl::set_mesh_outputs(3, 2);
+    v[0] = { .p = { 0.0f, 0.0f, 0.0f, 1.0f }, .uv = { 1.0f, 0.0f } };
+    lines[1] = { 0, load.first };
+    p[1].tag = 9;
+}`;
+    uint[] mesh = spirv_text(TEXT, "mesh");
+    assert(find_instruction(mesh, spirv::OP_ENTRY_POINT)[0] == spirv::EXECUTION_MODEL_MESH_EXT);
+    assert(count_instructions(mesh, spirv::OP_EXTENSION) == 1);
+    assert(count_instructions(mesh, spirv::OP_SET_MESH_OUTPUTS_EXT) == 1);
+    usz modes = 0;
+    usz index = 5;
+    while (index < mesh.len) {
+        uint count = mesh[index] >> 16;
+        if ((ushort)(mesh[index] & 0xffff) == spirv::OP_EXECUTION_MODE) {
+            uint mode = mesh[index + 2];
+            if (mode == spirv::EXECUTION_MODE_OUTPUT_VERTICES) assert(mesh[index + 3] == 3);
+            if (mode == spirv::EXECUTION_MODE_OUTPUT_PRIMITIVES_EXT) assert(mesh[index + 3] == 2);
+            if (mode == spirv::EXECUTION_MODE_OUTPUT_LINES_EXT) modes++;
+            if (mode == spirv::EXECUTION_MODE_OUTPUT_TRIANGLES_EXT) unreachable("a line mesh has OutputTrianglesEXT");
+        }
+        index += count;
+    }
+    assert(modes == 1, "no OutputLinesEXT");
+    usz per_primitive = 0;
+    index = 5;
+    while (index < mesh.len) {
+        uint count = mesh[index] >> 16;
+        ushort op = (ushort)(mesh[index] & 0xffff);
+        if (op == spirv::OP_DECORATE && mesh[index + 2] == spirv::DECORATION_PER_PRIMITIVE_EXT) per_primitive++;
+        if (op == spirv::OP_MEMBER_DECORATE && mesh[index + 3] == spirv::DECORATION_PER_PRIMITIVE_EXT) per_primitive++;
+        index += count;
+    }
+    assert(per_primitive == 2, "%d PerPrimitiveEXT decorations, not 2", per_primitive);
+    uint[] task = spirv_text(TEXT, "task");
+    assert(find_instruction(task, spirv::OP_ENTRY_POINT)[0] == spirv::EXECUTION_MODEL_TASK_EXT);
+    assert(find_instruction(task, spirv::OP_EMIT_MESH_TASKS_EXT).len == 4, "the payload is not an operand");
+}
+
 fn void test_doubler_spirv() @test {
     Compilation compilation = c3slc::create_compilation(mem);
     defer c3slc::destroy_compilation(&compilation);
@@ -72,7 +121,7 @@ fn void test_doubler_spirv() @test {
     c3slc::find_modules(&compilation, &options)!!;
     c3slc::parse_modules(&compilation)!!;
     c3slc::check_modules(&compilation)!!;
-    c3slc::lower_modules(&compilation);
+    c3slc::lower_modules(&compilation)!!;
     uint entry = uint::max;
     foreach (index, &function : compilation.program.functions) {
         if (function.stage == COMPUTE) entry = (uint)index;

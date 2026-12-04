@@ -21,6 +21,8 @@ const ItemId NO_ITEM = (ItemId)0;
    the new value). GLOBAL_ATOMIC: a = module variable, b = AtomicKind, c = path length; args = path, then the
    values. The type is the result, or void for STORE.
    BARRIER: a = 1 for `workgroup_barrier`, 0 for `memory_barrier`; b = the BarrierMemory bits.
+   MESH_OUTPUTS: a, b = the vertex and the primitive count. EMIT_MESH_TASKS: a, b, c = the group counts; it
+   ends the invocation.
    SLOT_POINTER: a = slot; the type is the type of the slot. Only an argument of a CALL uses it: it passes
    the slot to a parameter with `by_pointer`.
    Binary operations: a, b. Comparisons: a, b; the type is bool. NEG, BIT_NOT, NOT, CONVERT, SPLAT: a.
@@ -43,6 +45,8 @@ enum Op {
     GLOBAL_ATOMIC,
     BARRIER,
     DISCARD,
+    MESH_OUTPUTS,
+    EMIT_MESH_TASKS,
     DERIVATIVE,
     SUBGROUP,
     RESOURCE,
@@ -157,15 +161,19 @@ struct Global {
     uint constant;
     uint set;
     uint binding;
+    uint parts_start;
+    uint parts_count;
 }
 
 <* A parameter. With `by_pointer`, the caller passes the memory of one of its slots of the type `type`. The
-   inputs of an INTERFACE parameter of an entry point are in `Function.io`. *>
+   inputs of an INTERFACE parameter of an entry point are in `Function.io`. A MESH_OUTPUT or a TASK_PAYLOAD
+   parameter is the module variable `global` - 1. *>
 struct Param {
     String name;
     TypeId type;
     ParamRole role;
     bool by_pointer;
+    uint global;
 }
 
 <* A type that a function reads or writes in GPU memory. `indexed` is true when the function selects an
@@ -185,6 +193,8 @@ struct Function {
     TypeId result;
     Stage stage;
     uint[3] local_size;
+    uint[2] mesh_limits;
+    uint mesh_index_count;
     BlockId body;
     List{GpuUse} gpu_uses;
     List{IoVar} io;
@@ -206,6 +216,7 @@ struct Module {
     TypeTable* types;
     List{ConstValue} constants;
     List{Global} globals;
+    List{IoVar} mesh_parts;
     List{Function} functions;
 }
 
@@ -213,6 +224,7 @@ fn Module create_module(Allocator allocator, TypeTable* types) {
     Module program = { .allocator = allocator, .types = types };
     program.constants.init(allocator);
     program.globals.init(allocator);
+    program.mesh_parts.init(allocator);
     program.functions.init(allocator);
     return program;
 }
@@ -233,6 +245,7 @@ fn void destroy_module(Module* program) {
     }
     program.functions.free();
     program.globals.free();
+    program.mesh_parts.free();
     program.constants.free();
 }
 

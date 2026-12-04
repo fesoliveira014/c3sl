@@ -165,14 +165,12 @@ fn int run(Arguments* arguments) {
             } else {
                 failure = @catch(c3slc::parse_modules(&compilation));
                 if (!failure) failure = @catch(c3slc::check_modules(&compilation));
+                if (!failure) failure = @catch(c3slc::lower_modules(&compilation));
                 if (!failure && arguments.mode == DUMP_IR) {
-                    c3slc::lower_modules(&compilation);
                     failure = @catch(ir::write_module(&compilation.program, io::stdout()));
                 }
-                bool lowers = arguments.mode == COMPILE || (arguments.mode == CHECK && arguments.profile == STD430);
-                if (!failure && lowers) {
-                    c3slc::lower_modules(&compilation);
-                    if (arguments.profile == STD430) failure = @catch(c3slc::check_std430_profile(&compilation));
+                if (!failure && arguments.mode != DUMP_IR && arguments.profile == STD430) {
+                    failure = @catch(c3slc::check_std430_profile(&compilation));
                 }
                 if (!failure && arguments.mode == COMPILE) {
                     failure = @catch(c3slc::write_spirv(&compilation, arguments.output_dir, arguments.debug_lines));

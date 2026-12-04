@@ -28,6 +28,8 @@ enum Operation {
     RESOURCE_METHOD,
     MATH,
     SUBGROUP,
+    MESH_OUTPUTS,
+    EMIT_MESH_TASKS,
 }
 
 <* What the checker knows about one expression. `type` is the type of the expression; `target` is the type
@@ -326,6 +328,7 @@ fn TypeId Checker.check_name(&self, Context context, ExprId id, Expr expr, TypeI
             facts.ref = LOCAL;
             facts.index = local;
             facts.assignable = !info.is_const && self.types.kind(info.type) != POINTER;
+            if (info.global != 0) facts.assignable = self.globals[(sz)info.global - 1].kind == MESH_OUTPUT;
             facts.constant = info.constant;
             return info.type;
         }
@@ -822,7 +825,18 @@ fn bool Checker.require_assignable(&self, Context context, ExprId id) {
     ExprFacts* facts = self.facts(context.file, id);
     if (facts.assignable) return true;
     SourceSpan span = self.expr_span(context.file, id);
-    if (facts.ref == LOCAL && self.types.kind(facts.type) == POINTER) {
+    ExprId root = id;
+    SyntaxTree* tree = self.tree(context.file);
+    while (true) {
+        Expr* part = tree.expr(root);
+        if (part.kind != MEMBER && part.kind != INDEX && part.kind != PAREN) break;
+        root = part.a;
+    }
+    ExprFacts* root_facts = self.facts(context.file, root);
+    uint global = root_facts.ref == LOCAL ? self.locals[root_facts.index].global : 0;
+    if (global != 0 && self.globals[(sz)global - 1].kind == TASK_PAYLOAD) {
+        self.error(span, "a mesh shader cannot change the task payload '%s'", self.locals[root_facts.index].name);
+    } else if (facts.ref == LOCAL && self.types.kind(facts.type) == POINTER) {
         self.error(span, "the local pointer '%s' cannot get another target", self.locals[facts.index].name);
     } else if (facts.ref == LOCAL) {
         self.error(span, "'%s' is a constant; it cannot change", self.locals[facts.index].name);
@@ -1844,6 +1858,26 @@ fn TypeId Checker.check_function_call(
             args:     args,
             span:     span,
         );
+    }
+    if (info.is_builtin && (name == "set_mesh_outputs" || name == "emit_mesh_tasks")) {
+        bool mesh = name == "set_mesh_outputs";
+        uint count = mesh ? 2 : 3;
+        if (args.len != count) {
+            self.error(span, "'%s' takes %d arguments", name, count);
+            return POISON_TYPE;
+        }
+        foreach (arg : args) {
+            ExprId value = self.arg_value(context.file, (ExprId)arg);
+            if (self.tree(context.file).expr((ExprId)arg).kind == NAMED_ARG) {
+                self.error(self.expr_span(context.file, (ExprId)arg), "c3sl does not support named arguments here");
+                return POISON_TYPE;
+            }
+            if (self.check_expr(context, value, UINT_TYPE) == POISON_TYPE) return POISON_TYPE;
+            if (!self.convert(context, value, UINT_TYPE)) return POISON_TYPE;
+        }
+        self.facts(context.file, id).operation = mesh ? Operation.MESH_OUTPUTS : Operation.EMIT_MESH_TASKS;
+        self.note_stage_use(mesh ? StageUse.MESH_ONLY : StageUse.TASK_ONLY, name);
+        return VOID_TYPE;
     }
     if (info.is_builtin && name == "discard") {
         if (args.len != 0) {

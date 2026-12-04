@@ -1,0 +1,50 @@
+module shader_test::meshlet;
+import c3sl, shader_test::quad;
+
+struct MeshVertex {
+    float[<4>] position @Position;
+    float[<4>] color    @Location(0);
+}
+
+struct MeshPrimitive {
+    uint id @PrimitiveId;
+    uint tag @Location(1);
+}
+
+struct Payload {
+    uint first;
+    uint count;
+}
+
+fn void task(Payload* payload @TaskPayload, uint[<3>] group @WorkGroupId) @Task @LocalSize(1, 1, 1) {
+    payload.first = group.x * 3;
+    payload.count = 1;
+    c3sl::emit_mesh_tasks(1, 1, 1);
+}
+
+fn void mesh(
+    QuadPush push @Push,
+    Payload payload @TaskPayload,
+    uint index @LocalInvocationIndex,
+    MeshVertex[] vertices @MeshVertices,
+    uint[<3>][] triangles @MeshTriangles,
+    MeshPrimitive[] primitives @MeshPrimitives,
+) @Mesh @LocalSize(3, 1, 1) @MeshLimits(3, 1) {
+    if ((ulong)push.vertex_root.address == 0) {
+        c3sl::set_mesh_outputs(0, 0);
+        return;
+    }
+    c3sl::set_mesh_outputs(3, payload.count);
+    QuadRoot root = push.vertex_root.load();
+    vertices[index].position = root.corners[payload.first + index];
+    vertices[index].color = root.tint;
+    if (index == 0) {
+        triangles[0] = { 0, 1, 2 };
+        primitives[0] = { .id = 7, .tag = payload.first };
+    }
+}
+
+fn void lone_mesh(uint[<2>][] lines @MeshTriangles) @Mesh @LocalSize(1, 1, 1) @MeshLimits(2, 1) {
+    c3sl::set_mesh_outputs(2, 1);
+    foreach (&line : lines) *line = { 0, 1 };
+}

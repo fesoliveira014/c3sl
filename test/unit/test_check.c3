@@ -214,7 +214,7 @@ fn void test_graphics_entry_errors() @test {
         "a 32-bit 'int', 'uint', or 'float'", "a @");
     expect_check_error(
         "fn float[<4>] vertex(float a @Location(0) @Flat) @Vertex { return {}; }",
-        "interpolation applies only to a vertex output or a fragment input", "a @");
+        "interpolation applies only to a vertex or mesh output, or a fragment input", "a @");
     expect_check_error(
         "fn float[<4>] vertex(DoublerPush push @Push) @Vertex @LocalSize(1, 1, 1) { return {}; }",
         "'@LocalSize' is only for compute", "@LocalSize");
@@ -229,6 +229,32 @@ fn void test_graphics_entry_errors() @test {
     expect_check_error(
         "fn void compute(DoublerPush push @Push) @Compute @LocalSize(1, 1, 1) { c3sl::discard(); }",
         "reaches 'discard'", "compute(");
+}
+
+fn void test_mesh_errors() @test {
+    const String VERT = "struct Vert { float[<4>] p @Position; }\n";
+    const String MESH = "fn void m(Vert[] v @MeshVertices) @Mesh @LocalSize(1, 1, 1) @MeshLimits(3, 1) {";
+    expect_check_error(
+        "fn void m() @Mesh @LocalSize(1, 1, 1) {}", "needs '@MeshLimits(vertices, primitives)'", "m()");
+    expect_check_error(
+        "struct Prim { float[<4>] p @Position; }\n"
+        "fn void m(Prim[] p @MeshPrimitives) @Mesh @LocalSize(1, 1, 1) @MeshLimits(3, 1) {}",
+        "'position' is not a built-in value of a mesh primitive", "p @Position");
+    expect_check_error(
+        "fn void compute(DoublerPush push @Push) @Compute @LocalSize(1, 1, 1) { c3sl::set_mesh_outputs(1, 1); }",
+        "reaches 'set_mesh_outputs', which only a mesh shader can use", "compute(");
+    expect_check_error(
+        "struct Load { uint n; }\nfn void t(Load load @TaskPayload) @Task @LocalSize(1, 1, 1) {}",
+        "writes the payload through a pointer", "load @");
+    expect_check_error(
+        "struct Load { uint n; }\n"
+        "fn void m(Load load @TaskPayload) @Mesh @LocalSize(1, 1, 1) @MeshLimits(3, 1) { load.n = 1; }",
+        "cannot change the task payload 'load'", "load.n = 1");
+    expect_check_error(VERT +++ "fn void helper(Vert[] v @MeshVertices) {}", "only for a parameter of an entry", "v @");
+    expect_check_error(VERT +++ MESH +++ " float x = v[0].p.x; }", "cannot read its output 'v'", "float x");
+    expect_check_error(
+        VERT +++ "fn float get(Vert* vertex) {\n    return vertex.p.x;\n}\n" +++ MESH +++ " get(&v[0]); }",
+        "cannot read its output 'v'", "return vertex");
 }
 
 fn void test_resource_errors() @test {

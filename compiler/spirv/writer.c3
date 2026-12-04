@@ -5,6 +5,8 @@ import c3slc, c3slc::check @public, c3slc::ir @public;
 <* The most bytes of source text in one OpSource or OpSourceContinued, so that the instruction stays under
    65535 words. *>
 const uint MAX_SOURCE_CHUNK = 260000;
+// In `Writer.mesh_members`: a mesh output that is a variable of its own, not a member of a Block struct.
+const uint NO_MEMBER = uint::max;
 
 struct PointerType {
     uint storage;
@@ -70,6 +72,9 @@ struct Writer {
     uint entry;
     uint push_variable;
     List{uint} global_variables;
+    List{uint} mesh_variables;
+    List{uint} mesh_members;
+    bool mesh_shading;
     List{PushMember} push_members;
     ir::Function* function;
     List{uint} values;
@@ -103,6 +108,8 @@ fn uint[] write_entry_point(ir::Module* program, uint entry, SourceMap* sources 
     order.tinit();
     writer.collect_calls(entry, &order);
     writer.entry = entry;
+    Stage stage = program.functions[(sz)entry].stage;
+    if (stage == TASK || stage == MESH) writer.use_mesh_shading();
     writer.declare_io(program.functions.get_ref((sz)entry));
     foreach (index : order) writer.function_ids.set(index, writer.new_id());
     foreach (index : order) writer.write_function(index, index == entry);
@@ -131,6 +138,12 @@ fn void Writer.init_lists(&self) {
     self.slot_variables.tinit();
     self.global_variables.tinit();
     foreach (g : self.program.globals) self.global_variables.push(0);
+    self.mesh_variables.tinit();
+    self.mesh_members.tinit();
+    foreach (p : self.program.mesh_parts) {
+        self.mesh_variables.push(0);
+        self.mesh_members.push(NO_MEMBER);
+    }
     self.param_ids.tinit();
     self.loops.tinit();
     self.switches.tinit();
@@ -200,6 +213,12 @@ fn void Writer.collect_calls(&self, uint function, List{uint}* order) {
 }
 
 fn uint Writer.new_id(&self) => self.next_id++;
+
+<* Use the extension SPV_EXT_mesh_shader and its capability. *>
+fn void Writer.use_mesh_shading(&self) {
+    self.add_capability(CAPABILITY_MESH_SHADING_EXT);
+    self.mesh_shading = true;
+}
 
 fn void Writer.add_capability(&self, uint capability) {
     foreach (existing : self.capabilities) {
@@ -746,9 +765,17 @@ fn void Writer.write_inst(&self, ValueId id) {
             uint pointer = self.slot_pointer(inst.a, f.type_of((ValueId)inst.b), args);
             emit(&self.code, OP_STORE, { pointer, self.value((ValueId)inst.b) });
         case GLOBAL_LOAD:
+            if (self.program.globals[(sz)inst.a].kind == MESH_OUTPUT) {
+                result = self.mesh_output(inst.a, inst.type, args, 0);
+                break;
+            }
             uint pointer = self.global_pointer(inst.a, inst.type, args);
             result = self.op(OP_LOAD, self.type_id(inst.type), { pointer });
         case GLOBAL_STORE:
+            if (self.program.globals[(sz)inst.a].kind == MESH_OUTPUT) {
+                self.mesh_output(inst.a, f.type_of((ValueId)inst.b), args, self.value((ValueId)inst.b));
+                break;
+            }
             uint pointer = self.global_pointer(inst.a, f.type_of((ValueId)inst.b), args);
             emit(&self.code, OP_STORE, { pointer, self.value((ValueId)inst.b) });
         case GPU_ATOMIC:
@@ -783,6 +810,17 @@ fn void Writer.write_inst(&self, ValueId id) {
             result = self.subgroup(&inst, args);
         case DISCARD:
             emit(&self.code, OP_TERMINATE_INVOCATION, {});
+            self.label(self.new_id());
+        case MESH_OUTPUTS:
+            emit(&self.code, OP_SET_MESH_OUTPUTS_EXT, { self.value((ValueId)inst.a), self.value((ValueId)inst.b) });
+        case EMIT_MESH_TASKS:
+            List{uint} operands;
+            operands.tinit();
+            foreach (count : (uint[3]){ inst.a, inst.b, inst.c }) operands.push(self.value((ValueId)count));
+            foreach (&param : self.program.functions[(sz)self.entry].params) {
+                if (param.role == TASK_PAYLOAD) operands.push(self.global_variable(param.global - 1));
+            }
+            emit(&self.code, OP_EMIT_MESH_TASKS_EXT, operands.array_view());
             self.label(self.new_id());
         case DERIVATIVE:
             ushort op = inst.b == 0 ? OP_DPDX : inst.b == 1 ? OP_DPDY : OP_FWIDTH;
@@ -907,13 +945,21 @@ fn uint Writer.slot_pointer(&self, uint slot, TypeId type, uint[] path) {
 }
 
 fn uint Writer.global_pointer(&self, uint global, TypeId type, uint[] path) {
-    uint storage = self.program.globals[(sz)global].kind == TLOCAL ? STORAGE_CLASS_PRIVATE : STORAGE_CLASS_WORKGROUP;
     return self.chain(
         variable: self.global_variable(global),
-        storage:  storage,
+        storage:  global_storage(self.program.globals[(sz)global].kind),
         type:     type,
         path:     path,
     );
+}
+
+<* The storage class of a module variable that is not a resource or a mesh output. *>
+fn uint global_storage(GlobalKind kind) {
+    switch (kind) {
+        case TLOCAL: return STORAGE_CLASS_PRIVATE;
+        case TASK_PAYLOAD: return STORAGE_CLASS_TASK_PAYLOAD_WORKGROUP_EXT;
+        default: return STORAGE_CLASS_WORKGROUP;
+    }
 }
 
 <* A pointer to the part `path` of `variable`, which has the type `type`. *>
@@ -927,6 +973,143 @@ fn uint Writer.chain(&self, uint variable, uint storage, TypeId type, uint[] pat
     return self.op(OP_ACCESS_CHAIN, pointer_type, operands.array_view());
 }
 
+<* Load (`value` 0) or store `value` in the part `path` of the mesh output `global`, which has the type `type`.
+   A vertex or a primitive struct has one variable for each member, so a whole element, or the whole array of
+   them, is loaded or stored member by member. *>
+fn uint Writer.mesh_output(&self, uint global, TypeId type, uint[] path, uint value) {
+    ir::Global info = self.program.globals[(sz)global];
+    if (self.mesh_variables[(sz)info.parts_start] == 0) self.declare_mesh_output(global);
+    bool members = self.program.mesh_parts[(sz)info.parts_start].member >= 0;
+    uint element = path.len > 0 ? self.value((ValueId)path[0]) : 0;
+    int member = -1;
+    uint rest = 1;
+    if (members && path.len > 1) {
+        Inst* constant = self.function.inst((ValueId)path[1]);
+        member = (int)self.program.constants[(sz)constant.a].integer;
+        rest = 2;
+    }
+    List{uint} steps;
+    steps.tinit();
+    if (path.len > rest) {
+        foreach (step : path[rest..]) steps.push(self.value((ValueId)step));
+    }
+    return self.mesh_part(
+        global:  global,
+        type:    type,
+        element: element,
+        member:  member,
+        steps:   steps.array_view(),
+        value:   value,
+    );
+}
+
+<* The same as mesh_output, with SPIR-V ids: `element` is the element index, or 0 for the whole array; `member`
+   is the member of the element struct, or -1 for the whole element; `steps` select a part below that. *>
+fn uint Writer.mesh_part(&self, uint global, TypeId type, uint element, int member, uint[] steps, uint value) {
+    ir::Global info = self.program.globals[(sz)global];
+    bool members = self.program.mesh_parts[(sz)info.parts_start].member >= 0;
+    List{uint} parts;
+    parts.tinit();
+    if (members && (element == 0 || member < 0)) {
+        TypeInfo whole = *self.types.get(self.flat(type));
+        uint count = element == 0 ? whole.length : (uint)self.types.members_of(type).len;
+        for (uint i = 0; i < count; i++) {
+            TypeId part_type = element == 0 ? whole.element : self.types.members_of(type)[i].type;
+            uint part_value = 0;
+            if (value != 0) part_value = self.op(OP_COMPOSITE_EXTRACT, self.type_id(part_type), { value, i });
+            parts.push(self.mesh_part(
+                global:  global,
+                type:    part_type,
+                element: element == 0 ? self.uint_constant(i) : element,
+                member:  element == 0 ? -1 : (int)i,
+                steps:   {},
+                value:   part_value,
+            ));
+        }
+        if (value != 0) return 0;
+        return self.op(OP_COMPOSITE_CONSTRUCT, self.type_id(type), parts.array_view());
+    }
+    uint slot = info.parts_start + (member < 0 ? 0 : (uint)member);
+    if (element != 0) parts.push(element);
+    if (self.mesh_members[(sz)slot] != NO_MEMBER) parts.push(self.uint_constant(self.mesh_members[(sz)slot]));
+    foreach (step : steps) parts.push(step);
+    uint pointer = self.mesh_variables[(sz)slot];
+    if (parts.len() > 0) {
+        List{uint} operands;
+        operands.tinit();
+        operands.push(pointer);
+        foreach (part : parts) operands.push(part);
+        uint pointer_type = self.pointer_id(STORAGE_CLASS_OUTPUT, self.type_id(type));
+        pointer = self.op(OP_ACCESS_CHAIN, pointer_type, operands.array_view());
+    }
+    if (value != 0) {
+        emit(&self.code, OP_STORE, { pointer, value });
+        return 0;
+    }
+    return self.op(OP_LOAD, self.type_id(type), { pointer });
+}
+
+<* Declare the Output variables of the mesh output `global`: one array of a Block struct for its built-in
+   values, as in `gl_MeshPerVertexEXT`, and one array for each other value. *>
+fn void Writer.declare_mesh_output(&self, uint global) {
+    ir::Global info = self.program.globals[(sz)global];
+    uint limit = self.types.get(info.type).length;
+    IoVar[] parts = self.program.mesh_parts.array_view()[info.parts_start:info.parts_count];
+    List{uint} block_words;
+    block_words.tinit();
+    uint block = self.new_id();
+    block_words.push(block);
+    foreach (&part : parts) {
+        if (part.member >= 0 && part.builtin != NONE) block_words.push(self.type_id(part.type));
+    }
+    uint block_variable = 0;
+    if (block_words.len() > 1) {
+        emit(&self.globals, OP_TYPE_STRUCT, block_words.array_view());
+        emit(&self.decorations, OP_DECORATE, { block, DECORATION_BLOCK });
+        self.name(block, string::tformat("%s.builtins", self.types.name(self.types.get(info.type).element)));
+        uint array = self.new_id();
+        emit(&self.globals, OP_TYPE_ARRAY, { array, block, self.uint_constant(limit) });
+        block_variable = self.output_variable(array, info.name);
+    }
+    uint member = 0;
+    foreach (i, &part : parts) {
+        uint slot = info.parts_start + (uint)i;
+        uint capability = part.builtin == NONE ? 0 : builtin_capability(part.builtin, MESH);
+        if (capability != 0) self.add_capability(capability);
+        if (part.member >= 0 && part.builtin != NONE) {
+            uint builtin = builtin_decoration(part.builtin, MESH);
+            emit(&self.decorations, OP_MEMBER_DECORATE, { block, member, DECORATION_BUILT_IN, builtin });
+            if (part.per_primitive) {
+                emit(&self.decorations, OP_MEMBER_DECORATE, { block, member, DECORATION_PER_PRIMITIVE_EXT });
+            }
+            emit_with_string(section: &self.names, op: OP_MEMBER_NAME, before: { block, member }, text: part.name);
+            self.mesh_variables.set((sz)slot, block_variable);
+            self.mesh_members.set((sz)slot, member++);
+            continue;
+        }
+        String name = part.member >= 0 ? string::tformat("%s.%s", info.name, part.name) : info.name;
+        uint variable = self.output_variable(self.type_id(self.types.array(part.type, limit)), name);
+        self.mesh_variables.set((sz)slot, variable);
+        if (part.builtin != NONE) {
+            uint builtin = builtin_decoration(part.builtin, MESH);
+            emit(&self.decorations, OP_DECORATE, { variable, DECORATION_BUILT_IN, builtin });
+            continue;
+        }
+        emit(&self.decorations, OP_DECORATE, { variable, DECORATION_LOCATION, part.location });
+        if (part.per_primitive) emit(&self.decorations, OP_DECORATE, { variable, DECORATION_PER_PRIMITIVE_EXT });
+        self.decorate_interpolation(variable, part.interpolation);
+    }
+}
+
+<* An Output variable of the SPIR-V type `type`, listed by the entry point. *>
+fn uint Writer.output_variable(&self, uint type, String name) {
+    uint variable = self.new_id();
+    emit(&self.globals, OP_VARIABLE, { self.pointer_id(STORAGE_CLASS_OUTPUT, type), variable, STORAGE_CLASS_OUTPUT });
+    self.name(variable, name);
+    self.interface_variables.push(variable);
+    return variable;
+}
+
 <* The variable of a module variable, declared at its first use. A `tlocal` variable is `Private` and starts
    with its initializer or zero. A workgroup variable starts at zero unless it has `@noinit`. A SPIR-V 1.4 or
    later entry point lists every module variable that it uses. *>
@@ -935,12 +1118,12 @@ fn uint Writer.global_variable(&self, uint index) {
     ir::Global global = self.program.globals[(sz)index];
     if (global.kind == RESOURCE) return self.resource_variable(index);
     bool private = global.kind == TLOCAL;
-    uint storage = private ? STORAGE_CLASS_PRIVATE : STORAGE_CLASS_WORKGROUP;
+    uint storage = global_storage(global.kind);
     uint pointer = self.pointer_id(storage, self.type_id(global.type));
     uint initializer = 0;
     if (global.constant != 0) {
         initializer = self.initial_value(global.type, self.program.constants[(sz)global.constant - 1]);
-    } else if (private || !global.noinit) {
+    } else if (private || (global.kind == WORKGROUP && !global.noinit)) {
         initializer = self.null_id(global.type);
     }
     uint variable = self.new_id();
@@ -1164,6 +1347,10 @@ fn uint builtin_decoration(BuiltinValue value, Stage stage) {
         case PRIMITIVE_ID: return BUILT_IN_PRIMITIVE_ID;
         case FRAG_DEPTH: return BUILT_IN_FRAG_DEPTH;
         case SAMPLE_MASK: return BUILT_IN_SAMPLE_MASK;
+        case CULL_PRIMITIVE: return BUILT_IN_CULL_PRIMITIVE_EXT;
+        case PRIMITIVE_POINT_INDICES: return BUILT_IN_PRIMITIVE_POINT_INDICES_EXT;
+        case PRIMITIVE_LINE_INDICES: return BUILT_IN_PRIMITIVE_LINE_INDICES_EXT;
+        case PRIMITIVE_TRIANGLE_INDICES: return BUILT_IN_PRIMITIVE_TRIANGLE_INDICES_EXT;
         case SUBGROUP_SIZE: return BUILT_IN_SUBGROUP_SIZE;
         case SUBGROUP_INVOCATION_ID: return BUILT_IN_SUBGROUP_LOCAL_INVOCATION_ID;
         case SUBGROUP_ID: return BUILT_IN_SUBGROUP_ID;
@@ -1208,19 +1395,28 @@ fn void Writer.declare_io(&self, ir::Function* f) {
             emit(&self.decorations, OP_DECORATE, { variable, DECORATION_LOCATION, io.location });
         }
         bool integer = self.types.kind(self.types.scalar_of(self.types.flat(io.type))) == INTEGER;
-        bool flat = (io.interpolation & check::INTERPOLATION_FLAT) != 0;
-        if (f.stage == FRAGMENT && !io.output && integer) flat = true;
-        if (flat) emit(&self.decorations, OP_DECORATE, { variable, DECORATION_FLAT });
-        if (io.interpolation & check::INTERPOLATION_NO_PERSPECTIVE) {
-            emit(&self.decorations, OP_DECORATE, { variable, DECORATION_NO_PERSPECTIVE });
-        }
-        if (io.interpolation & check::INTERPOLATION_CENTROID) {
-            emit(&self.decorations, OP_DECORATE, { variable, DECORATION_CENTROID });
-        }
-        if (io.interpolation & check::INTERPOLATION_SAMPLE) {
-            emit(&self.decorations, OP_DECORATE, { variable, DECORATION_SAMPLE });
-            self.add_capability(CAPABILITY_SAMPLE_RATE_SHADING);
-        }
+        uint interpolation = io.interpolation;
+        if (f.stage == FRAGMENT && !io.output && integer) interpolation |= check::INTERPOLATION_FLAT;
+        self.decorate_interpolation(variable, interpolation);
+    }
+}
+
+<* The decorations of the INTERPOLATION_* bits `interpolation` on an interface variable. *>
+fn void Writer.decorate_interpolation(&self, uint variable, uint interpolation) {
+    if (interpolation & check::INTERPOLATION_FLAT) emit(&self.decorations, OP_DECORATE, { variable, DECORATION_FLAT });
+    if (interpolation & check::INTERPOLATION_NO_PERSPECTIVE) {
+        emit(&self.decorations, OP_DECORATE, { variable, DECORATION_NO_PERSPECTIVE });
+    }
+    if (interpolation & check::INTERPOLATION_CENTROID) {
+        emit(&self.decorations, OP_DECORATE, { variable, DECORATION_CENTROID });
+    }
+    if (interpolation & check::INTERPOLATION_SAMPLE) {
+        emit(&self.decorations, OP_DECORATE, { variable, DECORATION_SAMPLE });
+        self.add_capability(CAPABILITY_SAMPLE_RATE_SHADING);
+    }
+    if (interpolation & check::INTERPOLATION_PER_PRIMITIVE) {
+        emit(&self.decorations, OP_DECORATE, { variable, DECORATION_PER_PRIMITIVE_EXT });
+        self.use_mesh_shading();
     }
 }
 
@@ -1321,6 +1517,7 @@ fn uint[] Writer.assemble(&self, uint entry) {
     words.push(self.next_id);
     words.push(0);
     foreach (capability : self.capabilities) emit(&words, OP_CAPABILITY, { capability });
+    if (self.mesh_shading) emit_with_string(section: &words, op: OP_EXTENSION, before: {}, text: "SPV_EXT_mesh_shader");
     if (self.glsl_std != 0) {
         emit_with_string(section: &words, op: OP_EXT_INST_IMPORT, before: { self.glsl_std }, text: "GLSL.std.450");
     }
@@ -1329,6 +1526,8 @@ fn uint[] Writer.assemble(&self, uint entry) {
     uint model = EXECUTION_MODEL_GL_COMPUTE;
     if (f.stage == VERTEX) model = EXECUTION_MODEL_VERTEX;
     if (f.stage == FRAGMENT) model = EXECUTION_MODEL_FRAGMENT;
+    if (f.stage == TASK) model = EXECUTION_MODEL_TASK_EXT;
+    if (f.stage == MESH) model = EXECUTION_MODEL_MESH_EXT;
     emit_with_string(
         section: &words,
         op:      OP_ENTRY_POINT,
@@ -1336,9 +1535,17 @@ fn uint[] Writer.assemble(&self, uint entry) {
         text:    f.name,
         after:   self.interface_variables.array_view(),
     );
-    if (f.stage == COMPUTE) {
+    if (f.stage == COMPUTE || f.stage == TASK || f.stage == MESH) {
         uint[3] size = f.local_size;
         emit(&words, OP_EXECUTION_MODE, { id, EXECUTION_MODE_LOCAL_SIZE, size[0], size[1], size[2] });
+    }
+    if (f.stage == MESH) {
+        emit(&words, OP_EXECUTION_MODE, { id, EXECUTION_MODE_OUTPUT_VERTICES, f.mesh_limits[0] });
+        emit(&words, OP_EXECUTION_MODE, { id, EXECUTION_MODE_OUTPUT_PRIMITIVES_EXT, f.mesh_limits[1] });
+        uint[3] modes = {
+            EXECUTION_MODE_OUTPUT_POINTS, EXECUTION_MODE_OUTPUT_LINES_EXT, EXECUTION_MODE_OUTPUT_TRIANGLES_EXT
+        };
+        emit(&words, OP_EXECUTION_MODE, { id, modes[f.mesh_index_count - 1] });
     }
     if (f.stage == FRAGMENT) {
         emit(&words, OP_EXECUTION_MODE, { id, EXECUTION_MODE_ORIGIN_UPPER_LEFT });

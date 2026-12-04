@@ -1,0 +1,41 @@
+# Mesh and task entry points (language, section 8.4). Each case declares one more entry point before the compute
+# entry point of the template.
+struct Vert { float[<4>] p @Position; } fn void m(Vert[] v @MeshVertices, uint[<3>][] t @MeshTriangles) @Mesh @LocalSize(1, 1, 1) @MeshLimits(3, 1) { c3sl::set_mesh_outputs(3, 1); v[0].p = { 1.0f, 2.0f, 3.0f, 4.0f }; t[0] = { 0, 1, 2 }; } @@
+struct Vert { float[<4>] p @Position; float[<2>] uv @Location(0) @NoPerspective; } fn void m(Vert[] v @MeshVertices, uint i @LocalInvocationIndex) @Mesh @LocalSize(4, 1, 1) @MeshLimits(4, 2) { c3sl::set_mesh_outputs(4, 2); v[i] = { .p = { 0.0f, 0.0f, 0.0f, 1.0f }, .uv = { 0.5f, 0.5f } }; v[i].uv.x = 2.0f; v[i].p.yz = { 1.0f, 2.0f }; } @@
+fn void m(uint[<2>][] lines @MeshTriangles) @Mesh @LocalSize(1, 1, 1) @MeshLimits(2, 3) { c3sl::set_mesh_outputs(2, 3); foreach (&line : lines) *line = { 0, 1 }; } @@
+fn void m(uint[] points @MeshTriangles) @Mesh @LocalSize(1, 1, 1) @MeshLimits(1, 1) { c3sl::set_mesh_outputs(1, 1); points[0] = 0; } @@
+struct Prim { uint id @PrimitiveId; bool cull @CullPrimitive; uint tag @Location(2); } fn void m(Prim[] p @MeshPrimitives, uint[<3>][] t @MeshTriangles) @Mesh @LocalSize(1, 1, 1) @MeshLimits(3, 2) { c3sl::set_mesh_outputs(3, 2); p[1] = { .id = 1, .cull = true, .tag = 9 }; p[0].cull = false; } @@
+struct Vert { float[<4>] p @Position; float[2] clip @ClipDistance; float size @PointSize; } fn void m(Vert[] v @MeshVertices) @Mesh @LocalSize(1, 1, 1) @MeshLimits(1, 1) { c3sl::set_mesh_outputs(1, 1); v[0].clip[1] = 0.5f; v[0].size = 1.0f; } @@
+struct Vert { float[<4>] p @Position; } fn void place(Vert* vertex, float x) { vertex.p.x = x; } fn void m(Vert[] v @MeshVertices) @Mesh @LocalSize(2, 1, 1) @MeshLimits(2, 1) { c3sl::set_mesh_outputs(2, 1); place(&v[1], 2.0f); } @@
+struct Load { uint first; uint[4] items; } fn void t(Load* load @TaskPayload, uint[<3>] g @WorkGroupId) @Task @LocalSize(4, 1, 1) { load.first = g.x; atomic::fetch_add(&load.items[1], 1u); c3sl::emit_mesh_tasks(load.first, 1, 1); } @@
+struct Load { uint first; uint[4] items; } fn void fill(Load* load) { load.items[0] = 1; } fn void t(Load* load @TaskPayload) @Task @LocalSize(1, 1, 1) { fill(load); c3sl::emit_mesh_tasks(1, 1, 1); } @@
+fn void t() @Task @LocalSize(1, 1, 1) { c3sl::emit_mesh_tasks(0, 0, 0); } @@
+struct Load { uint first; } struct Vert { float[<4>] p @Position; } fn void m(Load load @TaskPayload, Vert[] v @MeshVertices) @Mesh @LocalSize(1, 1, 1) @MeshLimits(1, 1) { c3sl::set_mesh_outputs(load.first, 1); v[0].p.x = (float)load.first; } @@
+uint shared_count @Workgroup; fn void m(uint i @LocalInvocationIndex, uint lane @SubgroupInvocationId) @Mesh @LocalSize(8, 1, 1) @MeshLimits(1, 1) { atomic::fetch_add(&shared_count, lane); c3sl::workgroup_barrier(); c3sl::set_mesh_outputs(shared_count > 0 ? 1 : 0, 0); } @@
+fn float[<4>] frag(uint tag @Location(1) @Flat @PerPrimitive) @Fragment { return { (float)tag, 0.0f, 0.0f, 1.0f }; } @@
+fn void t() @Task @LocalSize(1, 1, 1) { if (true) { c3sl::emit_mesh_tasks(1, 1, 1); } c3sl::emit_mesh_tasks(2, 1, 1); } @@
+reject: c3sl::set_mesh_outputs(1, 1); # only a mesh shader can set its outputs
+reject: c3sl::emit_mesh_tasks(1, 1, 1); # only a task shader can start mesh tasks
+reject: fn void m() @Mesh @LocalSize(1, 1, 1) { } @@ # a mesh entry point needs '@MeshLimits'
+reject: fn void t() @Task { c3sl::emit_mesh_tasks(1, 1, 1); } @@ # a task entry point needs '@LocalSize'
+reject: struct Vert { float[<4>] p @Position; } fn void k(Vert[] v @MeshVertices) @Compute @LocalSize(1, 1, 1) { } @@ # '@MeshVertices' is only for mesh entry points
+reject: struct Vert { float[<4>] p @Position; } fn void helper(Vert[] v @MeshVertices) { } @@ # '@MeshVertices' is only for a parameter of an entry point
+reject: struct Vert { float[<4>] p; } fn void m(Vert[] v @MeshVertices) @Mesh @LocalSize(1, 1, 1) @MeshLimits(1, 1) { } @@ # a member needs '@Location(n)' or a built-in value
+reject: struct Prim { float[<4>] p @Position; } fn void m(Prim[] p @MeshPrimitives) @Mesh @LocalSize(1, 1, 1) @MeshLimits(1, 1) { } @@ # '@Position' is not per-primitive
+reject: struct Vert { uint id @PrimitiveId; } fn void m(Vert[] v @MeshVertices) @Mesh @LocalSize(1, 1, 1) @MeshLimits(1, 1) { } @@ # '@PrimitiveId' is not per-vertex
+reject: struct Prim { uint tag @Location(0) @Flat; } fn void m(Prim[] p @MeshPrimitives) @Mesh @LocalSize(1, 1, 1) @MeshLimits(1, 1) { } @@ # a per-primitive value takes no interpolation
+reject: struct Vert { float[<4>] p @Position; float[<4>] c @Location(0); } struct Prim { uint tag @Location(0); } fn void m(Vert[] v @MeshVertices, Prim[] p @MeshPrimitives) @Mesh @LocalSize(1, 1, 1) @MeshLimits(1, 1) { } @@ # location 0 is used twice
+reject: fn void m(uint[<4>][] quads @MeshTriangles) @Mesh @LocalSize(1, 1, 1) @MeshLimits(4, 1) { } @@ # a primitive has 1 to 3 indices
+reject: fn void m(float[<4>][] v @MeshVertices) @Mesh @LocalSize(1, 1, 1) @MeshLimits(4, 1) { } @@ # the vertex output is a slice of a struct
+reject: struct Vert { float[<4>] p @Position; } fn void m(Vert[] v @MeshVertices, Vert[] w @MeshVertices) @Mesh @LocalSize(1, 1, 1) @MeshLimits(4, 1) { } @@ # at most one '@MeshVertices'
+reject: struct Load { uint first; } fn void t(Load load @TaskPayload) @Task @LocalSize(1, 1, 1) { c3sl::emit_mesh_tasks(1, 1, 1); } @@ # a task shader writes the payload through a pointer
+reject: struct Load { uint first; } fn void m(Load* load @TaskPayload) @Mesh @LocalSize(1, 1, 1) @MeshLimits(1, 1) { } @@ # a mesh shader reads the payload as a value
+reject: struct Load { uint first; } fn void m(Load load @TaskPayload) @Mesh @LocalSize(1, 1, 1) @MeshLimits(1, 1) { load.first = 2; } @@ # a mesh shader cannot change the payload
+reject: fn void m(uint x @TaskPayload) @Mesh @LocalSize(1, 1, 1) @MeshLimits(1, 1) { } @@ # the payload is a struct
+reject: fn void m(uint x @Location(0)) @Mesh @LocalSize(1, 1, 1) @MeshLimits(1, 1) { } @@ # a mesh entry point has no '@Location' inputs
+reject: fn uint m() @Mesh @LocalSize(1, 1, 1) @MeshLimits(1, 1) { return 1; } @@ # a mesh entry point returns 'void'
+reject: fn void v() @Vertex @MeshLimits(1, 1) { } @@ # '@MeshLimits' is only for mesh entry points
+reject: fn float[<4>] v(uint tag @Location(0) @PerPrimitive) @Vertex { return {}; } @@ # '@PerPrimitive' is only for a fragment input
+reject: struct Vert { float[<4>] p @Position; } fn void m(Vert[] v @MeshVertices) @Mesh @LocalSize(1, 1, 1) @MeshLimits(1, 1) { Vert copy = v[0]; } @@ # SPIR-V does not let a mesh shader read its outputs
+reject: struct Vert { float[<4>] p @Position; } fn void m(Vert[] v @MeshVertices) @Mesh @LocalSize(1, 1, 1) @MeshLimits(1, 1) { v[0].p.x += 1.0f; } @@ # a compound assignment reads the output
+reject: struct Vert { float[<4>] p @Position; } fn float get(Vert* vertex) => vertex.p.x; fn void m(Vert[] v @MeshVertices) @Mesh @LocalSize(1, 1, 1) @MeshLimits(1, 1) { float x = get(&v[0]); } @@ # a read through a pointer

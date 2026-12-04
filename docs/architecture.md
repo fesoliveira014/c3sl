@@ -255,13 +255,16 @@ flowchart TD
    expression in one table for each file. An instance of a generic function
    has its own table, because each instance gives the same expressions other
    types; the lowering stage reads that table for that instance.
-   `c3slc --check` runs the stages up to this one and writes no file.
 4. **Lower to c3sl IR.** The c3sl IR is the intermediate form of the
    compiler. It is typed and structured: a function body is a tree of blocks,
    `if` regions, loop regions, and `switch` regions. There is no jump to a
    label. Local variables are memory slots with explicit load and store
    operations. Methods are plain functions, generic code is already
-   instantiated, and bitstruct fields are shift and mask operations.
+   instantiated, and bitstruct fields are shift and mask operations. The
+   lowering reports the errors that show only in the copy of a function for
+   one pointer target (section 5), such as a read of a mesh output through a
+   pointer. `c3slc --check` runs the stages up to this one and writes no
+   file.
 5. **Write SPIR-V.** The writer turns the c3sl IR into a SPIR-V 1.6 binary. A
    region of the IR maps to one SPIR-V selection or loop construct. A local
    variable maps to an `OpVariable` with the `Function` storage class. The
@@ -379,6 +382,17 @@ A `tlocal` variable maps to an `OpVariable` with the `Private` storage class.
 A `@Workgroup` variable maps to one with the `Workgroup` storage class, and
 it gets a zero initializer unless it has `@noinit`.
 
+The output slices of a mesh shader and the task payload (language, section
+8.4) are parameters in the source, but the checker makes each one a module
+variable of its entry point. A local pointer to them, and a function that
+receives one, then work as for any module variable. The payload maps to an
+`OpVariable` in the `TaskPayloadWorkgroupEXT` storage class. An output slice
+maps to more than one `Output` variable: one array of a `Block` struct for
+the built-in members, and one array for each `@Location` member. A load or a
+store of a whole element, or of the whole slice, becomes one access for each
+member. This is the structure that `glslc` writes for `GL_EXT_mesh_shader`,
+and `spirv-val` accepts it for Vulkan 1.3.
+
 SPIR-V has a different pointer type for each storage class. c3sl has one
 pointer type. The lowering stage therefore resolves each local pointer to its
 target. I checked these facts with `spirv-val` for Vulkan 1.3:
@@ -422,7 +436,7 @@ stage is a new row plus its built-in functions.
 | `@Vertex` | `Vertex` | `ClipDistance` or `DrawParameters` capability for those built-in values |
 | `@Fragment` | `Fragment` | `SampleRateShading` or `Geometry` capability for some built-in values (language, section 8.2) |
 | `@Compute` | `GLCompute` | |
-| `@Task`, `@Mesh` | `TaskEXT`, `MeshEXT` | `SPV_EXT_mesh_shader` |
+| `@Task`, `@Mesh` | `TaskEXT`, `MeshEXT` | `MeshShadingEXT` capability and `SPV_EXT_mesh_shader`; a fragment input with `@PerPrimitive` needs them too |
 | `@RayGeneration`, `@Miss`, `@ClosestHit`, `@AnyHit`, `@Intersection`, `@Callable` | the six `...KHR` models | `SPV_KHR_ray_tracing` |
 | ray query calls in any stage | not a stage | `SPV_KHR_ray_query` |
 
@@ -736,7 +750,7 @@ has `VK_EXT_mesh_shader`, `VK_KHR_ray_query`, and
 
 | Step | Content | State |
 |---|---|---|
-| 1 | Task and mesh stages: `@Task`, `@Mesh`, `@MeshLimits`, the output slices, `set_mesh_outputs`, `emit_mesh_tasks`, and the task payload. `meshlet.mesh`, `simple.task`, and `mesh_args.comp` of `gpu.c3l` become c3sl, and `test_vk_mesh_draw` runs them. | Open |
+| 1 | Task and mesh stages: `@Task`, `@Mesh`, `@MeshLimits`, the output slices, `set_mesh_outputs`, `emit_mesh_tasks`, and the task payload. `meshlet.mesh`, `simple.task`, and `mesh_args.comp` of `gpu.c3l` become c3sl, and `test_vk_mesh_draw` runs them. | Done |
 | 2 | Ray queries: the `RayQuery` type and its methods, and the acceleration structure heap in `gpu::shader`. `ray_query_triangle`, `ray_query_aabb`, `ray_query_include`, and the three `bad_ray_query_*` shaders become c3sl. | Open |
 | 3 | The six ray tracing stages: their built-in values, the payload, the hit attribute, the callable data, `trace_ray`, `report_hit`, `ignore_intersection`, `terminate_ray`, and `execute_callable`. `ray_stage.*`, `ray_bad_root.rgen`, the `ray_trace_functional*` shaders, and `ray_trace_indirect.comp` become c3sl. | Open |
 

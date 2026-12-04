@@ -24,11 +24,18 @@ fn void assert_no_check_errors(Compilation* compilation) {
 }
 
 <* Check that `CHECK_PREFIX` + `text` has exactly one error, that its message contains `message_part`, and
-   that it is at the first occurrence of `located` in `text`. *>
+   that it is at the first occurrence of `located` in `text`. A text that the checker accepts is lowered too,
+   as `c3slc --check` does. *>
 fn void expect_check_error(String text, String message_part, String located) {
     String full = string::tformat("%s%s", CHECK_PREFIX, text);
     Compilation compilation = check_text(full);
     defer c3slc::destroy_compilation(&compilation);
+    if (compilation.diagnostics.error_count == 0 && compilation.has_checker) {
+        // check_text returns the compilation by value, so the checker points at the old copy.
+        compilation.checker.diagnostics = &compilation.diagnostics;
+        compilation.checker.sources = &compilation.sources;
+        (void)c3slc::lower_modules(&compilation);
+    }
     usz count = compilation.diagnostics.error_count;
     if (count != 1) {
         String first = count > 0 ? compilation.diagnostics.items[0].message : "";
