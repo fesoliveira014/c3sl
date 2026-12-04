@@ -424,6 +424,11 @@ copy is a separate function. A parameter that receives a whole variable is
 marked "by pointer". For memory that only one invocation can see, an atomic
 operation becomes a load and a store.
 
+A `RayQuery*` parameter uses the same rule. A ray query is always a whole
+local variable, so the copy receives the pointer to the `OpTypeRayQueryKHR`
+variable of the caller. A ray query method passes this pointer to its
+instruction (language, section 8.6).
+
 ### Stage table
 
 The front end and the IR do not contain code for a specific stage. One table
@@ -438,7 +443,7 @@ stage is a new row plus its built-in functions.
 | `@Compute` | `GLCompute` | |
 | `@Task`, `@Mesh` | `TaskEXT`, `MeshEXT` | `MeshShadingEXT` capability and `SPV_EXT_mesh_shader`; a fragment input with `@PerPrimitive` needs them too |
 | `@RayGeneration`, `@Miss`, `@ClosestHit`, `@AnyHit`, `@Intersection`, `@Callable` | the six `...KHR` models | `SPV_KHR_ray_tracing` |
-| ray query calls in any stage | not a stage | `SPV_KHR_ray_query` |
+| ray query calls in any stage | not a stage | `RayQueryKHR` capability and `SPV_KHR_ray_query` |
 
 ## 6. Backend decision
 
@@ -751,7 +756,7 @@ has `VK_EXT_mesh_shader`, `VK_KHR_ray_query`, and
 | Step | Content | State |
 |---|---|---|
 | 1 | Task and mesh stages: `@Task`, `@Mesh`, `@MeshLimits`, the output slices, `set_mesh_outputs`, `emit_mesh_tasks`, and the task payload. `meshlet.mesh`, `simple.task`, and `mesh_args.comp` of `gpu.c3l` become c3sl, and `test_vk_mesh_draw` runs them. | Done |
-| 2 | Ray queries: the `RayQuery` type and its methods, and the acceleration structure heap in `gpu::shader`. `ray_query_triangle`, `ray_query_aabb`, `ray_query_include`, and the three `bad_ray_query_*` shaders become c3sl. | Open |
+| 2 | Ray queries: the `RayQuery` type and its methods, and the acceleration structure heap in `gpu::shader`. `ray_query_triangle`, `ray_query_aabb`, `ray_query_include`, and the three `bad_ray_query_*` shaders become c3sl. | Done. The triangle and AABB query tests and the heap reflection test of `gpu.c3l` run the c3sl shaders on lavapipe. The object-to-world and world-to-object matrices of an intersection are not done: c3sl has no 4 by 3 matrix type (language, section 8.6). |
 | 3 | The six ray tracing stages: their built-in values, the payload, the hit attribute, the callable data, `trace_ray`, `report_hit`, `ignore_intersection`, `terminate_ray`, and `execute_callable`. `ray_stage.*`, `ray_bad_root.rgen`, the `ray_trace_functional*` shaders, and `ray_trace_indirect.comp` become c3sl. | Open |
 
 `gpu.c3l` takes the migration when c3sl has parity with the current `.abi`

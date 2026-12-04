@@ -259,6 +259,14 @@ fn bool Checker.check_pointer_use(&self, TypeId type, SourceSpan span, bool top)
             self.types.name(type));
         return false;
     }
+    if (info.kind == RAY_QUERY && top) return true;
+    if (info.kind == POINTER && top && self.types.kind(info.element) == RAY_QUERY) return true;
+    if (self.holds_ray_query(type)) {
+        self.error(
+            span, "'%s' holds a ray query; a 'RayQuery' can only be the type of a local variable, or the target "
+            "of a local pointer", self.types.name(type));
+        return false;
+    }
     if (info.kind == POINTER && top) return self.check_pointer_use(info.element, span, false);
     if (self.holds_pointer(type)) {
         self.error(
@@ -281,6 +289,25 @@ fn bool Checker.holds_pointer(&self, TypeId type) {
             if (!self.complete(type)) return false;
             foreach (member : self.types.members_of(type)) {
                 if (self.holds_pointer(member.type)) return true;
+            }
+            return false;
+        default:
+            return false;
+    }
+}
+
+fn bool Checker.holds_ray_query(&self, TypeId type) {
+    TypeInfo info = *self.types.get(type);
+    switch (info.kind) {
+        case RAY_QUERY:
+            return true;
+        case ARRAY:
+        case POINTER:
+            return self.holds_ray_query(info.element);
+        case STRUCT:
+            if (!self.complete(type)) return false;
+            foreach (member : self.types.members_of(type)) {
+                if (self.holds_ray_query(member.type)) return true;
             }
             return false;
         default:

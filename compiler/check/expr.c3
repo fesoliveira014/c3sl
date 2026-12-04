@@ -26,6 +26,7 @@ enum Operation {
     DISCARD,
     DERIVATIVE,
     RESOURCE_METHOD,
+    RAY_QUERY_METHOD,
     MATH,
     SUBGROUP,
     MESH_OUTPUTS,
@@ -39,7 +40,8 @@ enum Operation {
    SWIZZLE (two bits each, from bit 4; the count in bits 0 to 3), the low bit and the high bit of a BIT_FIELD
    (bits 0 to 7 and 8 to 15), the row and the column of a MATRIX_ELEMENT (bits 0 to 7 and 8 to 15), the
    AtomicKind of an ATOMIC call, the memory bits of a BARRIER call, 0, 1, or 2 for `ddx`, `ddy`, or `fwidth`
-   in a DERIVATIVE call, the ResourceMethod of a RESOURCE_METHOD call, the MathFunction of a MATH call, and
+   in a DERIVATIVE call, the ResourceMethod of a RESOURCE_METHOD call, the RayQueryMethod of a
+   RAY_QUERY_METHOD call, the MathFunction of a MATH call, and
    the SubgroupFunction (bits 0 to 7) and the form (bits 8 to 15) of a SUBGROUP call.
    `function` is the called function of a CALL, 1 for a BARRIER call of `workgroup_barrier`, and 1 for a MATH
    call in the form of a method, where the receiver is the first argument. *>
@@ -171,6 +173,9 @@ fn TypeId Checker.check_expr(&self, Context context, ExprId id, TypeId expected 
     self.current.pointer_here = pointer_allowed;
     bool resource_allowed = self.current.resource_allowed;
     self.current.resource_allowed = false;
+    bool ray_query_allowed = self.current.ray_query_allowed;
+    self.current.ray_query_allowed = false;
+    self.current.ray_query_here = ray_query_allowed;
     TypeId type = self.check_expr_kind(
         context:  context,
         id:       id,
@@ -187,6 +192,12 @@ fn TypeId Checker.check_expr(&self, Context context, ExprId id, TypeId expected 
         self.error(
             self.expr_span(context.file, id), "a resource can only call one of its methods, as in "
             "'texture.sample(sampler, uv)', or be the sampler argument of one (language, section 9)");
+        return POISON_TYPE;
+    }
+    if (type != POISON_TYPE && !ray_query_allowed && self.types.kind(type) == RAY_QUERY) {
+        self.error(
+            self.expr_span(context.file, id), "a ray query can only call one of its methods, as in "
+            "'query.proceed()', or be the operand of '&' (language, section 8.6)");
         return POISON_TYPE;
     }
     ExprFacts* facts = self.facts(context.file, id);
@@ -231,6 +242,7 @@ fn TypeId Checker.check_expr_kind(&self, Context context, ExprId id, Expr expr, 
             return BOOL_TYPE;
         case PAREN:
             self.current.pointer_allowed = self.current.pointer_here;
+            self.current.ray_query_allowed = self.current.ray_query_here;
             TypeId type = self.check_expr(context, expr.a, expected);
             ExprFacts inner = *self.facts(context.file, expr.a);
             facts = self.facts(context.file, id);
@@ -762,6 +774,7 @@ fn TypeId Checker.check_unary(&self, Context context, ExprId id, Expr expr, Type
             }
             return result;
         case AMP:
+            self.current.ray_query_allowed = true;
             TypeId type = self.check_expr(context, expr.a);
             if (type == POISON_TYPE) return POISON_TYPE;
             if (self.facts(context.file, expr.a).ref == BIT_FIELD) {
@@ -2012,10 +2025,21 @@ fn TypeId Checker.check_method_call(&self, Context context, ExprId id, Expr expr
     }
     self.current.resource_allowed = true;
     self.current.pointer_allowed = true;
+    self.current.ray_query_allowed = true;
     TypeId receiver = self.check_expr(context, callee.a);
     if (receiver == POISON_TYPE) return POISON_TYPE;
     if (self.types.kind(receiver) == POINTER) {
         TypeId target = self.types.get(receiver).element;
+        if (self.types.kind(target) == RAY_QUERY) {
+            return self.check_ray_query_method(
+                context: context,
+                id:      id,
+                expr:    expr,
+                query:   target,
+                name:    name,
+                span:    span,
+            );
+        }
         uint? symbol = self.method_symbol(target, name);
         if (try symbol) {
             return self.check_user_method(
@@ -2055,6 +2079,16 @@ fn TypeId Checker.check_method_call(&self, Context context, ExprId id, Expr expr
         return POISON_TYPE;
     }
     if (info.kind == RESOURCE) return self.check_resource_method(context, id, expr, symbol, receiver, span);
+    if (info.kind == RAY_QUERY) {
+        return self.check_ray_query_method(
+            context: context,
+            id:      id,
+            expr:    expr,
+            query:   receiver,
+            name:    name,
+            span:    span,
+        );
+    }
     if (!info.is_gpu_ptr) {
         return self.check_user_method(
             context:  context,
@@ -2215,6 +2249,8 @@ fn String Checker.gpu_type_problem(&self, TypeId type) {
             return "a local pointer cannot be in GPU memory; use a 'GpuPtr'";
         case RESOURCE:
             return "a resource is not data; it is a module variable with '@Binding(set, binding)'";
+        case RAY_QUERY:
+            return "a ray query is not data; it is a local variable";
         case VECTOR:
         case ARRAY:
         case MATRIX:

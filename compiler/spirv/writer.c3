@@ -75,6 +75,7 @@ struct Writer {
     List{uint} mesh_variables;
     List{uint} mesh_members;
     bool mesh_shading;
+    bool ray_query;
     List{PushMember} push_members;
     ir::Function* function;
     List{uint} values;
@@ -333,6 +334,10 @@ fn uint Writer.type_id(&self, TypeId type, bool explicit_layout = false) {
             emit(&self.globals, OP_TYPE_MATRIX, { id, column, info.length });
         case RESOURCE:
             id = self.resource_type(type, false);
+        case RAY_QUERY:
+            id = self.new_id();
+            emit(&self.globals, OP_TYPE_RAY_QUERY_KHR, { id });
+            self.use_ray_query();
         case ARRAY:
             uint element = self.type_id(info.element, layout);
             if (info.length == 0) {
@@ -804,6 +809,8 @@ fn void Writer.write_inst(&self, ValueId id) {
             result = self.resource_value(&inst);
         case RESOURCE_METHOD:
             result = self.resource_method(&inst, args);
+        case RAY_QUERY_METHOD:
+            result = self.ray_query_method(&inst, args);
         case MATH:
             result = self.math(&inst, args);
         case SUBGROUP:
@@ -1518,6 +1525,7 @@ fn uint[] Writer.assemble(&self, uint entry) {
     words.push(0);
     foreach (capability : self.capabilities) emit(&words, OP_CAPABILITY, { capability });
     if (self.mesh_shading) emit_with_string(section: &words, op: OP_EXTENSION, before: {}, text: "SPV_EXT_mesh_shader");
+    if (self.ray_query) emit_with_string(section: &words, op: OP_EXTENSION, before: {}, text: "SPV_KHR_ray_query");
     if (self.glsl_std != 0) {
         emit_with_string(section: &words, op: OP_EXT_INST_IMPORT, before: { self.glsl_std }, text: "GLSL.std.450");
     }

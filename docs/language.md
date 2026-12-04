@@ -536,7 +536,7 @@ files.
 | `Image2d{Texel}`, `Image3d{Texel}` | A storage image that is loaded and stored by coordinate. |
 | `Sampler` | A sampler. One type serves normal and depth-compare sampling. |
 | `AccelerationStructure` | A ray tracing acceleration structure. |
-| `RayQuery` | A local ray query object (phase 4). |
+| `RayQuery` | A ray query: a local variable that traces one ray (section 8.6). It is not a resource, but it is usable only in `.c3sl` files too. |
 
 ### 4.7 Host-only types
 
@@ -989,7 +989,7 @@ fn void ray_generation(ComputePush{TraceRoot} push @Push, uint[<3>] launch_id @L
     float[<2>] uv = ((float[<2>])launch_id.xy + 0.5f) / (float[<2>])launch_size.xy;
     RayPayload payload;
     c3sl::trace_ray(
-        tlas:      shader::tlas_heap[root.tlas.value - 1],
+        tlas:      shader::acceleration_structure_heap[root.tlas.value - 1],
         flags:     RayFlags.OPAQUE,
         cull_mask: 0xFF,
         origin:    root.eye,
@@ -1014,8 +1014,96 @@ fn void closest_hit(RayPayload* payload @RayPayload, float[<2>] barycentrics @Hi
 }
 ```
 
-A ray query is a local `RayQuery` value with methods (`init`, `proceed`,
-`committed_t`, and so on). It works in any stage.
+A ray query (section 8.6) also traces a ray, and it works in any stage.
+
+### 8.6 Ray queries (phase 4)
+
+A ray query traces one ray through an acceleration structure, in any stage.
+It is a local variable of the type `RayQuery`. `init` starts the query. Each
+call of `proceed` moves the query to the next candidate intersection, and it
+returns `false` when the traversal is complete. Then the committed
+intersection holds the result.
+
+- A `RayQuery` is the type of a local variable, or the target of a local
+  pointer. A function that works on a ray query has a `RayQuery*` parameter.
+- A ray query cannot be a member, an element of an array, a module variable,
+  a parameter that is not a pointer, a result, or data in GPU memory.
+- An expression of the type `RayQuery` can only call one of its methods or be
+  the operand of `&`. So a ray query cannot be copied or assigned.
+- `RayQuery query;` has no initializer. Call `init` before the other
+  methods.
+
+| Method | Result |
+|---|---|
+| `init(tlas, flags, cull_mask, origin, t_min, direction, t_max)` | Starts the query. `tlas` is an `AccelerationStructure` and `flags` a `RayFlags` value. |
+| `proceed()` | `bool`: `true` while a candidate intersection is ready |
+| `terminate()` | Ends the traversal |
+| `generate_intersection(t)` | Commits a hit at the distance `t` for an AABB candidate |
+| `confirm_intersection()` | Commits the triangle candidate |
+| `flags()`, `t_min()`, `world_ray_origin()`, `world_ray_direction()` | The values that `init` received |
+| `candidate_aabb_opaque()` | `bool`: the AABB candidate is opaque |
+| `candidate_type()` | `RayQueryCandidate`: `TRIANGLE` or `AABB` |
+| `committed_type()` | `RayQueryCommitted`: `NONE`, `TRIANGLE`, or `GENERATED` |
+| `candidate_x()`, `committed_x()` | The value `x` of the candidate or the committed intersection: `t`, `instance_custom_index`, `instance_id`, `instance_sbt_offset`, `geometry_index`, and `primitive_index` (`float` and `uint`), `barycentrics` (`float[<2>]`), `front_face` (`bool`), `object_ray_origin`, and `object_ray_direction` (`float[<3>]`) |
+
+c3sl does not have the object-to-world and world-to-object matrices of an
+intersection yet. SPIR-V gives them as a matrix of 4 columns of 3 floats, and
+c3sl has no type for it. The `SPV_KHR_ray_query` specification gives the
+rules of each method, for example which candidate a method can read.
+`c3slc` does not check these rules.
+
+In the example, each invocation looks for a triangle between a point and a
+light. `start` takes the ray query by pointer. `c3slc` and `c3c` accept the
+example, and `spirv-val` accepts its SPIR-V.
+
+```c3
+module shadow_example;
+import c3sl;
+
+struct ShadowRoot {
+    uint               scene;
+    float[<3>]         light;
+    GpuPtr{float[<3>]} points;
+    GpuPtr{float}      shadow;
+}
+
+struct ShadowPush {
+    GpuPtr{ShadowRoot} root;
+}
+
+AccelerationStructure[] scenes @Binding(0, 5);
+
+fn void start(RayQuery* query, uint scene, float[<3>] from, float[<3>] to) {
+    float[<3>] path = to - from;
+    query.init(
+        tlas:      scenes[scene],
+        flags:     RayFlags.TERMINATE_ON_FIRST_HIT,
+        cull_mask: 0xff,
+        origin:    from,
+        t_min:     0.001f,
+        direction: path,
+        t_max:     1.0f,
+    );
+}
+
+fn void shade(ShadowPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {
+    ShadowRoot root = push.root.load();
+    float[<3>] point = root.points[id.x];
+    RayQuery query;
+    start(&query, root.scene, point, root.light);
+    while (query.proceed()) {
+        if (query.candidate_type() == RayQueryCandidate.TRIANGLE) query.confirm_intersection();
+    }
+    root.shadow[id.x] = query.committed_type() == RayQueryCommitted.NONE ? 1.0f : 0.0f;
+}
+```
+
+Each method is one instruction of `SPV_KHR_ray_query`. A `candidate_` method
+passes `RayQueryCandidateIntersectionKHR` and a `committed_` method
+`RayQueryCommittedIntersectionKHR` to the instruction. The ray query is a
+`Function` variable of the type `OpTypeRayQueryKHR`, and a `RayQuery*`
+parameter is a `Function` pointer to it. `c3slc` adds the `RayQueryKHR`
+capability and the extension.
 
 ## 9. Resources and the `gpu.c3l` module
 
@@ -1091,14 +1179,14 @@ for the fragment stage. This sketch passes the C3 type checker:
 module gpu::shader;
 import c3sl, gpu;
 
-Texture2d{float}[]      texture_heap      @Binding(0, 0);
-Image2d{float}[]        storage_heap      @Binding(0, 1);
-Sampler[]               sampler_heap      @Binding(0, 2);
-Texture3d{float}[]      texture_3d_heap   @Binding(0, 3);
-Image3d{float}[]        storage_3d_heap   @Binding(0, 4);
-AccelerationStructure[] tlas_heap         @Binding(0, 5);
-TextureCube{float}[]    texture_cube_heap @Binding(0, 6);
-Texture2d{uint}[]       utexture_heap     @Binding(0, 0);   // integer view of binding 0
+Texture2d{float}[]      texture_heap                @Binding(0, 0);
+Image2d{float}[]        storage_heap                @Binding(0, 1);
+Sampler[]               sampler_heap                @Binding(0, 2);
+Texture3d{float}[]      texture_3d_heap             @Binding(0, 3);
+Image3d{float}[]        storage_3d_heap             @Binding(0, 4);
+AccelerationStructure[] acceleration_structure_heap @Binding(0, 5);
+TextureCube{float}[]    texture_cube_heap           @Binding(0, 6);
+Texture2d{uint}[]       utexture_heap               @Binding(0, 0);   // integer view of binding 0
 
 struct ComputePush <Root> {
     GpuPtr{Root} root;
@@ -1119,6 +1207,11 @@ fn void store_storage(TextureIndex texture, int[<2>] coord, float[<4>] value)
     storage_heap[texture.value - 1].store(coord, value);
 }
 ```
+
+`gpu::shader` also has `init_ray_query`, which starts a ray query (section
+8.6) on the acceleration structure of an `AccelerationStructureIndex`, and
+`make_acceleration_structure_instance`, which fills an
+`AccelerationStructureInstance` for the device.
 
 An inline payload in the push block is a struct that starts with the header:
 

@@ -29,6 +29,7 @@ alias Mat4f = std::math::Matrix4f;
 
 typedef Sampler @feat(C3SL) = uint;
 typedef AccelerationStructure @feat(C3SL) = uint;
+typedef RayQuery @feat(C3SL) = uint;
 typedef Texture2d <Texel> @feat(C3SL) = uint;
 typedef Texture3d <Texel> @feat(C3SL) = uint;
 typedef TextureCube <Texel> @feat(C3SL) = uint;
@@ -64,3 +65,45 @@ fn int[<2>]   Image2d.size(self) @feat(C3SL);
 fn Texel[<4>] Image3d.load(self, int[<3>] coord) @feat(C3SL);
 fn void       Image3d.store(self, int[<3>] coord, Texel[<4>] value) @feat(C3SL);
 fn int[<3>]   Image3d.size(self) @feat(C3SL);
+
+fn void              RayQuery.init(
+    &self,
+    AccelerationStructure tlas,
+    RayFlags flags,
+    uint cull_mask,
+    float[<3>] origin,
+    float t_min,
+    float[<3>] direction,
+    float t_max,
+) @feat(C3SL);
+fn bool              RayQuery.proceed(&self) @feat(C3SL);
+fn void              RayQuery.terminate(&self) @feat(C3SL);
+fn void              RayQuery.generate_intersection(&self, float t) @feat(C3SL);
+fn void              RayQuery.confirm_intersection(&self) @feat(C3SL);
+fn RayFlags          RayQuery.flags(&self) @feat(C3SL);
+fn float             RayQuery.t_min(&self) @feat(C3SL);
+fn float[<3>]        RayQuery.world_ray_origin(&self) @feat(C3SL);
+fn float[<3>]        RayQuery.world_ray_direction(&self) @feat(C3SL);
+fn bool              RayQuery.candidate_aabb_opaque(&self) @feat(C3SL);
+fn RayQueryCandidate RayQuery.candidate_type(&self) @feat(C3SL);
+fn float             RayQuery.candidate_t(&self) @feat(C3SL);
+fn uint              RayQuery.candidate_instance_custom_index(&self) @feat(C3SL);
+fn uint              RayQuery.candidate_instance_id(&self) @feat(C3SL);
+fn uint              RayQuery.candidate_instance_sbt_offset(&self) @feat(C3SL);
+fn uint              RayQuery.candidate_geometry_index(&self) @feat(C3SL);
+fn uint              RayQuery.candidate_primitive_index(&self) @feat(C3SL);
+fn float[<2>]        RayQuery.candidate_barycentrics(&self) @feat(C3SL);
+fn bool              RayQuery.candidate_front_face(&self) @feat(C3SL);
+fn float[<3>]        RayQuery.candidate_object_ray_origin(&self) @feat(C3SL);
+fn float[<3>]        RayQuery.candidate_object_ray_direction(&self) @feat(C3SL);
+fn RayQueryCommitted RayQuery.committed_type(&self) @feat(C3SL);
+fn float             RayQuery.committed_t(&self) @feat(C3SL);
+fn uint              RayQuery.committed_instance_custom_index(&self) @feat(C3SL);
+fn uint              RayQuery.committed_instance_id(&self) @feat(C3SL);
+fn uint              RayQuery.committed_instance_sbt_offset(&self) @feat(C3SL);
+fn uint              RayQuery.committed_geometry_index(&self) @feat(C3SL);
+fn uint              RayQuery.committed_primitive_index(&self) @feat(C3SL);
+fn float[<2>]        RayQuery.committed_barycentrics(&self) @feat(C3SL);
+fn bool              RayQuery.committed_front_face(&self) @feat(C3SL);
+fn float[<3>]        RayQuery.committed_object_ray_origin(&self) @feat(C3SL);
+fn float[<3>]        RayQuery.committed_object_ray_direction(&self) @feat(C3SL);

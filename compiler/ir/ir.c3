@@ -23,8 +23,9 @@ const ItemId NO_ITEM = (ItemId)0;
    BARRIER: a = 1 for `workgroup_barrier`, 0 for `memory_barrier`; b = the BarrierMemory bits.
    MESH_OUTPUTS: a, b = the vertex and the primitive count. EMIT_MESH_TASKS: a, b, c = the group counts; it
    ends the invocation.
-   SLOT_POINTER: a = slot; the type is the type of the slot. Only an argument of a CALL uses it: it passes
-   the slot to a parameter with `by_pointer`.
+   SLOT_POINTER: a = slot; the type is the type of the slot. An argument of a CALL uses it to pass the slot to
+   a parameter with `by_pointer`, and RAY_QUERY_METHOD uses it for the ray query.
+   RAY_QUERY_METHOD: a = RayQueryMethod; args = a SLOT_POINTER of the ray query, then the arguments.
    Binary operations: a, b. Comparisons: a, b; the type is bool. NEG, BIT_NOT, NOT, CONVERT, SPLAT: a.
    EXTRACT: a = composite, b = constant index. EXTRACT_DYNAMIC: a = vector, b = index value.
    SHUFFLE: a, b = vectors; args = component numbers, as in OpVectorShuffle. CONSTRUCT: args = parts.
@@ -51,6 +52,7 @@ enum Op {
     SUBGROUP,
     RESOURCE,
     RESOURCE_METHOD,
+    RAY_QUERY_METHOD,
     MATH,
     SLOT_POINTER,
     ADD,

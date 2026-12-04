@@ -231,6 +231,24 @@ fn void test_graphics_entry_errors() @test {
         "reaches 'discard'", "compute(");
 }
 
+fn void test_ray_query_errors() @test {
+    expect_check_error(
+        "fn void f(RayQuery query) {}", "a ray query parameter is a local pointer", "query)");
+    expect_check_error(
+        "fn void f() { RayQuery a; RayQuery b = a; }", "a ray query can only call one of its methods", "a; }");
+    expect_check_error(
+        "struct Holder { RayQuery query; }\nfn void f() { Holder holder; }", "'Holder' holds a ray query",
+        "holder;");
+    expect_check_error("fn void f() { RayQuery[2] queries; }", "holds a ray query", "queries;");
+    expect_check_error("tlocal RayQuery shared_query;", "holds a ray query", "shared_query");
+    expect_check_error("fn RayQuery f() { RayQuery query; return query; }", "holds a ray query", "f()");
+    expect_check_error(
+        "fn void f() { RayQuery query; query.trace(); }", "'RayQuery' has no method 'trace'", "trace");
+    expect_check_error(
+        "fn void f() { RayQuery query; query.generate_intersection(1); query.proceed(true); }", "too many arguments",
+        "true");
+}
+
 fn void test_mesh_errors() @test {
     const String VERT = "struct Vert { float[<4>] p @Position; }\n";
     const String MESH = "fn void m(Vert[] v @MeshVertices) @Mesh @LocalSize(1, 1, 1) @MeshLimits(3, 1) {";

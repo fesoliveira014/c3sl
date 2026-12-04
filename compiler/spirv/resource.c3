@@ -7,14 +7,18 @@ struct SampledImageType {
     uint id;
 }
 
-<* The SPIR-V type of a resource type: `OpTypeSampler`, or an `OpTypeImage` with an `Unknown` format. A
-   texture is sampled (1) and an image is a storage image (2). `depth` gives the form that depth comparison
-   needs, as glslang writes it. *>
+<* The SPIR-V type of a resource type: `OpTypeSampler`, `OpTypeAccelerationStructureKHR`, or an `OpTypeImage`
+   with an `Unknown` format. A texture is sampled (1) and an image is a storage image (2). `depth` gives the
+   form that depth comparison needs, as glslang writes it. *>
 fn uint Writer.resource_type(&self, TypeId type, bool depth) {
     TypeInfo info = *self.types.get(type);
     uint id = self.new_id();
     if (info.resource == SAMPLER) {
         emit(&self.globals, OP_TYPE_SAMPLER, { id });
+        return id;
+    }
+    if (info.resource == ACCELERATION_STRUCTURE) {
+        emit(&self.globals, OP_TYPE_ACCELERATION_STRUCTURE_KHR, { id });
         return id;
     }
     uint dim = DIM_2D;
@@ -87,9 +91,11 @@ fn uint Writer.resource_value(&self, Inst* inst) {
         self.add_capability(CAPABILITY_SHADER_NON_UNIFORM);
         ResourceKind kind = self.types.get(inst.type).resource;
         bool storage = kind == IMAGE_2D || kind == IMAGE_3D;
-        self.add_capability(
-            storage ? CAPABILITY_STORAGE_IMAGE_ARRAY_NON_UNIFORM_INDEXING
-                    : CAPABILITY_SAMPLED_IMAGE_ARRAY_NON_UNIFORM_INDEXING);
+        if (kind != ACCELERATION_STRUCTURE) {
+            self.add_capability(
+                storage ? CAPABILITY_STORAGE_IMAGE_ARRAY_NON_UNIFORM_INDEXING
+                        : CAPABILITY_SAMPLED_IMAGE_ARRAY_NON_UNIFORM_INDEXING);
+        }
     }
     return value;
 }

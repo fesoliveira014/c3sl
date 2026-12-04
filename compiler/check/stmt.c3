@@ -118,12 +118,16 @@ struct ScopeEntry {
 
 <* The function body that the checker is in. `calls` collects the functions that it calls. `pointer_allowed`
    is set just before an expression is checked in a place where a local pointer is allowed (language,
-   section 4.5); check_expr moves it to `pointer_here` for that one expression. *>
+   section 4.5); check_expr moves it to `pointer_here` for that one expression. `resource_allowed` and
+   `ray_query_allowed` work in the same way for a resource and a ray query (language, sections 9 and
+   8.6). *>
 struct FunctionState {
     bool active;
     bool pointer_allowed;
     bool pointer_here;
     bool resource_allowed;
+    bool ray_query_allowed;
+    bool ray_query_here;
     uint function;
     TypeId result;
     List{ScopeEntry} names;
@@ -189,6 +193,11 @@ fn uint Checker.function_of(&self, uint symbol, TypeId instance) {
     info.params_count = (uint)self.params.len() - info.params_start;
     foreach (&param : self.params.array_view()[info.params_start:info.params_count]) {
         if (info.is_builtin && param.type != POISON_TYPE && self.holds_resource(param.type)) continue;
+        if (param.type != POISON_TYPE && self.types.kind(param.type) == RAY_QUERY) {
+            self.error(param.span, "a ray query parameter is a local pointer, as in 'RayQuery* query'");
+            param.type = POISON_TYPE;
+            continue;
+        }
         if (param.type != POISON_TYPE && !self.check_pointer_use(param.type, param.span, true)) {
             param.type = POISON_TYPE;
         }
@@ -564,6 +573,7 @@ fn void Checker.check_return(&self, Context context, Stmt stmt, SourceSpan span)
         return;
     }
     self.current.pointer_allowed = result == POISON_TYPE;
+    self.current.ray_query_allowed = result == POISON_TYPE;
     self.check_expr(context, stmt.a, result);
     self.convert(context, stmt.a, result);
 }

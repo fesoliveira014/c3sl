@@ -111,6 +111,31 @@ fn void mesh(Load load @TaskPayload, Vert[] v @MeshVertices, uint[<2>][] lines @
     assert(find_instruction(task, spirv::OP_EMIT_MESH_TASKS_EXT).len == 4, "the payload is not an operand");
 }
 
+fn void test_ray_query_spirv() @test {
+    const String TEXT = `
+AccelerationStructure[] tlas_heap @Binding(0, 5);
+fn void start(RayQuery* query, uint index) {
+    query.init(tlas_heap[index], RayFlags.OPAQUE, 0xff, { 0.0f, 0.0f, 0.0f }, 0.0f, { 0.0f, 0.0f, 1.0f }, 9.0f);
+}
+fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(1, 1, 1) {
+    RayQuery query;
+    start(&query, id.x);
+    while (query.proceed()) {
+        if (query.candidate_type() == RayQueryCandidate.AABB) query.generate_intersection(1.0f);
+    }
+    if (query.committed_type() == RayQueryCommitted.NONE) return;
+    push.root.load().output[id.x] = query.committed_t();
+}`;
+    uint[] words = spirv_text(TEXT, "compute");
+    assert(count_instructions(words, spirv::OP_EXTENSION) == 1);
+    assert(count_instructions(words, spirv::OP_TYPE_RAY_QUERY_KHR) == 1);
+    assert(count_instructions(words, spirv::OP_TYPE_ACCELERATION_STRUCTURE_KHR) == 1);
+    assert(count_instructions(words, spirv::OP_RAY_QUERY_INITIALIZE_KHR) == 1);
+    assert(count_instructions(words, spirv::OP_RAY_QUERY_GET_INTERSECTION_TYPE_KHR) == 2);
+    uint[] t = find_instruction(words, spirv::OP_RAY_QUERY_GET_INTERSECTION_T_KHR);
+    assert(t.len == 4, "OpRayQueryGetIntersectionTKHR has %d operands, not 4", t.len);
+}
+
 fn void test_doubler_spirv() @test {
     Compilation compilation = c3slc::create_compilation(mem);
     defer c3slc::destroy_compilation(&compilation);

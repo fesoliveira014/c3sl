@@ -420,6 +420,7 @@ fn void Lowerer.lower_local(&self, StmtId id, Stmt stmt) {
             self.pointers.set((sz)slot, target);
             continue;
         }
+        if (self.types.kind(type) == RAY_QUERY) continue;
         ValueId value = i == 0 && stmt.a != syntax::NO_EXPR ? self.lower_expr(stmt.a) : self.zero(type);
         self.store_slot(slot, value);
     }
@@ -722,6 +723,8 @@ fn ValueId Lowerer.lower_call(&self, ExprId id, Expr expr, ExprFacts facts) {
             return NO_VALUE;
         case RESOURCE_METHOD:
             return self.lower_resource_method(expr, facts);
+        case RAY_QUERY_METHOD:
+            return self.lower_ray_query_method(expr, facts);
         case MATH:
             return self.lower_math(expr, facts);
         case DERIVATIVE:
@@ -1312,6 +1315,28 @@ fn ValueId Lowerer.lower_resource_method(&self, Expr expr, ExprFacts facts) {
         values.set(param + 1, (uint)self.lower_expr(value));
     }
     return self.emit({ .op = RESOURCE_METHOD, .type = facts.type, .a = facts.index }, values.array_view());
+}
+
+<* A method of a ray query. The receiver is a `RayQuery` slot, or the target of a pointer to one. The
+   checker allows a ray query only as a whole slot, so its place has no path. *>
+fn ValueId Lowerer.lower_ray_query_method(&self, Expr expr, ExprFacts facts) {
+    SyntaxTree* tree = self.tree();
+    FunctionInfo method = self.checker.functions[facts.function];
+    Place query = self.receiver_place(tree.expr(expr.a).a);
+    assert(query.kind == SLOT && query.path_count == 0, "the checker accepted a ray query that is not a slot");
+    TypeId query_type = self.current().slots[(sz)query.slot].type;
+    List{uint} values;
+    values.tinit();
+    values.push((uint)self.emit({ .op = SLOT_POINTER, .type = query_type, .a = (uint)query.slot }));
+    for (uint i = 1; i < method.params_count; i++) values.push((uint)NO_VALUE);
+    foreach (position, arg : tree.ids(expr.list)) {
+        Expr item = *tree.expr((ExprId)arg);
+        sz param = item.kind == NAMED_ARG ? (sz)self.facts((ExprId)arg).index : (sz)position;
+        ExprId value = item.kind == NAMED_ARG ? item.a : (ExprId)arg;
+        values.set(param + 1, (uint)self.lower_expr(value));
+    }
+    ValueId result = self.emit({ .op = RAY_QUERY_METHOD, .type = facts.type, .a = facts.index }, values.array_view());
+    return facts.type == check::VOID_TYPE ? NO_VALUE : result;
 }
 
 // --- Math functions ---

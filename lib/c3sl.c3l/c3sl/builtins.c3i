@@ -15,6 +15,17 @@ constdef RayFlags : uint {
     CULL_NO_OPAQUE              = 0x80,
 }
 
+constdef RayQueryCandidate : uint {
+    TRIANGLE = 0,
+    AABB     = 1,
+}
+
+constdef RayQueryCommitted : uint {
+    NONE      = 0,
+    TRIANGLE  = 1,
+    GENERATED = 2,
+}
+
 constdef BarrierMemory : uint {
     BUFFER    = 0x40,
     WORKGROUP = 0x100,

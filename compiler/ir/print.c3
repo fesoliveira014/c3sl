@@ -226,6 +226,8 @@ fn void? write_inst(Module* program, Function* function, ValueId id, OutStream o
             io::fprintf(out, " %s form %d", SubgroupFunction::from_ordinal(inst.a), inst.b)!;
         case RESOURCE_METHOD:
             io::fprintf(out, " %s", ResourceMethod::from_ordinal(inst.a))!;
+        case RAY_QUERY_METHOD:
+            io::fprintf(out, " %s", RayQueryMethod::from_ordinal(inst.a))!;
         case DERIVATIVE:
             io::fprintf(out, " %s %%%d", inst.b == 0 ? "ddx" : inst.b == 1 ? "ddy" : "fwidth", inst.a)!;
         case GPU_LOAD:

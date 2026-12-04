@@ -1,0 +1,65 @@
+module shader_test::ray_query;
+import c3sl, std::math;
+
+struct RayQueryRoot {
+    uint acceleration_structure;
+    GpuPtr{RayQueryHit} hits;
+}
+
+struct RayQueryHit {
+    uint  hit;
+    uint  instance_custom_index;
+    uint  primitive_index;
+    float distance;
+}
+
+struct RayQueryPush {
+    GpuPtr{RayQueryRoot} root;
+}
+
+AccelerationStructure[] tlas_heap @Binding(0, 5);
+
+fn void start(RayQuery* query, uint acceleration_structure, float[<3>] origin, float[<3>] direction) {
+    query.init(
+        tlas:      tlas_heap[acceleration_structure - 1],
+        flags:     RayFlags.NONE,
+        cull_mask: 0xff,
+        origin:    origin,
+        t_min:     0.0f,
+        direction: direction,
+        t_max:     10.0f,
+    );
+}
+
+fn bool hit_sphere(float[<3>] origin, float[<3>] direction, float* t) {
+    float[<3>] offset = origin - 0.5f;
+    float projected = offset.dot(direction);
+    float discriminant = projected * projected - (offset.dot(offset) - 0.25f * 0.25f);
+    if (discriminant < 0.0f) return false;
+    *t = -projected - math::sqrt(discriminant);
+    return *t >= 0.0f;
+}
+
+fn void probe(RayQueryPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(1, 1, 1) {
+    RayQueryRoot root = push.root.load();
+    float[<3>] origin = { 0.25f + 2.0f * (float)id.x, 0.25f, -1.0f };
+    float[<3>] direction = { 0.0f, 0.0f, 1.0f };
+    RayQuery query;
+    start(&query, root.acceleration_structure, origin, direction);
+    while (query.proceed()) {
+        if (query.candidate_type() == RayQueryCandidate.AABB) {
+            float t;
+            if (hit_sphere(origin, direction, &t)) query.generate_intersection(t);
+        } else if (query.candidate_aabb_opaque()) {
+            query.confirm_intersection();
+        }
+    }
+    RayQueryCommitted committed = query.committed_type();
+    bool hit = committed != RayQueryCommitted.NONE;
+    root.hits[id.x] = {
+        .hit                   = hit ? 1 : 0,
+        .instance_custom_index = hit ? query.committed_instance_custom_index() : 0,
+        .primitive_index       = hit ? query.committed_primitive_index() : 0,
+        .distance              = hit ? query.committed_t() : 0.0f,
+    };
+}

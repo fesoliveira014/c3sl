@@ -20,6 +20,7 @@ enum TypeKind {
     CONSTDEF,
     BITSTRUCT,
     RESOURCE,
+    RAY_QUERY,
     MATRIX,
     GENERIC_ARGS,
 }

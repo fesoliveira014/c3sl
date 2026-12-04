@@ -699,6 +699,13 @@ fn TypeId Checker.make_type(&self, uint index, TypeId generic, TypeId[] args = {
         .is_gpu_ptr = kind == STRUCT && symbol.name == "GpuPtr" && self.is_c3sl_symbol(index),
     });
     if (kind == STRUCT) return type;
+    if (kind == TYPEDEF && symbol.name == "RayQuery" && self.is_c3sl_symbol(index)) {
+        TypeInfo* info = self.types.get(type);
+        info.kind = RAY_QUERY;
+        info.alignment = 1;
+        info.state = DONE;
+        return type;
+    }
     ResourceKind resource = kind == TYPEDEF && self.is_c3sl_symbol(index) ? resource_named(symbol.name) : NONE;
     if (resource != NONE) {
         TypeInfo* info = self.types.get(type);
