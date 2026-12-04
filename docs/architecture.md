@@ -766,7 +766,8 @@ when it has code.
   `spirv-val` on each SPIR-V file. `codegen_bodies.txt` holds the cases that
   exist for code generation, `memory_bodies.txt` the cases for module
   variables, atomic operations, and barriers, `pointer_bodies.txt` the
-  cases for local pointers, and `layout_bodies.txt` the cases for `@Std430`.
+  cases for local pointers, `layout_bodies.txt` the cases for `@Std430`, and
+  `matrix_bodies.txt` the cases for the matrix types.
   The cases are compute bodies, so a vertex or fragment feature has its test
   shader in `test/shaders`, such as `quad.c3sl`.
 - **Shared memory.** A test shader with a workgroup variable, an atomic
@@ -788,13 +789,14 @@ The published `gpu.c3l` takes the migration (section 10) when c3sl has
 parity with the current `.abi` schema. Before that, a local branch of
 `gpu.c3l` takes each change when a phase needs it (section 10.1).
 
-Phase 2 has these steps. Each step ends with a commit.
+Phase 2 has these steps. Each step ends with a commit. All steps are done,
+so phase 2 is done.
 
 | Step | Content | State |
 |---|---|---|
 | 1 | Vertex and fragment entry points: built-in values, `@Location` values, interface structs, interpolation, `discard()`, the derivatives, several entry points in one file. | Done |
 | 2 | Resources: `@Binding` variables, the texture and sampler types and their methods, resource arrays with non-uniform indexing. | Done |
-| 3 | The matrix types and the `std::math` subset that the test shaders use. | Done. `test/shaders/transform.c3sl` uses each matrix operation, and `test/data/conformance/matrix_bodies.txt` checks the rules against `c3c`. |
+| 3 | The matrix types and the `std::math` subset that the test shaders use. | Done. `test/shaders/transform.c3sl` uses each matrix operation, and `test/data/conformance/matrix_bodies.txt` checks the rules against `c3c`. On the migration branch, `root_matrix_array.c3sl` multiplies a `Matrix4f` from a root struct on the GPU, and its test passes. |
 | 4 | The `gpu::shader` module on the migration branch: the graphics push header and the heap helpers. | Done: `gpu/shader/heap.c3sl`. `spirv-val` accepts each function, and the file passes the C3 type checker. |
 | 5 | The `gpu.c3l` graphics test shaders in c3sl on the migration branch, run on the GPU. | Done: 11 c3sl files with 14 entry points replace their GLSL. The `vk_core`, `vk_unified_layouts`, and `vk_optional_generated_work` tests pass, except one test that uses no shader and also fails without the change. |
 
