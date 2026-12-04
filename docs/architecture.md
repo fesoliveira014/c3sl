@@ -728,6 +728,18 @@ done.
 | 7 | Subgroup operations, and the subgroup groups that each entry point needs, in the binding. `particles.c3sl` needs them. | Done |
 | 8 | Source line information in the SPIR-V. | Done |
 
+Phase 4 has these steps. Each step ends with a commit. The exit condition
+is the one in section 13: the `gpu.c3l` mesh and ray tests run from c3sl on
+the migration branch. The test machine has an NVIDIA GeForce RTX 4090, which
+has `VK_EXT_mesh_shader`, `VK_KHR_ray_query`, and
+`VK_KHR_ray_tracing_pipeline` (`vulkaninfo`, 2026-12-04).
+
+| Step | Content | State |
+|---|---|---|
+| 1 | Task and mesh stages: `@Task`, `@Mesh`, `@MeshLimits`, the output slices, `set_mesh_outputs`, `emit_mesh_tasks`, and the task payload. `meshlet.mesh`, `simple.task`, and `mesh_args.comp` of `gpu.c3l` become c3sl, and `test_vk_mesh_draw` runs them. | Open |
+| 2 | Ray queries: the `RayQuery` type and its methods, and the acceleration structure heap in `gpu::shader`. `ray_query_triangle`, `ray_query_aabb`, `ray_query_include`, and the three `bad_ray_query_*` shaders become c3sl. | Open |
+| 3 | The six ray tracing stages: their built-in values, the payload, the hit attribute, the callable data, `trace_ray`, `report_hit`, `ignore_intersection`, `terminate_ray`, and `execute_callable`. `ray_stage.*`, `ray_bad_root.rgen`, the `ray_trace_functional*` shaders, and `ray_trace_indirect.comp` become c3sl. | Open |
+
 `gpu.c3l` takes the migration when c3sl has parity with the current `.abi`
 schema. Parity means that each declaration form of the schema (`const`,
 `type Name : scalar`, `struct`, `root`, `push`, `push compute`,
