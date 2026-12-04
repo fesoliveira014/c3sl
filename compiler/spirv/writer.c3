@@ -76,6 +76,7 @@ struct Writer {
     List{uint} mesh_members;
     bool mesh_shading;
     bool ray_query;
+    bool ray_tracing;
     List{PushMember} push_members;
     ir::Function* function;
     List{uint} values;
@@ -111,6 +112,7 @@ fn uint[] write_entry_point(ir::Module* program, uint entry, SourceMap* sources 
     writer.entry = entry;
     Stage stage = program.functions[(sz)entry].stage;
     if (stage == TASK || stage == MESH) writer.use_mesh_shading();
+    if (check::is_ray_tracing(stage)) writer.use_ray_tracing();
     writer.declare_io(program.functions.get_ref((sz)entry));
     foreach (index : order) writer.function_ids.set(index, writer.new_id());
     foreach (index : order) writer.write_function(index, index == entry);
@@ -811,6 +813,8 @@ fn void Writer.write_inst(&self, ValueId id) {
             result = self.resource_method(&inst, args);
         case RAY_QUERY_METHOD:
             result = self.ray_query_method(&inst, args);
+        case RAY_FUNCTION:
+            result = self.ray_function(&inst, args);
         case MATH:
             result = self.math(&inst, args);
         case SUBGROUP:
@@ -965,6 +969,11 @@ fn uint global_storage(GlobalKind kind) {
     switch (kind) {
         case TLOCAL: return STORAGE_CLASS_PRIVATE;
         case TASK_PAYLOAD: return STORAGE_CLASS_TASK_PAYLOAD_WORKGROUP_EXT;
+        case RAY_PAYLOAD: return STORAGE_CLASS_RAY_PAYLOAD_KHR;
+        case INCOMING_RAY_PAYLOAD: return STORAGE_CLASS_INCOMING_RAY_PAYLOAD_KHR;
+        case HIT_ATTRIBUTE: return STORAGE_CLASS_HIT_ATTRIBUTE_KHR;
+        case CALLABLE_DATA: return STORAGE_CLASS_CALLABLE_DATA_KHR;
+        case INCOMING_CALLABLE_DATA: return STORAGE_CLASS_INCOMING_CALLABLE_DATA_KHR;
         default: return STORAGE_CLASS_WORKGROUP;
     }
 }
@@ -1362,6 +1371,19 @@ fn uint builtin_decoration(BuiltinValue value, Stage stage) {
         case SUBGROUP_INVOCATION_ID: return BUILT_IN_SUBGROUP_LOCAL_INVOCATION_ID;
         case SUBGROUP_ID: return BUILT_IN_SUBGROUP_ID;
         case NUM_SUBGROUPS: return BUILT_IN_NUM_SUBGROUPS;
+        case LAUNCH_ID: return BUILT_IN_LAUNCH_ID_KHR;
+        case LAUNCH_SIZE: return BUILT_IN_LAUNCH_SIZE_KHR;
+        case WORLD_RAY_ORIGIN: return BUILT_IN_WORLD_RAY_ORIGIN_KHR;
+        case WORLD_RAY_DIRECTION: return BUILT_IN_WORLD_RAY_DIRECTION_KHR;
+        case OBJECT_RAY_ORIGIN: return BUILT_IN_OBJECT_RAY_ORIGIN_KHR;
+        case OBJECT_RAY_DIRECTION: return BUILT_IN_OBJECT_RAY_DIRECTION_KHR;
+        case RAY_TMIN: return BUILT_IN_RAY_TMIN_KHR;
+        case RAY_TMAX: return BUILT_IN_RAY_TMAX_KHR;
+        case INSTANCE_CUSTOM_INDEX: return BUILT_IN_INSTANCE_CUSTOM_INDEX_KHR;
+        case INSTANCE_ID: return BUILT_IN_INSTANCE_ID;
+        case HIT_KIND: return BUILT_IN_HIT_KIND_KHR;
+        case INCOMING_RAY_FLAGS: return BUILT_IN_INCOMING_RAY_FLAGS_KHR;
+        case RAY_GEOMETRY_INDEX: return BUILT_IN_RAY_GEOMETRY_INDEX_KHR;
         case NONE: unreachable("not a built-in value");
     }
 }
@@ -1526,6 +1548,9 @@ fn uint[] Writer.assemble(&self, uint entry) {
     foreach (capability : self.capabilities) emit(&words, OP_CAPABILITY, { capability });
     if (self.mesh_shading) emit_with_string(section: &words, op: OP_EXTENSION, before: {}, text: "SPV_EXT_mesh_shader");
     if (self.ray_query) emit_with_string(section: &words, op: OP_EXTENSION, before: {}, text: "SPV_KHR_ray_query");
+    if (self.ray_tracing) {
+        emit_with_string(section: &words, op: OP_EXTENSION, before: {}, text: "SPV_KHR_ray_tracing");
+    }
     if (self.glsl_std != 0) {
         emit_with_string(section: &words, op: OP_EXT_INST_IMPORT, before: { self.glsl_std }, text: "GLSL.std.450");
     }
@@ -1536,6 +1561,7 @@ fn uint[] Writer.assemble(&self, uint entry) {
     if (f.stage == FRAGMENT) model = EXECUTION_MODEL_FRAGMENT;
     if (f.stage == TASK) model = EXECUTION_MODEL_TASK_EXT;
     if (f.stage == MESH) model = EXECUTION_MODEL_MESH_EXT;
+    if (check::is_ray_tracing(f.stage)) model = ray_tracing_model(f.stage);
     emit_with_string(
         section: &words,
         op:      OP_ENTRY_POINT,

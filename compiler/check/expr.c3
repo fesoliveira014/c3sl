@@ -27,6 +27,7 @@ enum Operation {
     DERIVATIVE,
     RESOURCE_METHOD,
     RAY_QUERY_METHOD,
+    RAY_FUNCTION,
     MATH,
     SUBGROUP,
     MESH_OUTPUTS,
@@ -340,7 +341,10 @@ fn TypeId Checker.check_name(&self, Context context, ExprId id, Expr expr, TypeI
             facts.ref = LOCAL;
             facts.index = local;
             facts.assignable = !info.is_const && self.types.kind(info.type) != POINTER;
-            if (info.global != 0) facts.assignable = self.globals[(sz)info.global - 1].kind == MESH_OUTPUT;
+            if (info.global != 0) {
+                GlobalKind kind = self.globals[(sz)info.global - 1].kind;
+                facts.assignable = kind == MESH_OUTPUT || kind == RAY_PAYLOAD || kind == CALLABLE_DATA;
+            }
             facts.constant = info.constant;
             return info.type;
         }
@@ -849,6 +853,9 @@ fn bool Checker.require_assignable(&self, Context context, ExprId id) {
     uint global = root_facts.ref == LOCAL ? self.locals[root_facts.index].global : 0;
     if (global != 0 && self.globals[(sz)global - 1].kind == TASK_PAYLOAD) {
         self.error(span, "a mesh shader cannot change the task payload '%s'", self.locals[root_facts.index].name);
+    } else if (global != 0 && self.globals[(sz)global - 1].kind == HIT_ATTRIBUTE) {
+        self.error(
+            span, "only an intersection shader can change the hit attribute '%s'", self.locals[root_facts.index].name);
     } else if (facts.ref == LOCAL && self.types.kind(facts.type) == POINTER) {
         self.error(span, "the local pointer '%s' cannot get another target", self.locals[facts.index].name);
     } else if (facts.ref == LOCAL) {
@@ -1892,6 +1899,17 @@ fn TypeId Checker.check_function_call(
         self.note_stage_use(mesh ? StageUse.MESH_ONLY : StageUse.TASK_ONLY, name);
         return VOID_TYPE;
     }
+    RayFunction ray_function;
+    if (info.is_builtin && ray_function_named(name, &ray_function)) {
+        return self.check_ray_function(
+            context:  context,
+            id:       id,
+            function: function,
+            kind:     ray_function,
+            args:     args,
+            span:     span,
+        );
+    }
     if (info.is_builtin && name == "discard") {
         if (args.len != 0) {
             self.error(span, "'discard' takes no arguments");
@@ -2192,7 +2210,14 @@ fn bool Checker.check_args(&self, Context context, ExprId call, uint function, u
         self.current.pointer_allowed = self.types.kind(params[param].type) == POINTER;
         self.current.resource_allowed = self.types.kind(params[param].type) == RESOURCE;
         TypeId type = self.check_expr(context, value, params[param].type);
-        if (type == POISON_TYPE || !self.convert(context, value, params[param].type)) ok = false;
+        // A `void*` parameter of a built-in function takes any local pointer (language, section 8.5).
+        bool any_pointer = info.is_builtin && params[param].type == self.types.pointer(VOID_TYPE) &&
+            self.types.kind(type) == POINTER;
+        if (any_pointer) {
+            self.facts(context.file, value).target = type;
+        } else if (type == POISON_TYPE || !self.convert(context, value, params[param].type)) {
+            ok = false;
+        }
         if (item.kind == NAMED_ARG) {
             ExprFacts* facts = self.facts(context.file, (ExprId)arg);
             facts.type = type;

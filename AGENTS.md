@@ -22,11 +22,11 @@ the `gpu.c3l` graphics test shaders and its matrix root test run from c3sl
 on the migration branch. Phase 3, the language breadth, is done: methods,
 generic functions, `switch`, `foreach`, `defer`, the compile-time forms,
 shared `.c3` functions, the `std::math` subset, subgroup operations, and
-source lines (`-g`). Phase 4, the mesh and ray tracing stages, is in
-progress: the task and mesh stages are done, and the `gpu.c3l` mesh tests
-run from c3sl on the migration branch. Ray queries are done too, and the
-`gpu.c3l` ray query tests run from c3sl. The six ray tracing stages are next
-(architecture, section 10.1).
+source lines (`-g`). Phase 4, the mesh and ray tracing stages, is done:
+the task and mesh stages, ray queries, and the six ray tracing stages. The
+`gpu.c3l` mesh, ray query, and ray tracing tests run from c3sl on the
+migration branch (architecture, section 10.1). Phase 5, the run-time
+compile, is next.
 These documents are the source of truth:
 
 - [docs/architecture.md](docs/architecture.md): the parts of the system, the

@@ -48,11 +48,25 @@ fn BuiltinValue builtin_named(String name) {
         case name == "subgroup_invocation_id": return SUBGROUP_INVOCATION_ID;
         case name == "subgroup_id": return SUBGROUP_ID;
         case name == "num_subgroups": return NUM_SUBGROUPS;
+        case name == "launch_id": return LAUNCH_ID;
+        case name == "launch_size": return LAUNCH_SIZE;
+        case name == "world_ray_origin": return WORLD_RAY_ORIGIN;
+        case name == "world_ray_direction": return WORLD_RAY_DIRECTION;
+        case name == "object_ray_origin": return OBJECT_RAY_ORIGIN;
+        case name == "object_ray_direction": return OBJECT_RAY_DIRECTION;
+        case name == "ray_tmin": return RAY_TMIN;
+        case name == "ray_tmax": return RAY_TMAX;
+        case name == "instance_custom_index": return INSTANCE_CUSTOM_INDEX;
+        case name == "instance_id": return INSTANCE_ID;
+        case name == "hit_kind": return HIT_KIND;
+        case name == "incoming_ray_flags": return INCOMING_RAY_FLAGS;
+        case name == "ray_geometry_index": return RAY_GEOMETRY_INDEX;
         default: return NONE;
     }
 }
 
-<* True when the stage `stage` can read (`output` false) or write (`output` true) the built-in value. *>
+<* True when the stage `stage` can read (`output` false) or write (`output` true) the built-in value. The
+   rules of the ray tracing values are the ones that `spirv-val` applies (language, section 8.5). *>
 fn bool builtin_allowed(BuiltinValue value, Stage stage, bool output) {
     switch (value) {
         case GLOBAL_INVOCATION_ID:
@@ -74,7 +88,7 @@ fn bool builtin_allowed(BuiltinValue value, Stage stage, bool output) {
         case SAMPLE_INDEX:
             return stage == FRAGMENT && !output;
         case PRIMITIVE_ID:
-            return (stage == FRAGMENT && !output) || (stage == MESH && output);
+            return (stage == FRAGMENT && !output) || (stage == MESH && output) || (is_hit_stage(stage) && !output);
         case CULL_PRIMITIVE:
         case PRIMITIVE_POINT_INDICES:
         case PRIMITIVE_LINE_INDICES:
@@ -90,6 +104,23 @@ fn bool builtin_allowed(BuiltinValue value, Stage stage, bool output) {
         case SUBGROUP_ID:
         case NUM_SUBGROUPS:
             return has_workgroups(stage) && !output;
+        case LAUNCH_ID:
+        case LAUNCH_SIZE:
+            return is_ray_tracing(stage) && !output;
+        case WORLD_RAY_ORIGIN:
+        case WORLD_RAY_DIRECTION:
+        case RAY_TMIN:
+        case RAY_TMAX:
+        case INCOMING_RAY_FLAGS:
+            return (is_hit_stage(stage) || stage == MISS) && !output;
+        case OBJECT_RAY_ORIGIN:
+        case OBJECT_RAY_DIRECTION:
+        case INSTANCE_CUSTOM_INDEX:
+        case INSTANCE_ID:
+        case RAY_GEOMETRY_INDEX:
+            return is_hit_stage(stage) && !output;
+        case HIT_KIND:
+            return (stage == ANY_HIT || stage == CLOSEST_HIT) && !output;
         case NONE:
             return false;
     }
@@ -97,6 +128,12 @@ fn bool builtin_allowed(BuiltinValue value, Stage stage, bool output) {
 
 <* True for the stages that run in workgroups: compute, task, and mesh. *>
 fn bool has_workgroups(Stage stage) => stage == COMPUTE || stage == TASK || stage == MESH;
+
+<* True for the six ray tracing stages (language, section 8.5). *>
+fn bool is_ray_tracing(Stage stage) => stage.ordinal >= Stage.RAY_GENERATION.ordinal;
+
+<* True for the stages that run for one intersection: intersection, any hit, and closest hit. *>
+fn bool is_hit_stage(Stage stage) => stage == INTERSECTION || stage == ANY_HIT || stage == CLOSEST_HIT;
 
 <* True when `type` is the type of the built-in value. `@ClipDistance` takes an array of `float` of any
    length. *>
@@ -106,11 +143,20 @@ fn bool Checker.builtin_type_ok(&self, BuiltinValue value, TypeId type) {
         case LOCAL_INVOCATION_ID:
         case WORK_GROUP_ID:
         case NUM_WORK_GROUPS:
+        case LAUNCH_ID:
+        case LAUNCH_SIZE:
             return type == self.types.vector(UINT_TYPE, 3);
         case POSITION:
             return type == self.types.vector(FLOAT_TYPE, 4);
+        case WORLD_RAY_ORIGIN:
+        case WORLD_RAY_DIRECTION:
+        case OBJECT_RAY_ORIGIN:
+        case OBJECT_RAY_DIRECTION:
+            return type == self.types.vector(FLOAT_TYPE, 3);
         case POINT_SIZE:
         case FRAG_DEPTH:
+        case RAY_TMIN:
+        case RAY_TMAX:
             return type == FLOAT_TYPE;
         case CLIP_DISTANCE:
             TypeInfo info = *self.types.get(type);
@@ -135,10 +181,19 @@ fn String Checker.builtin_type_text(&self, BuiltinValue value) {
         case LOCAL_INVOCATION_ID:
         case WORK_GROUP_ID:
         case NUM_WORK_GROUPS:
+        case LAUNCH_ID:
+        case LAUNCH_SIZE:
             return "uint[<3>]";
         case POSITION: return "float[<4>]";
+        case WORLD_RAY_ORIGIN:
+        case WORLD_RAY_DIRECTION:
+        case OBJECT_RAY_ORIGIN:
+        case OBJECT_RAY_DIRECTION:
+            return "float[<3>]";
         case POINT_SIZE:
         case FRAG_DEPTH:
+        case RAY_TMIN:
+        case RAY_TMAX:
             return "float";
         case CLIP_DISTANCE: return "an array of 'float'";
         case FRONT_FACING:
@@ -149,13 +204,20 @@ fn String Checker.builtin_type_text(&self, BuiltinValue value) {
     }
 }
 
+<* The name of a stage with its article, as in "a vertex" or "an intersection". *>
 fn String stage_name(Stage stage) {
     switch (stage) {
-        case VERTEX: return "vertex";
-        case FRAGMENT: return "fragment";
-        case COMPUTE: return "compute";
-        case TASK: return "task";
-        case MESH: return "mesh";
+        case VERTEX: return "a vertex";
+        case FRAGMENT: return "a fragment";
+        case COMPUTE: return "a compute";
+        case TASK: return "a task";
+        case MESH: return "a mesh";
+        case RAY_GENERATION: return "a ray generation";
+        case MISS: return "a miss";
+        case CLOSEST_HIT: return "a closest hit";
+        case ANY_HIT: return "an any hit";
+        case INTERSECTION: return "an intersection";
+        case CALLABLE: return "a callable";
         default: return "this";
     }
 }
@@ -171,10 +233,13 @@ fn void Checker.check_entry_point(&self, uint function) {
     if (has_workgroups(info.stage)) {
         self.read_local_size(function, local_size, name_span);
         if (info.result != VOID_TYPE && info.result != POISON_TYPE) {
-            self.error(name_span, "a %s entry point returns 'void'", stage_name(info.stage));
+            self.error(name_span, "%s entry point returns 'void'", stage_name(info.stage));
         }
     } else if (local_size) {
         self.error(local_size.span, "'@LocalSize' is only for compute, task, and mesh entry points");
+    }
+    if (is_ray_tracing(info.stage) && info.result != VOID_TYPE && info.result != POISON_TYPE) {
+        self.error(name_span, "%s entry point returns 'void'", stage_name(info.stage));
     }
     Tag* limits = self.find_tag(info.attributes, "c3sl.mesh_limits");
     if (info.stage == MESH) {
@@ -223,7 +288,8 @@ fn void Checker.check_entry_point(&self, uint function) {
             self.params.get_ref((sz)(info.params_start + i)).builtin = self.io_vars[before].builtin;
         }
     }
-    if (info.result != VOID_TYPE && info.result != POISON_TYPE && !has_workgroups(info.stage)) {
+    if (info.result != VOID_TYPE && info.result != POISON_TYPE && !has_workgroups(info.stage) &&
+        !is_ray_tracing(info.stage)) {
         IoVar io = {
             .name   = "result",
             .type   = info.result,
@@ -240,7 +306,7 @@ fn void Checker.check_entry_point(&self, uint function) {
 fn void Checker.read_local_size(&self, uint function, Tag* local_size, SourceSpan name_span) {
     if (!local_size) {
         Stage stage = self.functions[function].stage;
-        self.error(name_span, "a %s entry point needs '@LocalSize(x, y, z)'", stage_name(stage));
+        self.error(name_span, "%s entry point needs '@LocalSize(x, y, z)'", stage_name(stage));
         return;
     }
     for (uint axis = 0; axis < 3; axis++) {
@@ -307,7 +373,7 @@ fn void Checker.add_stage_param(&self, uint function, uint index, Tag* tag) {
     bool vertices = tag.value.text == "mesh_vertices";
     bool primitives = tag.value.text == "mesh_primitives";
     if (!vertices && !primitives && tag.value.text != "mesh_triangles") {
-        self.error(param.span, "'%s' is only for ray tracing entry points", attribute);
+        self.add_ray_data(function, param, tag.value.text);
         return;
     }
     if (info.stage != MESH) {
@@ -480,6 +546,62 @@ fn void Checker.add_task_payload(&self, uint function, ParamInfo* param) {
     param.global = (uint)self.globals.len();
 }
 
+<* The data parameter of a ray tracing entry point (language, section 8.5): the incoming payload of a miss,
+   closest hit, or any hit shader, the hit attribute of an intersection, any hit, or closest hit shader, or
+   the incoming callable data of a callable shader. An intersection shader writes the hit attribute through a
+   pointer, and the other stages read it as a value. The payload and the callable data are pointers. *>
+fn void Checker.add_ray_data(&self, uint function, ParamInfo* param, String kind) {
+    Stage stage = self.functions[function].stage;
+    String attribute = stage_io_attribute(kind);
+    GlobalKind global_kind;
+    bool by_pointer = true;
+    switch {
+        case kind == "ray_payload":
+            if (stage != MISS && stage != CLOSEST_HIT && stage != ANY_HIT) {
+                self.error(param.span, "'@RayPayload' is only for miss, closest hit, and any hit entry points");
+                return;
+            }
+            global_kind = INCOMING_RAY_PAYLOAD;
+        case kind == "hit_attribute":
+            if (!is_hit_stage(stage)) {
+                self.error(
+                    param.span, "'@HitAttribute' is only for intersection, any hit, and closest hit entry points");
+                return;
+            }
+            global_kind = HIT_ATTRIBUTE;
+            by_pointer = stage == INTERSECTION;
+        default:
+            if (stage != CALLABLE) {
+                self.error(param.span, "'@CallableData' is only for callable entry points");
+                return;
+            }
+            global_kind = INCOMING_CALLABLE_DATA;
+    }
+    bool pointer = self.types.kind(param.type) == POINTER;
+    if (by_pointer && !pointer) {
+        self.error(
+            param.span, "%s entry point takes '%s' through a pointer, such as 'Data* %s'", stage_name(stage),
+            attribute, param.name);
+        return;
+    }
+    if (!by_pointer && pointer) {
+        self.error(
+            param.span, "%s entry point reads the hit attribute as a value, such as 'Data %s'", stage_name(stage),
+            param.name);
+        return;
+    }
+    TypeId data = pointer ? self.types.get(param.type).element : param.type;
+    if (data == VOID_TYPE || !self.complete(data) || !self.check_pointer_use(data, param.span, false)) return;
+    self.globals.push({
+        .symbol = self.functions[function].symbol,
+        .name   = param.name,
+        .type   = data,
+        .kind   = global_kind,
+    });
+    param.role = RAY_DATA;
+    param.global = (uint)self.globals.len();
+}
+
 <* Add the interface variables of one parameter or of the result. A struct without an interface attribute
    gives one variable for each member. A result without one is the main output: the position of a vertex
    shader, or color target 0 of a fragment shader. *>
@@ -573,7 +695,7 @@ fn void Checker.add_builtin(&self, uint function, IoVar io, String text) {
     }
     if (!builtin_allowed(io.builtin, stage, io.output)) {
         self.error(
-            io.span, "a %s entry point cannot %s the built-in value '%s'", stage_name(stage),
+            io.span, "%s entry point cannot %s the built-in value '%s'", stage_name(stage),
             io.output ? "write" : "read", text);
         return;
     }
@@ -600,10 +722,11 @@ fn void Checker.add_builtin(&self, uint function, IoVar io, String text) {
    fragment shader must be `@Flat`. Interpolation applies to a vertex output or a fragment input. *>
 fn void Checker.add_location(&self, uint function, IoVar io) {
     Stage stage = self.functions[function].stage;
-    if (has_workgroups(stage)) {
-        self.error(
-            io.span, "a %s entry point has no '@Location' values%s", stage_name(stage),
-            stage == MESH ? "; its outputs are in the slices with '@MeshVertices' and '@MeshPrimitives'" : "");
+    if (has_workgroups(stage) || is_ray_tracing(stage)) {
+        String hint = "";
+        if (stage == MESH) hint = "; its outputs are in the slices with '@MeshVertices' and '@MeshPrimitives'";
+        if (is_ray_tracing(stage)) hint = "; its data has '@RayPayload', '@HitAttribute', or '@CallableData'";
+        self.error(io.span, "%s entry point has no '@Location' values%s", stage_name(stage), hint);
         return;
     }
     if (!self.location_type_ok(io)) return;
@@ -648,19 +771,44 @@ fn bool Checker.location_type_ok(&self, IoVar io) {
 fn void Checker.check_stage_uses(&self) {
     foreach (index, &info : self.functions) {
         if (info.stage == NONE) continue;
-        for (uint k = 0; k < 3; k++) {
+        for (usz k = 0; k < StageUse::names.len; k++) {
             StageUse kind = StageUse::from_ordinal(k);
-            Stage owner = kind == FRAGMENT_ONLY ? Stage.FRAGMENT : kind == MESH_ONLY ? Stage.MESH : Stage.TASK;
-            if (info.stage == owner) continue;
+            if (stage_use_allowed(kind, info.stage)) continue;
             List{uint} seen;
             seen.tinit();
             String use = self.stage_use((uint)index, kind, &seen);
             if (use.len == 0) continue;
             SyntaxTree* tree = self.tree(info.decl.file);
             self.error(
-                tree.span(tree.decl(info.decl.decl).name), "a %s entry point reaches '%s', which only a %s shader "
-                "can use", stage_name(info.stage), use, stage_name(owner));
+                tree.span(tree.decl(info.decl.decl).name), "%s entry point reaches '%s', which only %s can use",
+                stage_name(info.stage), use, stage_use_owners(kind));
         }
+    }
+}
+
+<* True when an entry point of the stage `stage` can use the built-ins of the kind `kind`. The ray tracing
+   rules are the ones that `spirv-val` applies (language, section 8.5). *>
+fn bool stage_use_allowed(StageUse kind, Stage stage) {
+    switch (kind) {
+        case FRAGMENT_ONLY: return stage == FRAGMENT;
+        case MESH_ONLY: return stage == MESH;
+        case TASK_ONLY: return stage == TASK;
+        case TRACE: return stage == RAY_GENERATION || stage == CLOSEST_HIT || stage == MISS;
+        case CALL_CALLABLE: return stage_use_allowed(TRACE, stage) || stage == CALLABLE;
+        case INTERSECTION_ONLY: return stage == INTERSECTION;
+        case ANY_HIT_ONLY: return stage == ANY_HIT;
+    }
+}
+
+fn String stage_use_owners(StageUse kind) {
+    switch (kind) {
+        case FRAGMENT_ONLY: return "a fragment shader";
+        case MESH_ONLY: return "a mesh shader";
+        case TASK_ONLY: return "a task shader";
+        case TRACE: return "a ray generation, closest hit, or miss shader";
+        case CALL_CALLABLE: return "a ray generation, closest hit, miss, or callable shader";
+        case INTERSECTION_ONLY: return "an intersection shader";
+        case ANY_HIT_ONLY: return "an any hit shader";
     }
 }
 

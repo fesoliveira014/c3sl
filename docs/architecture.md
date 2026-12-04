@@ -442,7 +442,7 @@ stage is a new row plus its built-in functions.
 | `@Fragment` | `Fragment` | `SampleRateShading` or `Geometry` capability for some built-in values (language, section 8.2) |
 | `@Compute` | `GLCompute` | |
 | `@Task`, `@Mesh` | `TaskEXT`, `MeshEXT` | `MeshShadingEXT` capability and `SPV_EXT_mesh_shader`; a fragment input with `@PerPrimitive` needs them too |
-| `@RayGeneration`, `@Miss`, `@ClosestHit`, `@AnyHit`, `@Intersection`, `@Callable` | the six `...KHR` models | `SPV_KHR_ray_tracing` |
+| `@RayGeneration`, `@Miss`, `@ClosestHit`, `@AnyHit`, `@Intersection`, `@Callable` | the six `...KHR` models | `RayTracingKHR` capability and `SPV_KHR_ray_tracing` (language, section 8.5) |
 | ray query calls in any stage | not a stage | `RayQueryKHR` capability and `SPV_KHR_ray_query` |
 
 ## 6. Backend decision
@@ -749,7 +749,8 @@ done.
 
 Phase 4 has these steps. Each step ends with a commit. The exit condition
 is the one in section 13: the `gpu.c3l` mesh and ray tests run from c3sl on
-the migration branch. The test machine has an NVIDIA GeForce RTX 4090, which
+the migration branch. Phase 4 is done: no mesh or ray shader of the
+migration branch is GLSL. The test machine has an NVIDIA GeForce RTX 4090, which
 has `VK_EXT_mesh_shader`, `VK_KHR_ray_query`, and
 `VK_KHR_ray_tracing_pipeline` (`vulkaninfo`, 2026-12-04).
 
@@ -757,7 +758,7 @@ has `VK_EXT_mesh_shader`, `VK_KHR_ray_query`, and
 |---|---|---|
 | 1 | Task and mesh stages: `@Task`, `@Mesh`, `@MeshLimits`, the output slices, `set_mesh_outputs`, `emit_mesh_tasks`, and the task payload. `meshlet.mesh`, `simple.task`, and `mesh_args.comp` of `gpu.c3l` become c3sl, and `test_vk_mesh_draw` runs them. | Done |
 | 2 | Ray queries: the `RayQuery` type and its methods, and the acceleration structure heap in `gpu::shader`. `ray_query_triangle`, `ray_query_aabb`, `ray_query_include`, and the three `bad_ray_query_*` shaders become c3sl. | Done. The triangle and AABB query tests and the heap reflection test of `gpu.c3l` run the c3sl shaders on lavapipe. The object-to-world and world-to-object matrices of an intersection are not done: c3sl has no 4 by 3 matrix type (language, section 8.6). |
-| 3 | The six ray tracing stages: their built-in values, the payload, the hit attribute, the callable data, `trace_ray`, `report_hit`, `ignore_intersection`, `terminate_ray`, and `execute_callable`. `ray_stage.*`, `ray_bad_root.rgen`, the `ray_trace_functional*` shaders, and `ray_trace_indirect.comp` become c3sl. | Open |
+| 3 | The six ray tracing stages: their built-in values, the payload, the hit attribute, the callable data, `trace_ray`, `report_hit`, `ignore_intersection`, `terminate_ray`, and `execute_callable`. `ray_stage.*`, `ray_bad_root.rgen`, the `ray_trace_functional*` shaders, and `ray_trace_indirect.comp` become c3sl. | Done. The ray tracing pipeline test, the functional trace test, and the reflection tests of `gpu.c3l` run the c3sl shaders. A payload is a local variable or the incoming payload; a function cannot pass a payload pointer that it received to `trace_ray` (language, section 8.5). |
 
 `gpu.c3l` takes the migration when c3sl has parity with the current `.abi`
 schema. Parity means that each declaration form of the schema (`const`,

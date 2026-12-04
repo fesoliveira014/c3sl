@@ -228,6 +228,10 @@ fn void? write_inst(Module* program, Function* function, ValueId id, OutStream o
             io::fprintf(out, " %s", ResourceMethod::from_ordinal(inst.a))!;
         case RAY_QUERY_METHOD:
             io::fprintf(out, " %s", RayQueryMethod::from_ordinal(inst.a))!;
+        case RAY_FUNCTION:
+            RayFunction kind = RayFunction::from_ordinal(inst.a);
+            io::fprintf(out, " %s", kind)!;
+            if (kind == TRACE_RAY || kind == EXECUTE_CALLABLE) io::fprintf(out, " @%d", inst.b)!;
         case DERIVATIVE:
             io::fprintf(out, " %s %%%d", inst.b == 0 ? "ddx" : inst.b == 1 ? "ddy" : "fwidth", inst.a)!;
         case GPU_LOAD:

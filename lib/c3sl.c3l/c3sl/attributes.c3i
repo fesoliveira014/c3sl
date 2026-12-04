@@ -52,6 +52,11 @@ attrdef @RayTmin              = @tag("c3sl.builtin", "ray_tmin");
 attrdef @RayTmax              = @tag("c3sl.builtin", "ray_tmax");
 attrdef @InstanceCustomIndex  = @tag("c3sl.builtin", "instance_custom_index");
 attrdef @HitKind              = @tag("c3sl.builtin", "hit_kind");
+attrdef @ObjectRayOrigin      = @tag("c3sl.builtin", "object_ray_origin");
+attrdef @ObjectRayDirection   = @tag("c3sl.builtin", "object_ray_direction");
+attrdef @InstanceId           = @tag("c3sl.builtin", "instance_id");
+attrdef @IncomingRayFlags     = @tag("c3sl.builtin", "incoming_ray_flags");
+attrdef @RayGeometryIndex     = @tag("c3sl.builtin", "ray_geometry_index");
 
 attrdef @MeshVertices   = @tag("c3sl.io", "mesh_vertices");
 attrdef @MeshTriangles  = @tag("c3sl.io", "mesh_triangles");

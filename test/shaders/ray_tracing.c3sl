@@ -1,0 +1,87 @@
+module shader_test::ray_tracing;
+import c3sl;
+
+struct TraceRoot {
+    uint acceleration_structure;
+    GpuPtr{float[<4>]} colors;
+}
+
+struct TracePush {
+    GpuPtr{TraceRoot} root;
+}
+
+struct Payload {
+    float[<3>] color;
+    float      distance;
+}
+
+struct Light {
+    float[<3>] direction;
+    float      strength;
+}
+
+struct Sphere {
+    float[<3>] normal;
+}
+
+AccelerationStructure[] tlas_heap @Binding(0, 5);
+
+fn void shoot(TracePush push @Push, uint[<3>] id @LaunchId, uint[<3>] size @LaunchSize) @RayGeneration {
+    TraceRoot root = push.root.load();
+    float[<2>] uv = ((float[<2>])id.xy + 0.5f) / (float[<2>])size.xy;
+    Payload payload = { .distance = -1.0f };
+    c3sl::trace_ray(
+        tlas:      tlas_heap[root.acceleration_structure - 1],
+        flags:     RayFlags.OPAQUE,
+        cull_mask: 0xff,
+        origin:    { uv.x, uv.y, -1.0f },
+        t_min:     0.001f,
+        direction: { 0.0f, 0.0f, 1.0f },
+        t_max:     100.0f,
+        payload:   &payload,
+    );
+    Light light;
+    c3sl::execute_callable(0, &light);
+    root.colors[id.y * size.x + id.x] = { payload.color.r, payload.color.g, payload.color.b, light.strength };
+}
+
+fn void sky(Payload* payload @RayPayload, float[<3>] direction @WorldRayDirection) @Miss {
+    payload.color = { 0.1f, 0.2f, 0.4f + 0.1f * direction.y };
+    payload.distance = -1.0f;
+}
+
+fn void shade(
+    Payload* payload @RayPayload,
+    float[<2>] barycentrics @HitAttribute,
+    float t @RayTmax,
+    uint kind @HitKind
+) @ClosestHit {
+    payload.color = { 1.0f - barycentrics.x - barycentrics.y, barycentrics.x, barycentrics.y };
+    payload.distance = kind == 0xfe ? t : -t;
+}
+
+fn void shade_sphere(Payload* payload @RayPayload, Sphere sphere @HitAttribute) @ClosestHit {
+    payload.color = sphere.normal * 0.5f + 0.5f;
+}
+
+fn void filter(float[<2>] barycentrics @HitAttribute, uint primitive @PrimitiveId) @AnyHit {
+    if (barycentrics.x > 0.9f) c3sl::terminate_ray();
+    if (primitive % 2 == 1) c3sl::ignore_intersection();
+}
+
+fn void intersect(
+    Sphere* sphere @HitAttribute,
+    float[<3>] origin @ObjectRayOrigin,
+    float[<3>] direction @ObjectRayDirection
+) @Intersection {
+    float[<3>] offset = origin - 0.5f;
+    float projected = offset.dot(direction);
+    float t = -projected;
+    sphere.normal = (origin + direction * t - 0.5f).normalize();
+    c3sl::report_hit(t, 0);
+}
+
+fn void light(Light* light @CallableData, uint[<3>] id @LaunchId) @Callable {
+    light.direction = { 0.0f, 1.0f, 0.0f };
+    light.strength = id.x % 2 == 0 ? 1.0f : 0.5f;
+}

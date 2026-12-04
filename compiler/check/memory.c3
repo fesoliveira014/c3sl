@@ -5,13 +5,20 @@ import c3slc, c3slc::syntax @public;
 const ulong BARRIER_MEMORY_BITS = 0x40 | 0x100 | 0x800;
 
 <* The kind of a module variable. MESH_OUTPUT and TASK_PAYLOAD are parameters of a mesh or a task entry point
-   (language, section 8.4). *>
+   (language, section 8.4). The kinds from RAY_PAYLOAD are the data of the ray tracing stages (language,
+   section 8.5): RAY_PAYLOAD and CALLABLE_DATA are local variables whose address goes to `trace_ray` or
+   `execute_callable`, and the others are parameters of an entry point. *>
 enum GlobalKind {
     TLOCAL,
     WORKGROUP,
     RESOURCE,
     MESH_OUTPUT,
     TASK_PAYLOAD,
+    RAY_PAYLOAD,
+    INCOMING_RAY_PAYLOAD,
+    HIT_ATTRIBUTE,
+    CALLABLE_DATA,
+    INCOMING_CALLABLE_DATA,
 }
 
 <* The atomic operations of language section 16.3. *>

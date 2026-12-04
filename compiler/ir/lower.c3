@@ -162,7 +162,9 @@ fn ItemId Lowerer.add_item(&self, Item item) => self.current().add_item(self.blo
 
 fn bool Lowerer.has_pointer_params(&self, FunctionInfo* info) {
     foreach (&param : self.checker.params.array_view()[info.params_start:info.params_count]) {
-        if (self.types.kind(param.type) == POINTER && param.role != TASK_PAYLOAD) return true;
+        if (self.types.kind(param.type) == POINTER && param.role != TASK_PAYLOAD && param.role != RAY_DATA) {
+            return true;
+        }
     }
     return false;
 }
@@ -192,12 +194,17 @@ fn void Lowerer.lower_function(&self, uint function, uint target, uint forms_sta
         LocalInfo local = self.checker.locals[(sz)(self.info.locals_start + i)];
         ir.add_slot(local.name, local.type);
         self.pointers.push({});
+        if (local.global == 0 || local.is_param) continue;
+        GlobalKind kind = self.program.globals[(sz)local.global - 1].kind;
+        if (kind == RAY_PAYLOAD || kind == CALLABLE_DATA) {
+            self.pointers.set(i, { .kind = GLOBAL, .type = local.type, .slot = (SlotId)(local.global - 1) });
+        }
     }
     uint local = 0;
     uint form = forms_start;
     for (uint i = 0; i < self.info.params_count; i++) {
         ParamInfo param = self.checker.params[(sz)(self.info.params_start + i)];
-        if (param.role == MESH_OUTPUT || param.role == TASK_PAYLOAD) {
+        if (param.role == MESH_OUTPUT || param.role == TASK_PAYLOAD || param.role == RAY_DATA) {
             self.current().params.push({
                 .name   = param.name,
                 .type   = param.type,
@@ -422,6 +429,11 @@ fn void Lowerer.lower_local(&self, StmtId id, Stmt stmt) {
         }
         if (self.types.kind(type) == RAY_QUERY) continue;
         ValueId value = i == 0 && stmt.a != syntax::NO_EXPR ? self.lower_expr(stmt.a) : self.zero(type);
+        if (self.pointers[(sz)slot].kind == GLOBAL) {
+            Place place = self.pointers[(sz)slot];
+            self.write(&place, value);
+            continue;
+        }
         self.store_slot(slot, value);
     }
 }
@@ -725,6 +737,8 @@ fn ValueId Lowerer.lower_call(&self, ExprId id, Expr expr, ExprFacts facts) {
             return self.lower_resource_method(expr, facts);
         case RAY_QUERY_METHOD:
             return self.lower_ray_query_method(expr, facts);
+        case RAY_FUNCTION:
+            return self.lower_ray_function(expr, facts);
         case MATH:
             return self.lower_math(expr, facts);
         case DERIVATIVE:
@@ -1336,6 +1350,46 @@ fn ValueId Lowerer.lower_ray_query_method(&self, Expr expr, ExprFacts facts) {
         values.set(param + 1, (uint)self.lower_expr(value));
     }
     ValueId result = self.emit({ .op = RAY_QUERY_METHOD, .type = facts.type, .a = facts.index }, values.array_view());
+    return facts.type == check::VOID_TYPE ? NO_VALUE : result;
+}
+
+<* A ray tracing built-in function. The payload of `trace_ray` and the data of `execute_callable` are not
+   values: the instruction names the module variable, in `b`. *>
+fn ValueId Lowerer.lower_ray_function(&self, Expr expr, ExprFacts facts) {
+    SyntaxTree* tree = self.tree();
+    FunctionInfo callee = self.checker.functions[facts.function];
+    RayFunction kind = RayFunction::from_ordinal(facts.index);
+    bool has_data = kind == TRACE_RAY || kind == EXECUTE_CALLABLE;
+    uint data_param = has_data ? check::ray_data_param(kind) : uint::max;
+    List{uint} values;
+    values.tinit();
+    for (uint i = 0; i < callee.params_count; i++) values.push((uint)NO_VALUE);
+    uint global = 0;
+    foreach (position, arg : tree.ids(expr.list)) {
+        Expr item = *tree.expr((ExprId)arg);
+        uint param = item.kind == NAMED_ARG ? self.facts((ExprId)arg).index : (uint)position;
+        ExprId value = item.kind == NAMED_ARG ? item.a : (ExprId)arg;
+        if (param == data_param) {
+            bool address;
+            ExprId name = self.checker.ray_data_name(self.file, value, &address);
+            global = self.checker.locals[(sz)self.facts(name).index].global;
+            continue;
+        }
+        values.set(param, (uint)self.lower_expr(value));
+    }
+    for (uint i = 0; i < callee.params_count; i++) {
+        if (i == data_param || values[i] != (uint)NO_VALUE) continue;
+        ParamInfo param = self.checker.params[(sz)(callee.params_start + i)];
+        uint saved = self.file;
+        self.file = callee.decl.file;
+        FactsRedirect saved_facts = self.checker.use_facts(facts.function);
+        values.set(i, (uint)self.lower_expr(param.default_value));
+        self.checker.restore_facts(saved_facts);
+        self.file = saved;
+    }
+    if (has_data) values.remove_at(data_param);
+    Inst inst = { .op = RAY_FUNCTION, .type = facts.type, .a = facts.index, .b = global - 1 };
+    ValueId result = self.emit(inst, values.array_view());
     return facts.type == check::VOID_TYPE ? NO_VALUE : result;
 }
 

@@ -9,25 +9,37 @@ enum Stage {
     COMPUTE,
     TASK,
     MESH,
-    RAY_TRACING,
+    RAY_GENERATION,
+    MISS,
+    CLOSEST_HIT,
+    ANY_HIT,
+    INTERSECTION,
+    CALLABLE,
 }
 
 <* The role of a parameter of an entry point: the push block, an interface value (`Checker.io_vars`), an
-   output array of a mesh shader, or the task payload (language, section 8.4). The last two are module
-   variables of the entry point: `ParamInfo.global`. *>
+   output array of a mesh shader, the task payload (language, section 8.4), or the data of a ray tracing
+   stage: the incoming payload, the hit attribute, or the incoming callable data (language, section 8.5). The
+   last three roles are module variables of the entry point: `ParamInfo.global`. *>
 enum ParamRole {
     NONE,
     PUSH,
     INTERFACE,
     MESH_OUTPUT,
     TASK_PAYLOAD,
+    RAY_DATA,
 }
 
-<* A built-in function that only some stages can use, directly or through a call. *>
+<* A built-in function that only some stages can use, directly or through a call. TRACE: `trace_ray`.
+   CALL_CALLABLE: `execute_callable`. *>
 enum StageUse {
     FRAGMENT_ONLY,
     MESH_ONLY,
     TASK_ONLY,
+    TRACE,
+    CALL_CALLABLE,
+    INTERSECTION_ONLY,
+    ANY_HIT_ONLY,
 }
 
 enum BuiltinValue {
@@ -56,6 +68,19 @@ enum BuiltinValue {
     SUBGROUP_INVOCATION_ID,
     SUBGROUP_ID,
     NUM_SUBGROUPS,
+    LAUNCH_ID,
+    LAUNCH_SIZE,
+    WORLD_RAY_ORIGIN,
+    WORLD_RAY_DIRECTION,
+    OBJECT_RAY_ORIGIN,
+    OBJECT_RAY_DIRECTION,
+    RAY_TMIN,
+    RAY_TMAX,
+    INSTANCE_CUSTOM_INDEX,
+    INSTANCE_ID,
+    HIT_KIND,
+    INCOMING_RAY_FLAGS,
+    RAY_GEOMETRY_INDEX,
 }
 
 struct ParamInfo {
@@ -108,7 +133,7 @@ struct FunctionInfo {
     uint calls_count;
     uint io_start;
     uint io_count;
-    String[3] stage_uses;
+    String[7] stage_uses;
 }
 
 struct ScopeEntry {
@@ -232,9 +257,14 @@ fn void Checker.read_stage(&self, uint function) {
             info.stage = stage == "vertex" ? Stage.VERTEX : Stage.FRAGMENT;
         case stage == "task" || stage == "mesh":
             info.stage = stage == "task" ? Stage.TASK : Stage.MESH;
+        case stage == "ray_generation": info.stage = RAY_GENERATION;
+        case stage == "miss": info.stage = MISS;
+        case stage == "closest_hit": info.stage = CLOSEST_HIT;
+        case stage == "any_hit": info.stage = ANY_HIT;
+        case stage == "intersection": info.stage = INTERSECTION;
+        case stage == "callable": info.stage = CALLABLE;
         default:
-            info.stage = RAY_TRACING;
-            self.error(span, "the ray tracing stages are planned for phase 4");
+            self.error(span, "the stage '%s' is not known", stage);
     }
 }
 
@@ -313,7 +343,7 @@ fn void Checker.check_declaration(&self, uint symbol) {
             if (decl.owner != syntax::NO_TYPE && !self.check_method_decl(symbol)) return;
             uint function = self.function_of(symbol, POISON_TYPE);
             Stage stage = self.functions[function].stage;
-            if (stage != NONE && stage != RAY_TRACING) self.check_entry_point(function);
+            if (stage != NONE) self.check_entry_point(function);
             if (decl.flags.has_body) self.check_body(function);
         case GLOBAL:
             self.symbol_global(symbol);

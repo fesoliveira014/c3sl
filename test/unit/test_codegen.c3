@@ -136,6 +136,39 @@ fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compu
     assert(t.len == 4, "OpRayQueryGetIntersectionTKHR has %d operands, not 4", t.len);
 }
 
+fn void test_ray_tracing_spirv() @test {
+    const String TEXT = `
+struct Payload { float[<3>] color; float distance; }
+struct Sphere { float[<3>] normal; }
+AccelerationStructure[] tlas_heap @Binding(0, 5);
+fn void gen(uint[<3>] id @LaunchId) @RayGeneration {
+    Payload payload = { .distance = -1.0f };
+    c3sl::trace_ray(tlas_heap[0], RayFlags.OPAQUE, 0xff, { 0.0f, 0.0f, 0.0f }, 0.0f, { 0.0f, 0.0f, 1.0f }, 9.0f,
+        &payload, miss_index: 2);
+    Sphere data;
+    c3sl::execute_callable(3, &data);
+}
+fn void filter(float[<2>] barycentrics @HitAttribute) @AnyHit {
+    if (barycentrics.x > 0.5f) c3sl::ignore_intersection();
+}
+fn void hit(Sphere* sphere @HitAttribute) @Intersection {
+    sphere.normal = { 0.0f, 1.0f, 0.0f };
+    c3sl::report_hit(1.0f, 4);
+}`;
+    uint[] words = spirv_text(TEXT, "gen");
+    assert(count_instructions(words, spirv::OP_EXTENSION) == 1);
+    uint[] trace = find_instruction(words, spirv::OP_TRACE_RAY_KHR);
+    assert(trace.len == 11, "OpTraceRayKHR has %d operands, not 11", trace.len);
+    assert(count_instructions(words, spirv::OP_EXECUTE_CALLABLE_KHR) == 1);
+    uint[] model = find_instruction(words, spirv::OP_ENTRY_POINT);
+    assert(model[0] == spirv::EXECUTION_MODEL_RAY_GENERATION_KHR);
+    uint[] any_hit = spirv_text(TEXT, "filter");
+    assert(count_instructions(any_hit, spirv::OP_IGNORE_INTERSECTION_KHR) == 1);
+    uint[] hit = spirv_text(TEXT, "hit");
+    assert(count_instructions(hit, spirv::OP_REPORT_INTERSECTION_KHR) == 1);
+    assert(find_instruction(hit, spirv::OP_ENTRY_POINT)[0] == spirv::EXECUTION_MODEL_INTERSECTION_KHR);
+}
+
 fn void test_doubler_spirv() @test {
     Compilation compilation = c3slc::create_compilation(mem);
     defer c3slc::destroy_compilation(&compilation);

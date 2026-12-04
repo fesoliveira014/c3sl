@@ -683,14 +683,14 @@ C3 requires that the name of a user attribute starts with an uppercase letter.
 | `@Push` | The parameter is the push constant block |
 | `@Position`, `@PointSize`, `@ClipDistance` | Vertex and mesh outputs. In a fragment input, `@Position` is the fragment coordinate. |
 | `@VertexIndex`, `@InstanceIndex`, `@DrawIndex` | Vertex inputs |
-| `@FrontFacing`, `@SampleIndex`, `@PrimitiveId` | Fragment inputs. `@PrimitiveId` is also a member of the primitive struct of a mesh shader. |
+| `@FrontFacing`, `@SampleIndex`, `@PrimitiveId` | Fragment inputs. `@PrimitiveId` is also a member of the primitive struct of a mesh shader, and an input of the intersection, any hit, and closest hit stages. |
 | `@CullPrimitive` | A member of the primitive struct of a mesh shader: `true` drops the primitive (section 8.4) |
 | `@PerPrimitive` | A fragment input that receives a member of the primitive struct of a mesh shader (section 8.4) |
 | `@FragDepth`, `@SampleMask` | Fragment outputs |
 | `@GlobalInvocationId`, `@LocalInvocationId`, `@LocalInvocationIndex`, `@WorkGroupId`, `@NumWorkGroups` | Compute, task, and mesh inputs |
 | `@SubgroupSize`, `@SubgroupInvocationId`, `@SubgroupId`, `@NumSubgroups` | Subgroup inputs (section 16.6). `@SubgroupId` and `@NumSubgroups` are for compute, task, and mesh entry points only. |
 | `@MeshVertices`, `@MeshTriangles`, `@MeshPrimitives`, `@TaskPayload` | Mesh and task interface |
-| `@RayPayload`, `@HitAttribute`, `@CallableData`, `@LaunchId`, `@LaunchSize`, `@WorldRayOrigin`, `@WorldRayDirection`, `@RayTmin`, `@RayTmax`, `@InstanceCustomIndex`, `@HitKind` | Ray tracing interface |
+| `@RayPayload`, `@HitAttribute`, `@CallableData`, `@LaunchId`, `@LaunchSize`, `@WorldRayOrigin`, `@WorldRayDirection`, `@ObjectRayOrigin`, `@ObjectRayDirection`, `@RayTmin`, `@RayTmax`, `@IncomingRayFlags`, `@InstanceCustomIndex`, `@InstanceId`, `@RayGeometryIndex`, `@HitKind` | Ray tracing interface (section 8.5) |
 
 ### Resource and layout attributes
 
@@ -971,48 +971,132 @@ one `Block` struct each, as `gl_MeshPerVertexEXT` is in GLSL. Each
 
 ### 8.5 Ray tracing (phase 4)
 
-A payload is an ordinary struct. The ray generation shader passes a local
-variable by address. The miss and hit shaders receive a local pointer to it.
+The six ray tracing stages are entry points with `@RayGeneration`, `@Miss`,
+`@ClosestHit`, `@AnyHit`, `@Intersection`, or `@Callable`. A ray tracing
+entry point returns `void`. It takes no `@LocalSize` and has no `@Location`
+values. Its parameters are the push block, built-in values, and at most one
+data parameter of each kind:
 
-In the example, `TraceRoot` is a shared struct and `ray_direction` is a
-shader function. They are not shown.
+| Attribute | Stages | Parameter |
+|---|---|---|
+| `@RayPayload` | Miss, closest hit, any hit | `T*`: the payload of the ray that the shader works on. The shader reads and writes it. |
+| `@HitAttribute` | Intersection | `T*`: the shader writes the attribute of the hit that it reports. |
+| `@HitAttribute` | Any hit, closest hit | `T`: the attribute of the hit. For a triangle, it is the barycentrics, `float[<2>]`. The shader cannot change it. |
+| `@CallableData` | Callable | `T*`: the data that `execute_callable` passed. |
+
+`T` is a struct, a vector, or a scalar. The data of the caller and of the
+called shader must have the same layout. `c3slc` does not compare them,
+because they are in different entry points.
+
+A payload is an ordinary local variable. `trace_ray` takes its address. The
+callable data of `execute_callable` is a local variable in the same way. A
+miss, closest hit, or callable shader can also pass its own incoming
+pointer on.
+
+- The payload argument of `trace_ray` and the data argument of
+  `execute_callable` are `&x`, where `x` is a local variable that is not a
+  parameter or a pointer. Or the argument is the incoming `@RayPayload` or
+  `@CallableData` pointer of the shader.
+- A local pointer to a payload can go to another function, but that function
+  cannot pass the pointer to `trace_ray`.
+- A local variable is a payload or callable data, not both.
+
+| Function | Stages | Effect |
+|---|---|---|
+| `trace_ray(tlas, flags, cull_mask, origin, t_min, direction, t_max, payload, sbt_offset = 0, sbt_stride = 1, miss_index = 0)` | Ray generation, closest hit, miss | Traces a ray. The hit or miss shaders change the payload. |
+| `execute_callable(sbt_index, data)` | Ray generation, closest hit, miss, callable | Runs a callable shader with `data`. |
+| `report_hit(t, hit_kind)` | Intersection | Reports a hit at the distance `t`. The result is `true` when the hit is accepted. |
+| `ignore_intersection()` | Any hit | Ignores the hit and ends the invocation. |
+| `terminate_ray()` | Any hit | Accepts the hit, stops the traversal, and ends the invocation. |
+
+A shader reaches a function through its calls too. So an entry point that
+calls a helper with `trace_ray` must be one of the stages of `trace_ray`.
+
+| Built-in value | Type | Stages |
+|---|---|---|
+| `@LaunchId`, `@LaunchSize` | `uint[<3>]` | All six |
+| `@WorldRayOrigin`, `@WorldRayDirection` | `float[<3>]` | Intersection, any hit, closest hit, miss |
+| `@RayTmin`, `@RayTmax` | `float` | Intersection, any hit, closest hit, miss |
+| `@IncomingRayFlags` | `uint` | Intersection, any hit, closest hit, miss |
+| `@ObjectRayOrigin`, `@ObjectRayDirection` | `float[<3>]` | Intersection, any hit, closest hit |
+| `@InstanceCustomIndex`, `@InstanceId`, `@RayGeometryIndex`, `@PrimitiveId` | `uint` | Intersection, any hit, closest hit |
+| `@HitKind` | `uint` | Any hit, closest hit |
+
+The stage rules of the built-in values and of the functions come from
+`spirv-val`: for each value or instruction and each stage, a small module
+was assembled and validated with `--target-env vulkan1.3`. c3sl does not
+have the object-to-world and world-to-object matrices yet, for the reason
+that section 8.6 gives.
+
+`test/shaders/ray_tracing.c3sl` has an entry point for each stage, and
+`test/data/conformance/ray_tracing_bodies.txt` holds the cases that `c3slc`
+and `c3c` must agree on.
+
+In the example, a ray generation shader traces one ray for each pixel. The
+miss shader writes a sky color, and the closest hit shader writes the
+barycentrics of the triangle. `c3slc` and `c3c` accept the example, and
+`spirv-val` accepts its SPIR-V.
 
 ```c3
-struct RayPayload {
+module trace_example;
+import c3sl;
+
+struct TraceRoot {
+    uint               scene;
+    float[<3>]         eye;
+    GpuPtr{float[<4>]} colors;
+}
+
+struct TracePush {
+    GpuPtr{TraceRoot} root;
+}
+
+struct Payload {
     float[<3>] color;
     float      distance;
 }
 
-fn void ray_generation(ComputePush{TraceRoot} push @Push, uint[<3>] launch_id @LaunchId, uint[<3>] launch_size @LaunchSize) @RayGeneration
-{
+AccelerationStructure[] scenes @Binding(0, 5);
+
+fn void shoot(TracePush push @Push, uint[<3>] id @LaunchId, uint[<3>] size @LaunchSize) @RayGeneration {
     TraceRoot root = push.root.load();
-    float[<2>] uv = ((float[<2>])launch_id.xy + 0.5f) / (float[<2>])launch_size.xy;
-    RayPayload payload;
+    float[<2>] uv = ((float[<2>])id.xy + 0.5f) / (float[<2>])size.xy * 2.0f - 1.0f;
+    float[<3>] direction = { uv.x, uv.y, 1.0f };
+    Payload payload;
     c3sl::trace_ray(
-        tlas:      shader::acceleration_structure_heap[root.tlas.value - 1],
+        tlas:      scenes[root.scene],
         flags:     RayFlags.OPAQUE,
-        cull_mask: 0xFF,
+        cull_mask: 0xff,
         origin:    root.eye,
         t_min:     0.001f,
-        direction: ray_direction(root, uv),
+        direction: direction.normalize(),
         t_max:     1000.0f,
         payload:   &payload,
     );
-    shader::store_storage(root.target, (int[<2>])launch_id.xy, { payload.color.r, payload.color.g, payload.color.b, 1.0f });
+    root.colors[id.y * size.x + id.x] = { payload.color.r, payload.color.g, payload.color.b, payload.distance };
 }
 
-fn void miss(RayPayload* payload @RayPayload) @Miss
-{
-    payload.color = { 0.1f, 0.2f, 0.4f };
+fn void sky(Payload* payload @RayPayload, float[<3>] direction @WorldRayDirection) @Miss {
+    payload.color = { 0.1f, 0.2f, 0.4f + 0.2f * direction.y };
     payload.distance = -1.0f;
 }
 
-fn void closest_hit(RayPayload* payload @RayPayload, float[<2>] barycentrics @HitAttribute, float hit_t @RayTmax) @ClosestHit
-{
+fn void shade(Payload* payload @RayPayload, float[<2>] barycentrics @HitAttribute, float t @RayTmax) @ClosestHit {
     payload.color = { 1.0f - barycentrics.x - barycentrics.y, barycentrics.x, barycentrics.y };
-    payload.distance = hit_t;
+    payload.distance = t;
 }
 ```
+
+Each stage is the `...KHR` execution model of the same name. `c3slc` adds
+the `RayTracingKHR` capability and the `SPV_KHR_ray_tracing` extension. A
+payload local is a module `OpVariable` in the `RayPayloadKHR` storage class,
+and callable data is one in `CallableDataKHR`. The data parameters are
+module variables in `IncomingRayPayloadKHR`, `HitAttributeKHR`, and
+`IncomingCallableDataKHR`. Each is in the interface of `OpEntryPoint`, and
+none has a `Location`. `trace_ray` is `OpTraceRayKHR`, which takes the
+binding table values before the ray. `ignore_intersection` and
+`terminate_ray` are the block terminators `OpIgnoreIntersectionKHR` and
+`OpTerminateRayKHR`.
 
 A ray query (section 8.6) also traces a ray, and it works in any stage.
 
@@ -1404,8 +1488,8 @@ functions:
 - `smoothstep`, `step`, `fract`, `saturate`, which C3 does not have. The
   support library also gives them a body for the host;
 - `set_mesh_outputs` and `emit_mesh_tasks` (section 8.4);
-- `trace_ray`, `report_hit`, `ignore_intersection`, `terminate_ray`,
-  `execute_callable` (phase 4);
+- `trace_ray`, `report_hit`, `ignore_intersection`, `terminate_ray`, and
+  `execute_callable` (section 8.5);
 - `workgroup_barrier`, `memory_barrier`, and `atomic_exchange` (section 16);
 - the `subgroup_*` functions (section 16.6).
 

@@ -249,6 +249,55 @@ fn void test_ray_query_errors() @test {
         "true");
 }
 
+fn void test_ray_tracing_errors() @test {
+    const String DATA = "struct Data { uint n; }\nAccelerationStructure[] tlas @Binding(0, 5);\n";
+    const String TRACE = "c3sl::trace_ray(tlas[0], RayFlags.NONE, 0xff, { 0.0f, 0.0f, 0.0f }, 0.0f, "
+        "{ 0.0f, 0.0f, 1.0f }, 1.0f, ";
+    expect_check_error("fn uint f() @Miss { return 1; }", "a miss entry point returns 'void'", "f()");
+    expect_check_error(
+        "fn void f() @Miss @LocalSize(1, 1, 1) {}", "'@LocalSize' is only for compute, task, and mesh", "@LocalSize");
+    expect_check_error(
+        "fn void f(uint x @Location(0)) @Callable {}", "a callable entry point has no '@Location' values", "x @");
+    expect_check_error(
+        "fn void f(float t @RayTmax) @RayGeneration {}",
+        "a ray generation entry point cannot read the built-in value 'ray_tmax'", "t @");
+    expect_check_error(
+        "fn void f(uint kind @HitKind) @Intersection {}",
+        "an intersection entry point cannot read the built-in value 'hit_kind'", "kind @");
+    expect_check_error(
+        "fn void f(uint[<3>] o @ObjectRayOrigin) @AnyHit {}", "has the type 'float[<3>]', not 'uint[<3>]'", "o @");
+    expect_check_error(
+        DATA +++ "fn void f(Data d @RayPayload) @Miss {}", "takes '@RayPayload' through a pointer", "d @");
+    expect_check_error(
+        DATA +++ "fn void f(Data* d @RayPayload) @RayGeneration {}",
+        "'@RayPayload' is only for miss, closest hit, and any hit entry points", "d @");
+    expect_check_error(
+        DATA +++ "fn void f(Data* d @HitAttribute) @ClosestHit {}", "reads the hit attribute as a value", "d @");
+    expect_check_error(
+        DATA +++ "fn void f(Data* d @CallableData) @Miss {}", "'@CallableData' is only for callable entry", "d @");
+    expect_check_error(
+        DATA +++ "fn void f(Data d @HitAttribute) @AnyHit { d.n = 1; }",
+        "only an intersection shader can change the hit attribute 'd'", "d.n = 1");
+    expect_check_error(
+        DATA +++ "fn void f(DoublerPush push @Push) @Compute @LocalSize(1, 1, 1) { Data d; " +++ TRACE +++ "&d); }",
+        "reaches 'trace_ray', which only a ray generation, closest hit, or miss shader can use", "f(");
+    expect_check_error(
+        "fn void f() @ClosestHit { c3sl::report_hit(1.0f, 0); }",
+        "reaches 'report_hit', which only an intersection shader can use", "f(");
+    expect_check_error(
+        "fn void f() @ClosestHit { c3sl::terminate_ray(); }",
+        "reaches 'terminate_ray', which only an any hit shader can use", "f(");
+    expect_check_error(
+        DATA +++ "fn void cast(Data* d) { " +++ TRACE +++ "d); }",
+        "the payload of 'trace_ray' is the address of a local variable", "d); }");
+    expect_check_error(
+        DATA +++ "fn void f() @RayGeneration { Data d; c3sl::execute_callable(0, &d); " +++ TRACE +++ "&d); }",
+        "the payload of 'trace_ray' is the address of a local variable", "&d); }");
+    expect_check_error(
+        DATA +++ "tlocal Data shared;\nfn void f() @RayGeneration { c3sl::execute_callable(0, &shared); }",
+        "the data of 'execute_callable' is the address of a local variable", "&shared");
+}
+
 fn void test_mesh_errors() @test {
     const String VERT = "struct Vert { float[<4>] p @Position; }\n";
     const String MESH = "fn void m(Vert[] v @MeshVertices) @Mesh @LocalSize(1, 1, 1) @MeshLimits(3, 1) {";
