@@ -7,6 +7,7 @@ enum ResourceMethod {
     SAMPLE,
     SAMPLE_LOD,
     SAMPLE_COMPARE,
+    SAMPLE_COMPARE_LOD,
     FETCH,
     SIZE,
     LOAD,
@@ -119,6 +120,7 @@ fn TypeId Checker.check_resource_method(
         case "sample": method = SAMPLE;
         case "sample_lod": method = SAMPLE_LOD;
         case "sample_compare": method = SAMPLE_COMPARE;
+        case "sample_compare_lod": method = SAMPLE_COMPARE_LOD;
         case "fetch": method = FETCH;
         case "size": method = SIZE;
         case "load": method = LOAD;
@@ -127,7 +129,7 @@ fn TypeId Checker.check_resource_method(
             self.error(span, "the method '%s' is not supported yet", name);
             return POISON_TYPE;
     }
-    if (method == SAMPLE_COMPARE && self.types.flat(self.types.get(receiver).element) != FLOAT_TYPE) {
+    if ((method == SAMPLE_COMPARE || method == SAMPLE_COMPARE_LOD) && self.types.flat(self.types.get(receiver).element) != FLOAT_TYPE) {
         self.error(span, "depth comparison needs a texture of 'float', not '%s'", self.types.name(receiver));
         return POISON_TYPE;
     }

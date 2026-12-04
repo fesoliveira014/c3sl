@@ -39,6 +39,8 @@ typedef Image3d <Texel> @feat(C3SL) = uint;
 fn Texel[<4>] Texture2d.sample(self, Sampler sampler, float[<2>] uv) @feat(C3SL);
 fn Texel[<4>] Texture2d.sample_lod(self, Sampler sampler, float[<2>] uv, float lod) @feat(C3SL);
 fn float      Texture2d.sample_compare(self, Sampler sampler, float[<2>] uv, float reference) @feat(C3SL);
+fn float      Texture2d.sample_compare_lod(self, Sampler sampler, float[<2>] uv, float reference, float lod)
+    @feat(C3SL);
 fn Texel[<4>] Texture2d.fetch(self, int[<2>] coord, int lod) @feat(C3SL);
 fn int[<2>]   Texture2d.size(self, int lod) @feat(C3SL);
 

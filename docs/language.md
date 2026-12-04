@@ -912,6 +912,7 @@ Built-in methods read and write resources:
 | `texture.sample(sampler, uv)` | Sample with automatic level of detail. Fragment stage only. |
 | `texture.sample_lod(sampler, uv, lod)` | Sample at an explicit level. Any stage. |
 | `texture.sample_compare(sampler, uv, reference)` | Depth comparison with automatic level of detail. Fragment stage only, and a texture of `float` only. |
+| `texture.sample_compare_lod(sampler, uv, reference, lod)` | Depth comparison at an explicit level. Any stage, a 2D texture of `float` only. |
 | `texture.fetch(coord, lod)`, `texture.size(lod)` | Read one texel; query the size |
 | `image.load(coord)`, `image.store(coord, value)` | Storage image access |
 
@@ -944,8 +945,11 @@ of `glslc` for the same GLSL code, and `spirv-val` accepts them for Vulkan
   (`GL_EXT_shader_image_load_formatted`).
 - An array with no fixed length is an `OpTypeRuntimeArray`, with the
   `RuntimeDescriptorArray` capability.
-- `sample_compare` makes the sampled image from the `Depth` 1 form of the
-  image type, as `glslang` does.
+- `sample_compare` and `sample_compare_lod` make the sampled image from the
+  `Depth` 1 form of the image type, as `glslang` does. They are
+  `OpImageSampleDrefImplicitLod` and `OpImageSampleDrefExplicitLod` with
+  the `Lod` operand. `spirv-val` accepts both in
+  `test/shaders/textures.c3sl`.
 - A non-uniform access decorates the `OpAccessChain`, the loaded resource,
   and the `OpSampledImage` with `NonUniform`. It adds `ShaderNonUniform` and
   `SampledImageArrayNonUniformIndexing` or

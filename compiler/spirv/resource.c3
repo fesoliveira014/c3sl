@@ -122,6 +122,13 @@ fn uint Writer.resource_method(&self, Inst* inst, uint[] args) {
             uint sampled = self.sampled_image(args, true);
             uint[] operands = { sampled, self.value((ValueId)args[2]), self.value((ValueId)args[3]) };
             return self.op(OP_IMAGE_SAMPLE_DREF_IMPLICIT_LOD, result, operands);
+        case SAMPLE_COMPARE_LOD:
+            uint sampled = self.sampled_image(args, true);
+            uint[] operands = {
+                sampled, self.value((ValueId)args[2]), self.value((ValueId)args[3]), IMAGE_OPERANDS_LOD,
+                self.value((ValueId)args[4]),
+            };
+            return self.op(OP_IMAGE_SAMPLE_DREF_EXPLICIT_LOD, result, operands);
         case FETCH:
             uint operand = kind == TEXTURE_2D_MS ? IMAGE_OPERANDS_SAMPLE : IMAGE_OPERANDS_LOD;
             uint[] operands = { resource, self.value((ValueId)args[1]), operand, self.value((ValueId)args[2]) };

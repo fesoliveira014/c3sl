@@ -209,6 +209,7 @@ const ushort OP_SAMPLED_IMAGE = 86;
 const ushort OP_IMAGE_SAMPLE_IMPLICIT_LOD = 87;
 const ushort OP_IMAGE_SAMPLE_EXPLICIT_LOD = 88;
 const ushort OP_IMAGE_SAMPLE_DREF_IMPLICIT_LOD = 89;
+const ushort OP_IMAGE_SAMPLE_DREF_EXPLICIT_LOD = 90;
 const ushort OP_IMAGE_FETCH = 95;
 const ushort OP_IMAGE_READ = 98;
 const ushort OP_IMAGE_WRITE = 99;

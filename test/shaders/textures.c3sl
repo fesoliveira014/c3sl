@@ -30,11 +30,12 @@ fn float[<4>] fragment(QuadPush push @Push, Varyings input) @Fragment {
     storage_heap[0].store({ 3, 4 }, f);
     int[<2>] g = storage_heap[0].size();
     float[<4>] h = samples.fetch({ 0, 0 }, 1);
+    float m = texture_heap[input.index].sample_compare_lod(sampler_heap[1], input.uv, 0.5f, 0.0f);
     float k = cube_heap[0].sample_compare(sampler_heap[1], { input.uv.x, input.uv.y, 1.0f }, 0.5f);
     uint[<4>] v = volume.load({ 1, 2, 3 });
     volume.store({ 1, 1, 1 }, v);
     float[<4>] sizes = { (float)e.x, (float)e.y, (float)g.x, (float)g.y };
-    return a + b + c + (float[<4>])d + sizes + h + k;
+    return a + b + c + (float[<4>])d + sizes + h + k + m;
 }
 
 fn float[<4>] vertex(QuadPush push @Push, uint vertex_index @VertexIndex) @Vertex {
