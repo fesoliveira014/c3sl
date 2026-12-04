@@ -708,7 +708,9 @@ C3 requires that the name of a user attribute starts with an uppercase letter.
 - A function with a stage attribute is an entry point. Its name is the SPIR-V
   entry point name. The name `main` has no special meaning. The examples use
   the name of the stage, such as `vertex`. That is a convention, not a rule
-  (section 8.2).
+  (section 8.2). C3 accepts a function named `main` only with no parameters
+  or with a `String[]` parameter, so an entry point named `main` has no
+  inputs (`c3c` 0.8.6: "Expected a parameter of type 'String[]'").
 - Each parameter is one input of the stage:
   - a built-in value, marked with its attribute;
   - a user input with `@Location(n)`, or a struct whose members have
@@ -1307,7 +1309,10 @@ fn void store_storage(TextureIndex texture, int[<2>] coord, float[<4>] value)
 `gpu::shader` also has `init_ray_query`, which starts a ray query (section
 8.6) on the acceleration structure of an `AccelerationStructureIndex`, and
 `make_acceleration_structure_instance`, which fills an
-`AccelerationStructureInstance` for the device.
+`AccelerationStructureInstance` for the device. `fetch` reads one texel of a
+2D texture, and `fetch_ms` and `fetch_ms_uint` read one sample of a
+multisample texture, through two multisample views of binding 0
+(`Texture2dMs{float}[]` and `Texture2dMs{uint}[]`).
 
 An inline payload in the push block is a struct that starts with the header:
 
@@ -1319,6 +1324,14 @@ struct TintPush {                     // shader only
     Tint payload;
 }
 ```
+
+`gpu::@inline_root` copies the payload to the end of the header: offset 8
+in a compute push block, offset 16 in a graphics push block. The payload in
+the struct starts there when its alignment is at most 8. A C3 vector such
+as `float[<4>]` has the alignment of its element, 4 (`c3c` 0.8.6), so a
+payload of scalars and vectors starts at the end of the header. This form is
+the c3sl form of the `push compute` and `push graphics` declarations of the
+`.abi` schema; `root_inline.c3sl` of `gpu.c3l` uses it.
 
 `c3slc` removes every global variable and function that an entry point does
 not reach. A compute shader that imports `gpu::shader` and never traces a ray
