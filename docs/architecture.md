@@ -111,10 +111,13 @@ program:
 - `Matrix4f` has the size and the alignment of `float[<4>][4]`. A struct with
   a `Matrix4f` member has the same layout as with a GLSL `mat4` under the
   scalar block layout.
-- Two modules can declare an alias with the same name. When both aliases
-  name the same type, a file that imports both modules uses the name with no
-  prefix and gets no error. When the types differ, `c3c` reports an
-  ambiguity.
+- Two modules can declare an alias with the same name. A file that imports
+  both modules must use the name with a module prefix, even when both
+  aliases name the same type. Without the prefix, `c3c` 0.8.6 reports "The
+  alias 'Vec4f' is defined in both 'liba' and 'libb'". I checked this on
+  2026-12-04 with two direct aliases of `float[<4>]`, and with one alias of
+  the other. The first draft of this section said the opposite; that was
+  wrong for `c3c` 0.8.6.
 
 ### 3.4 SPIR-V accepts the C3 layout
 
@@ -707,7 +710,7 @@ takes them through that review. Section 10.1 has the details.
 | Enable the `scalarBlockLayout` device feature when the adapter has it, and report it in `DeviceCaps`. Do not add it to the required device profile: existing projects use the std430 rules and must keep working on every device. | Only the `scalar` validation profile |
 | Add a field to `ShaderDesc` that says the shader needs `scalarBlockLayout`. Pipeline creation fails with `UNSUPPORTED_FEATURE` when the field is set and the device does not have the feature. SPIR-V has no capability for this feature, so reflection cannot find it. The generated binding has the value as a constant for each entry point. | Only the `scalar` validation profile |
 | Retire the `.abi` files and the generator part of `gpu_shaders` after the shaders are ported. GLSL shaders keep working during the move, because pipeline creation still takes any valid SPIR-V. | Cleanup |
-| Depend on the support library, and make `Vec2f`, `Vec4f`, `Vec4u`, and `Mat4f` aliases of its types. `Mat4f` changes from `float[<4>][4]` to the `std::math` type `Matrix4f`. The size, the alignment, and the storage order stay the same. Code that indexes the matrix as an array must change; in `gpu.c3l` that is the interface file, the `.abi` generator, and three tests. Until this change, a file that imports both libraries must write `c3sl::Mat4f`. | Shared files with no name prefix |
+| Depend on the support library, and make `Vec2f`, `Vec4f`, `Vec4u`, and `Mat4f` aliases of its types. `Mat4f` changes from `float[<4>][4]` to the `std::math` type `Matrix4f`. The size, the alignment, and the storage order stay the same. Code that indexes the matrix as an array must change. Then `gpu::Mat4f` and `c3sl::Mat4f` are one type. A file that imports both libraries still writes a prefix, or the standard name `Matrix4f` (section 3.3). | One matrix type on both sides |
 | Enable the `shaderZeroInitializeWorkgroupMemory` device feature and add it to the required device profile. Vulkan 1.3 requires every device to support it, so no device is lost. SPIR-V has no capability for this feature, so reflection cannot find it. | A `@Workgroup` variable without `@noinit` |
 | Enable `shaderBufferInt64Atomics` and `shaderSharedInt64Atomics` when the adapter has them, and report them in `DeviceCaps`. | Atomic operations on `long` and `ulong` |
 | Compare the subgroup capabilities of a shader with the operation groups and the stages that the device reports in `VkPhysicalDeviceSubgroupProperties`. Pipeline creation fails with `UNSUPPORTED_FEATURE` when one is missing. | Subgroup operations |

@@ -87,9 +87,12 @@ is a struct with one member, the GPU address, and it is 8 bytes on both sides
 (section 4.4). `Mat4f` is the support library name for `Matrix4f`, the 4x4
 matrix type of the C3 standard library (section 4.2).
 
-The `c3sl::` prefix on `Mat4f` is needed today, because `gpu.c3l` declares a
-different `Mat4f`. The prefix goes away when `gpu.c3l` uses the support
-library types (architecture, section 10).
+The `c3sl::` prefix on `Mat4f` is needed, because `gpu.c3l` also declares a
+`Mat4f`. `c3c` 0.8.6 reports two aliases with one name as ambiguous, even
+when both name the same type. A file that imports `std::math` can write
+`Matrix4f` instead, which has no second declaration. On the migration branch
+of `gpu.c3l`, `gpu::Mat4f` and `c3sl::Mat4f` are one type (architecture,
+section 10), so a value of one is a value of the other with no cast.
 
 ### The shader file
 
