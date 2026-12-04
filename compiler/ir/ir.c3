@@ -44,6 +44,8 @@ enum Op {
     BARRIER,
     DISCARD,
     DERIVATIVE,
+    RESOURCE,
+    RESOURCE_METHOD,
     SLOT_POINTER,
     ADD,
     SUB,
@@ -127,6 +129,8 @@ struct Global {
     GlobalKind kind;
     bool noinit;
     uint constant;
+    uint set;
+    uint binding;
 }
 
 <* A parameter. With `by_pointer`, the caller passes the memory of one of its slots of the type `type`. The

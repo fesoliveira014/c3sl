@@ -95,6 +95,7 @@ struct FunctionState {
     bool active;
     bool pointer_allowed;
     bool pointer_here;
+    bool resource_allowed;
     uint function;
     TypeId result;
     List{ScopeEntry} names;
@@ -148,6 +149,7 @@ fn uint Checker.function_of(&self, uint symbol, TypeId instance) {
     }
     info.params_count = (uint)self.params.len() - info.params_start;
     foreach (&param : self.params.array_view()[info.params_start:info.params_count]) {
+        if (info.is_builtin && param.type != POISON_TYPE && self.holds_resource(param.type)) continue;
         if (param.type != POISON_TYPE && !self.check_pointer_use(param.type, param.span, true)) {
             param.type = POISON_TYPE;
         }
@@ -420,6 +422,7 @@ fn void Checker.check_local(&self, Context context, StmtId id, Stmt stmt) {
     uint constant = 0;
     if (stmt.a != syntax::NO_EXPR) {
         self.current.pointer_allowed = pointer;
+        self.current.resource_allowed = stmt.type != syntax::NO_TYPE && type == POISON_TYPE;
         TypeId value = self.check_expr(context, stmt.a, type);
         if (stmt.type == syntax::NO_TYPE) type = value;
         self.convert(context, stmt.a, type);

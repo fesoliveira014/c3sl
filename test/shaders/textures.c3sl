@@ -1,0 +1,42 @@
+module shader_test::textures_pass;
+import c3sl, shader_test::quad;
+
+Texture2d{float}[]  texture_heap @Binding(0, 0);
+Image2d{float}[]    storage_heap @Binding(0, 1);
+Sampler[]           sampler_heap @Binding(0, 2);
+TextureCube{float}[] cube_heap   @Binding(0, 6);
+Texture2d{uint}[]   utexture_heap @Binding(0, 0);
+Texture2d{float}    font         @Binding(1, 0);
+Texture2dMs{float}  samples      @Binding(1, 1);
+Image3d{uint}       volume       @Binding(1, 2);
+
+struct Varyings {
+    float[<4>] position @Position;
+    float[<2>] uv       @Location(0);
+    uint       index    @Location(1) @Flat;
+}
+
+fn float[<4>] sample_2d(uint texture, uint sampler, float[<2>] uv) {
+    return texture_heap[texture - 1].sample(sampler_heap[sampler - 1], uv);
+}
+
+fn float[<4>] fragment(QuadPush push @Push, Varyings input) @Fragment {
+    float[<4>] a = sample_2d(input.index, input.index, input.uv);
+    float[<4>] b = font.sample_lod(sampler_heap[0], input.uv, 1.0f);
+    float c = texture_heap[0].sample_compare(sampler_heap[1], input.uv, 0.5f);
+    uint[<4>] d = utexture_heap[input.index].fetch({ 1, 2 }, 0);
+    int[<2>] e = font.size(0);
+    float[<4>] f = storage_heap[input.index].load({ 1, 2 });
+    storage_heap[0].store({ 3, 4 }, f);
+    int[<2>] g = storage_heap[0].size();
+    float[<4>] h = samples.fetch({ 0, 0 }, 1);
+    float k = cube_heap[0].sample_compare(sampler_heap[1], { input.uv.x, input.uv.y, 1.0f }, 0.5f);
+    uint[<4>] v = volume.load({ 1, 2, 3 });
+    volume.store({ 1, 1, 1 }, v);
+    float[<4>] sizes = { (float)e.x, (float)e.y, (float)g.x, (float)g.y };
+    return a + b + c + (float[<4>])d + sizes + h + k;
+}
+
+fn float[<4>] vertex(QuadPush push @Push, uint vertex_index @VertexIndex) @Vertex {
+    return font.sample_lod(sampler_heap[0], { 0.5f, 0.5f }, 0.0f);
+}

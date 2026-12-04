@@ -191,3 +191,28 @@ fn float[<4>] fragment(Varyings input, uint sample @SampleIndex) @Fragment {
     assert(count_instructions(fragment, spirv::OP_FWIDTH) == 1);
     assert(count_instructions(fragment, spirv::OP_COMPOSITE_CONSTRUCT) >= 1);
 }
+
+fn void test_resource_access() @test {
+    const String TEXT = `
+Texture2d{float}[] heap @Binding(0, 0);
+Sampler[] samplers @Binding(0, 2);
+fn float[<4>] fragment(uint index @Location(0) @Flat, float[<2>] uv @Location(1)) @Fragment {
+    return heap[index].sample(samplers[0], uv) + heap[1].sample_lod(samplers[0], uv, 0.0f);
+}`;
+    String ir = lower_text(TEXT);
+    assert(ir.contains("RESOURCE Texture2d{float} global 0 [%"), "%s", ir);
+    assert(ir.contains("non-uniform"), "%s", ir);
+    uint[] words = spirv_text(TEXT, "fragment");
+    assert(count_instructions(words, spirv::OP_TYPE_RUNTIME_ARRAY) == 2);
+    assert(count_instructions(words, spirv::OP_IMAGE_SAMPLE_IMPLICIT_LOD) == 1);
+    assert(count_instructions(words, spirv::OP_IMAGE_SAMPLE_EXPLICIT_LOD) == 1);
+    usz non_uniform = 0;
+    usz index = 5;
+    while (index < words.len) {
+        uint count = words[index] >> 16;
+        bool decorate = (ushort)(words[index] & 0xffff) == spirv::OP_DECORATE;
+        if (decorate && words[index + 2] == spirv::DECORATION_NON_UNIFORM) non_uniform++;
+        index += count;
+    }
+    assert(non_uniform == 3, "%d NonUniform decorations, not 3", non_uniform);
+}

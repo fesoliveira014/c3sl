@@ -309,6 +309,10 @@ decisions, so the SPIR-V writer does not see them:
   it belongs to. `INPUT` reads a parameter, and `return` in an entry point
   writes the outputs. `c3sl::discard()` is `DISCARD`, and `ddx`, `ddy`, and
   `fwidth` are `DERIVATIVE`.
+- A resource module variable is a global of the kind `RESOURCE`, with its
+  set and binding. `RESOURCE` loads a resource or an element of an array of
+  them, and marks a non-uniform index. `RESOURCE_METHOD` is a built-in
+  method of a resource, such as `sample`.
 
 `c3slc --dump-ir` writes the IR of each function.
 
@@ -770,7 +774,7 @@ Phase 2 has these steps. Each step ends with a commit.
 | Step | Content | State |
 |---|---|---|
 | 1 | Vertex and fragment entry points: built-in values, `@Location` values, interface structs, interpolation, `discard()`, the derivatives, several entry points in one file. | Done |
-| 2 | Resources: `@Binding` variables, the texture and sampler types and their methods, resource arrays with non-uniform indexing. | |
+| 2 | Resources: `@Binding` variables, the texture and sampler types and their methods, resource arrays with non-uniform indexing. | Done |
 | 3 | The matrix types and the `std::math` subset that the test shaders use. | |
 | 4 | The `gpu::shader` module on the migration branch: the graphics push header and the heap helpers. | |
 | 5 | The `gpu.c3l` graphics test shaders in c3sl on the migration branch, run on the GPU. | |

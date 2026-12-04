@@ -7,6 +7,7 @@ const ulong BARRIER_MEMORY_BITS = 0x40 | 0x100 | 0x800;
 enum GlobalKind {
     TLOCAL,
     WORKGROUP,
+    RESOURCE,
 }
 
 <* The atomic operations of language section 16.3. *>
@@ -33,6 +34,8 @@ struct GlobalInfo {
     GlobalKind kind;
     bool noinit;
     uint constant;
+    uint set;
+    uint binding;
 }
 
 // --- Module variables ---
@@ -59,6 +62,12 @@ fn uint Checker.read_global(&self, uint symbol, Decl decl, SourceSpan span) {
     Context context = self.decl_context(self.symbols[symbol].decl);
     String name = self.symbols[symbol].name;
     AttributeSet attributes = self.read_attributes(context, decl.attributes);
+    Tag* binding = self.find_tag(attributes, "c3sl.binding");
+    if (binding) return self.read_resource_global(symbol, decl, binding, span);
+    if (self.find_tag(attributes, "c3sl.buffer")) {
+        self.error(span, "c3sl has no uniform or storage buffer bindings; data goes through a 'GpuPtr'");
+        return 0;
+    }
     Tag* storage = self.find_tag(attributes, "c3sl.storage");
     bool workgroup = storage && storage.value.kind == STRING && storage.value.text == "workgroup";
     if (decl.flags.is_extern) {
@@ -237,6 +246,12 @@ fn TypeId Checker.check_atomic(&self, Context context, ExprId id, AtomicKind kin
    or a parameter, when `top` is true. It cannot be in a struct, an array, or another pointer. *>
 fn bool Checker.check_pointer_use(&self, TypeId type, SourceSpan span, bool top) {
     TypeInfo info = *self.types.get(type);
+    if (self.holds_resource(type)) {
+        self.error(
+            span, "'%s' holds a resource; a resource is a module variable with '@Binding(set, binding)'",
+            self.types.name(type));
+        return false;
+    }
     if (info.kind == POINTER && top) return self.check_pointer_use(info.element, span, false);
     if (self.holds_pointer(type)) {
         self.error(

@@ -230,3 +230,35 @@ fn void test_graphics_entry_errors() @test {
         "fn void compute(DoublerPush push @Push) @Compute @LocalSize(1, 1, 1) { c3sl::discard(); }",
         "reaches 'discard'", "compute(");
 }
+
+fn void test_resource_errors() @test {
+    const String USE = `
+fn void compute(DoublerPush push @Push) @Compute @LocalSize(1, 1, 1) {}`;
+    expect_check_error("Texture2d{float} t;" +++ USE, "needs 'tlocal'", "t;");
+    expect_check_error("uint[] t @Binding(0, 0);" +++ USE, "a slice is not available here", "[] t");
+    expect_check_error("uint t @Binding(0, 0);" +++ USE, "'@Binding' is for a resource", "t @");
+    expect_check_error("Texture2d{double} t @Binding(0, 0);" +++ USE, "texel type of 'Texture2d{double}'", "t @");
+    expect_check_error("Texture2d{float} t @Binding(-1, 0);" +++ USE, "two integers of 0 or more", "@Binding");
+    expect_check_error("fn void f(Sampler s) {}" +++ USE, "'Sampler' holds a resource", "s)");
+    expect_check_error(`struct Rec { Sampler s; }
+fn void g(Rec r) {}` +++ USE, "'Rec' holds a resource", "r)");
+    const String DECLS = `Texture2d{float} t @Binding(0, 0);
+Sampler s @Binding(0, 1);
+Texture2d{uint} u @Binding(0, 2);
+`;
+    expect_check_error(
+        DECLS +++ "fn float[<4>] fragment() @Fragment { Sampler copy = s; return {}; }",
+        "'Sampler' holds a resource", "copy");
+    expect_check_error(
+        DECLS +++ "fn float[<4>] fragment() @Fragment { uint x = (uint)s; return {}; }",
+        "a resource can only call one of its methods", "s; return");
+    expect_check_error(
+        DECLS +++ "fn float[<4>] fragment() @Fragment { return { u.sample_compare(s, { 0, 0 }, 0.5f), 0, 0, 0 }; }",
+        "depth comparison needs a texture of 'float'", "sample_compare");
+    expect_check_error(
+        DECLS +++ "fn float[<4>] vertex() @Vertex { return t.sample(s, { 0.5f, 0.5f }); }",
+        "a vertex entry point reaches 'sample'", "vertex(");
+    expect_check_error(
+        DECLS +++ "fn float[<4>] fragment() @Fragment { return t.load({ 0, 0 }); }",
+        "'Texture2d{float}' has no method 'load'", "load");
+}

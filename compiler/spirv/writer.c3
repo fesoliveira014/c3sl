@@ -53,6 +53,8 @@ struct Writer {
     List{uint} interface_variables;
     List{uint} function_ids;
     List{uint} io_variables;
+    List{SampledImageType} sampled_types;
+    List{SampledImageType} depth_types;
     uint entry;
     uint push_variable;
     List{uint} global_variables;
@@ -99,6 +101,8 @@ fn void Writer.init_lists(&self) {
     self.interface_variables.tinit();
     self.function_ids.tinit();
     self.io_variables.tinit();
+    self.sampled_types.tinit();
+    self.depth_types.tinit();
     self.push_members.tinit();
     self.values.tinit();
     self.slot_variables.tinit();
@@ -230,8 +234,16 @@ fn uint Writer.type_id(&self, TypeId type, bool explicit_layout = false) {
             uint element = self.type_id(info.element);
             id = self.new_id();
             emit(&self.globals, OP_TYPE_VECTOR, { id, element, info.length });
+        case RESOURCE:
+            id = self.resource_type(type, false);
         case ARRAY:
             uint element = self.type_id(info.element, layout);
+            if (info.length == 0) {
+                id = self.new_id();
+                emit(&self.globals, OP_TYPE_RUNTIME_ARRAY, { id, element });
+                self.add_capability(CAPABILITY_RUNTIME_DESCRIPTOR_ARRAY);
+                break;
+            }
             uint length = self.uint_constant(info.length);
             id = self.new_id();
             emit(&self.globals, OP_TYPE_ARRAY, { id, element, length });
@@ -598,6 +610,10 @@ fn void Writer.write_inst(&self, ValueId id) {
             );
         case SLOT_POINTER:
             result = self.slot_variables[(sz)inst.a];
+        case RESOURCE:
+            result = self.resource_value(&inst);
+        case RESOURCE_METHOD:
+            result = self.resource_method(&inst, args);
         case DISCARD:
             emit(&self.code, OP_TERMINATE_INVOCATION, {});
             self.label(self.new_id());
@@ -742,6 +758,7 @@ fn uint Writer.chain(&self, uint variable, uint storage, TypeId type, uint[] pat
 fn uint Writer.global_variable(&self, uint index) {
     if (self.global_variables[(sz)index] != 0) return self.global_variables[(sz)index];
     ir::Global global = self.program.globals[(sz)index];
+    if (global.kind == RESOURCE) return self.resource_variable(index);
     bool private = global.kind == TLOCAL;
     uint storage = private ? STORAGE_CLASS_PRIVATE : STORAGE_CLASS_WORKGROUP;
     uint pointer = self.pointer_id(storage, self.type_id(global.type));

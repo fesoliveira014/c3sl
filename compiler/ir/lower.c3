@@ -82,6 +82,8 @@ fn Module lower_program(Checker* checker, Allocator allocator) {
                 .kind     = global.kind,
                 .noinit   = global.noinit,
                 .constant = constant,
+                .set      = global.set,
+                .binding  = global.binding,
             });
         }
         lowerer.function_map.tinit();
@@ -382,6 +384,7 @@ fn ValueId Lowerer.lower_value(&self, ExprId id, ExprFacts facts) {
         case NAME:
         case MEMBER:
         case INDEX:
+            if (self.types.kind(facts.type) == RESOURCE) return self.lower_resource(id);
             Place place = self.place(id);
             return self.read(&place);
         case UNARY:
@@ -612,6 +615,8 @@ fn ValueId Lowerer.lower_call(&self, ExprId id, Expr expr, ExprFacts facts) {
         case DISCARD:
             self.emit({ .op = DISCARD, .type = check::VOID_TYPE });
             return NO_VALUE;
+        case RESOURCE_METHOD:
+            return self.lower_resource_method(expr, facts);
         case DERIVATIVE:
             ValueId value = self.lower_expr(self.checker.arg_value(self.file, (ExprId)args[0]));
             return self.emit({ .op = DERIVATIVE, .type = facts.type, .a = (uint)value, .b = facts.index });
@@ -1093,4 +1098,43 @@ fn void Lowerer.write(&self, Place* place, ValueId value) {
         case VALUE:
             unreachable("the checker accepted an assignment to a value");
     }
+}
+
+// --- Resources ---
+
+<* A resource: a resource module variable, or one element of an array of them. `RESOURCE` has the variable in
+   `a`, the index in `b` or NO_VALUE, and 1 in `c` when the index is not a constant. Such an index can differ
+   between invocations, so the access is non-uniform (language, section 9). *>
+fn ValueId Lowerer.lower_resource(&self, ExprId id) {
+    Expr expr = *self.tree().expr(id);
+    while (expr.kind == PAREN) {
+        id = expr.a;
+        expr = *self.tree().expr(id);
+    }
+    TypeId type = self.facts(id).type;
+    if (expr.kind == INDEX) {
+        uint global = self.facts(expr.a).index;
+        ValueId index = self.lower_expr(expr.b);
+        bool constant = self.checker.constant_of(self.file, expr.b) != null;
+        return self.emit({ .op = RESOURCE, .type = type, .a = global, .b = (uint)index, .c = constant ? 0 : 1 });
+    }
+    return self.emit({ .op = RESOURCE, .type = type, .a = self.facts(id).index, .b = (uint)NO_VALUE });
+}
+
+<* A built-in method of a resource. The arguments are the resource, then the method arguments in the order
+   of the parameters. *>
+fn ValueId Lowerer.lower_resource_method(&self, Expr expr, ExprFacts facts) {
+    SyntaxTree* tree = self.tree();
+    FunctionInfo method = self.checker.functions[facts.function];
+    List{uint} values;
+    values.tinit();
+    values.push((uint)self.lower_resource(tree.expr(expr.a).a));
+    for (uint i = 1; i < method.params_count; i++) values.push((uint)NO_VALUE);
+    foreach (position, arg : tree.ids(expr.list)) {
+        Expr item = *tree.expr((ExprId)arg);
+        sz param = item.kind == NAMED_ARG ? (sz)self.facts((ExprId)arg).index : (sz)position;
+        ExprId value = item.kind == NAMED_ARG ? item.a : (ExprId)arg;
+        values.set(param + 1, (uint)self.lower_expr(value));
+    }
+    return self.emit({ .op = RESOURCE_METHOD, .type = facts.type, .a = facts.index }, values.array_view());
 }

@@ -439,6 +439,9 @@ fn TypeId Checker.resolve_type(&self, Context context, TypeRefId id) {
         case OPTIONAL:
             self.error(span, "an optional type is host-only: a shader cannot use it");
         case SLICE:
+            TypeId inner = self.resolve_type(context, ref.inner);
+            if (inner == POISON_TYPE) return POISON_TYPE;
+            if (self.types.kind(inner) == RESOURCE) return self.types.array(inner, 0);
             self.error(span, "a slice is not available here");
         case FUNCTION:
             self.error(span, "a function type is host-only: a shader cannot use it");
@@ -596,6 +599,15 @@ fn TypeId Checker.make_type(&self, uint index, TypeId generic, TypeId[] args = {
         .is_gpu_ptr = kind == STRUCT && symbol.name == "GpuPtr" && self.is_c3sl_symbol(index),
     });
     if (kind == STRUCT) return type;
+    ResourceKind resource = kind == TYPEDEF && self.is_c3sl_symbol(index) ? resource_named(symbol.name) : NONE;
+    if (resource != NONE) {
+        TypeInfo* info = self.types.get(type);
+        info.kind = RESOURCE;
+        info.resource = resource;
+        info.element = args.len > 0 ? args[0] : VOID_TYPE;
+        info.state = DONE;
+        return type;
+    }
     Context context = self.decl_context(symbol.decl, args.len > 0 ? type : POISON_TYPE);
     TypeId backing = INT_TYPE;
     if (decl.type != syntax::NO_TYPE) {

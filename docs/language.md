@@ -665,7 +665,7 @@ C3 requires that the name of a user attribute starts with an uppercase letter.
 | Attribute | On | Meaning |
 |---|---|---|
 | `@Binding(set, binding)` | A global variable | A resource at that descriptor set and binding |
-| `@Uniform`, `@Storage` | A global variable | A buffer binding of that kind (not used with `gpu.c3l`) |
+| `@Uniform`, `@Storage` | A global variable | A buffer binding of that kind (not used with `gpu.c3l`). `c3slc` does not support them yet; data goes through a `GpuPtr`. |
 | `@Workgroup` | A global variable | One copy of the variable for each workgroup. Its invocations share it (section 16.2). |
 | `@Std430` | A struct | Always check this struct with the `std430` rules |
 
@@ -906,12 +906,48 @@ Built-in methods read and write resources:
 |---|---|
 | `texture.sample(sampler, uv)` | Sample with automatic level of detail. Fragment stage only. |
 | `texture.sample_lod(sampler, uv, lod)` | Sample at an explicit level. Any stage. |
-| `texture.sample_compare(sampler, uv, reference)` | Depth comparison |
+| `texture.sample_compare(sampler, uv, reference)` | Depth comparison with automatic level of detail. Fragment stage only, and a texture of `float` only. |
 | `texture.fetch(coord, lod)`, `texture.size(lod)` | Read one texel; query the size |
 | `image.load(coord)`, `image.store(coord, value)` | Storage image access |
 
 When the index of a resource array is not a constant, `c3slc` marks the access
 as non-uniform. The shader author does not write a qualifier for this.
+
+`c3slc` applies these rules to resources:
+
+- The type of a resource variable is a resource type, an array of them, or
+  an array with no fixed length (`Texture2d{float}[]`). The texel type is
+  `float`, `int`, or `uint`. A resource variable has no initializer and is
+  not `tlocal`. Two variables can have the same binding, as
+  `texture_heap` and `utexture_heap` have below.
+- A resource can only call one of its methods or be the sampler argument of
+  one. It cannot be a local variable, a parameter, a return value, a struct
+  member, or data in GPU memory. A function that needs a texture takes its
+  index, as `sample_2d` below does.
+- An entry point that is not a fragment shader cannot reach `sample` or
+  `sample_compare`, directly or through a call (section 8.1).
+
+`c3slc` writes a resource as a `UniformConstant` variable with the
+`DescriptorSet` and `Binding` decorations. These forms come from the output
+of `glslc` for the same GLSL code, and `spirv-val` accepts them for Vulkan
+1.3 (`test/shaders/textures.c3sl` has the test cases):
+
+- A texture is an `OpTypeImage` with `Sampled` 1, a storage image one with
+  `Sampled` 2, and both have the format `Unknown`. A load or a store adds
+  `StorageImageReadWithoutFormat` or `StorageImageWriteWithoutFormat`. The
+  `gpu.c3l` GLSL shaders need the same features
+  (`GL_EXT_shader_image_load_formatted`).
+- An array with no fixed length is an `OpTypeRuntimeArray`, with the
+  `RuntimeDescriptorArray` capability.
+- `sample_compare` makes the sampled image from the `Depth` 1 form of the
+  image type, as `glslang` does.
+- A non-uniform access decorates the `OpAccessChain`, the loaded resource,
+  and the `OpSampledImage` with `NonUniform`. It adds `ShaderNonUniform` and
+  `SampledImageArrayNonUniformIndexing` or
+  `StorageImageArrayNonUniformIndexing`.
+- `size` is `OpImageQuerySizeLod`, or `OpImageQuerySize` for a multisampled
+  texture and a storage image, with the `ImageQuery` capability. `fetch` on
+  a multisampled texture uses the `Sample` image operand.
 
 `gpu.c3l` ships its conventions as a c3sl module. This sketch passes the C3
 type checker:

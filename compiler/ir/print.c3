@@ -184,6 +184,11 @@ fn void? write_inst(Module* program, Function* function, ValueId id, OutStream o
             io::fprintf(out, " %s global %d", AtomicKind::from_ordinal(inst.b), inst.a)!;
         case BARRIER:
             io::fprintf(out, " %s 0x%x", inst.a == 1 ? "workgroup" : "memory", inst.b)!;
+        case RESOURCE:
+            io::fprintf(out, " global %d", inst.a)!;
+            if (inst.b != (uint)NO_VALUE) io::fprintf(out, " [%%%d]%s", inst.b, inst.c == 1 ? " non-uniform" : "")!;
+        case RESOURCE_METHOD:
+            io::fprintf(out, " %s", ResourceMethod::from_ordinal(inst.a))!;
         case DERIVATIVE:
             io::fprintf(out, " %s %%%d", inst.b == 0 ? "ddx" : inst.b == 1 ? "ddy" : "fwidth", inst.a)!;
         case GPU_LOAD:

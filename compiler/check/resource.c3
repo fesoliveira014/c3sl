@@ -1,0 +1,149 @@
+module c3slc::check;
+import std::collections::list;
+import c3slc::syntax @public;
+
+<* The built-in methods of the resource types. The support library declares their signatures. *>
+enum ResourceMethod {
+    SAMPLE,
+    SAMPLE_LOD,
+    SAMPLE_COMPARE,
+    FETCH,
+    SIZE,
+    LOAD,
+    STORE,
+}
+
+fn ResourceKind resource_named(String name) {
+    switch (name) {
+        case "Sampler": return SAMPLER;
+        case "AccelerationStructure": return ACCELERATION_STRUCTURE;
+        case "Texture2d": return TEXTURE_2D;
+        case "Texture3d": return TEXTURE_3D;
+        case "TextureCube": return TEXTURE_CUBE;
+        case "Texture2dMs": return TEXTURE_2D_MS;
+        case "Image2d": return IMAGE_2D;
+        case "Image3d": return IMAGE_3D;
+        default: return NONE;
+    }
+}
+
+<* The resource type of `type`: the type itself, or the element of an array of resources. POISON_TYPE when
+   it is neither. *>
+fn TypeId TypeTable.resource_of(&self, TypeId type) {
+    TypeInfo* info = self.get(type);
+    if (info.kind == RESOURCE) return type;
+    if (info.kind == ARRAY && self.kind(info.element) == RESOURCE) return info.element;
+    return POISON_TYPE;
+}
+
+fn bool Checker.holds_resource(&self, TypeId type) {
+    TypeInfo info = *self.types.get(type);
+    switch (info.kind) {
+        case RESOURCE:
+            return true;
+        case ARRAY:
+        case POINTER:
+            return self.holds_resource(info.element);
+        case STRUCT:
+            if (!self.complete(type)) return false;
+            foreach (member : self.types.members_of(type)) {
+                if (self.holds_resource(member.type)) return true;
+            }
+            return false;
+        default:
+            return false;
+    }
+}
+
+<* Read a module variable with `@Binding(set, binding)`: a resource, or an array of resources (language,
+   section 9). The result is an index + 1 into `globals`, or 0 after an error. *>
+fn uint Checker.read_resource_global(&self, uint symbol, Decl decl, Tag* binding, SourceSpan span) {
+    Context context = self.decl_context(self.symbols[symbol].decl);
+    String name = self.symbols[symbol].name;
+    if (decl.flags.is_tlocal) {
+        self.error(span, "the resource '%s' cannot be 'tlocal'", name);
+        return 0;
+    }
+    if (decl.type == syntax::NO_TYPE) {
+        self.error(span, "the resource '%s' needs a type", name);
+        return 0;
+    }
+    TypeId type = self.resolve_type(context, decl.type);
+    if (type == POISON_TYPE) return 0;
+    TypeId resource = self.types.resource_of(type);
+    if (resource == POISON_TYPE) {
+        self.error(
+            span, "'@Binding' is for a resource or an array of resources, not '%s'; data goes through a 'GpuPtr'",
+            self.types.name(type));
+        return 0;
+    }
+    TypeInfo info = *self.types.get(resource);
+    if (info.element != VOID_TYPE) {
+        TypeId texel = self.types.flat(info.element);
+        if (texel != FLOAT_TYPE && texel != INT_TYPE && texel != UINT_TYPE) {
+            self.error(span, "the texel type of '%s' is 'float', 'int', or 'uint'", info.name);
+            return 0;
+        }
+    }
+    if (decl.value != syntax::NO_EXPR) {
+        self.error(self.expr_span(context.file, decl.value), "a resource cannot have an initializer");
+        return 0;
+    }
+    ConstValue set = self.list_element(binding.value, 0);
+    ConstValue slot = self.list_element(binding.value, 1);
+    if (set.kind != INT || slot.kind != INT || set.integer < 0 || slot.integer < 0 || set.integer > uint::max ||
+        slot.integer > uint::max) {
+        self.error(binding.span, "'@Binding(set, binding)' needs two integers of 0 or more");
+        return 0;
+    }
+    self.globals.push({
+        .symbol  = symbol,
+        .name    = name,
+        .type    = type,
+        .kind    = RESOURCE,
+        .set     = (uint)set.integer,
+        .binding = (uint)slot.integer,
+    });
+    return (uint)self.globals.len();
+}
+
+<* Check a call of a built-in method of a resource, such as `texture.sample(sampler, uv)`. `symbol` is the
+   method in the support library. `sample` and `sample_compare` choose the level of detail from the
+   derivatives, so only a fragment shader can use them. *>
+fn TypeId Checker.check_resource_method(
+    &self, Context context, ExprId id, Expr expr, uint symbol, TypeId receiver, SourceSpan span
+) {
+    String name = self.symbols[symbol].name;
+    ResourceMethod method;
+    switch (name) {
+        case "sample": method = SAMPLE;
+        case "sample_lod": method = SAMPLE_LOD;
+        case "sample_compare": method = SAMPLE_COMPARE;
+        case "fetch": method = FETCH;
+        case "size": method = SIZE;
+        case "load": method = LOAD;
+        case "store": method = STORE;
+        default:
+            self.error(span, "the method '%s' is not supported yet", name);
+            return POISON_TYPE;
+    }
+    if (method == SAMPLE_COMPARE && self.types.flat(self.types.get(receiver).element) != FLOAT_TYPE) {
+        self.error(span, "depth comparison needs a texture of 'float', not '%s'", self.types.name(receiver));
+        return POISON_TYPE;
+    }
+    uint function = self.function_of(symbol, receiver);
+    bool args_valid = self.check_args(
+        context:     context,
+        call:        id,
+        function:    function,
+        args:        self.tree(context.file).ids(expr.list),
+        first_param: 1,
+    );
+    if (!args_valid) return POISON_TYPE;
+    ExprFacts* facts = self.facts(context.file, id);
+    facts.operation = RESOURCE_METHOD;
+    facts.function = function;
+    facts.index = (uint)method.ordinal;
+    if (method == SAMPLE || method == SAMPLE_COMPARE) self.note_fragment_use(name);
+    return self.functions[function].result;
+}

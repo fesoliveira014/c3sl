@@ -23,6 +23,7 @@ enum Operation {
     BARRIER,
     DISCARD,
     DERIVATIVE,
+    RESOURCE_METHOD,
 }
 
 <* What the checker knows about one expression. `type` is the type of the expression; `target` is the type
@@ -30,7 +31,8 @@ enum Operation {
    `Checker.constants`, or 0. `index` is the local of a LOCAL, the symbol of a CONSTANT, the module variable
    of a GLOBAL, the member of a MEMBER or a DESIGNATOR, the parameter of a NAMED_ARG, the components of a
    SWIZZLE (two bits each, from bit 4; the count in bits 0 to 3), the AtomicKind of an ATOMIC call, the
-   memory bits of a BARRIER call, and 0, 1, or 2 for `ddx`, `ddy`, or `fwidth` in a DERIVATIVE call. `function` is the called function of a CALL, and 1 for a BARRIER call of
+   memory bits of a BARRIER call, 0, 1, or 2 for `ddx`, `ddy`, or `fwidth` in a DERIVATIVE call, and the
+   ResourceMethod of a RESOURCE_METHOD call. `function` is the called function of a CALL, and 1 for a BARRIER call of
    `workgroup_barrier`. *>
 struct ExprFacts {
     TypeId type;
@@ -111,6 +113,8 @@ fn TypeId Checker.check_expr(&self, Context context, ExprId id, TypeId expected 
     bool pointer_allowed = self.current.pointer_allowed;
     self.current.pointer_allowed = false;
     self.current.pointer_here = pointer_allowed;
+    bool resource_allowed = self.current.resource_allowed;
+    self.current.resource_allowed = false;
     TypeId type = self.check_expr_kind(
         context:  context,
         id:       id,
@@ -121,6 +125,12 @@ fn TypeId Checker.check_expr(&self, Context context, ExprId id, TypeId expected 
         self.error(
             self.expr_span(context.file, id), "a local pointer can be used only with '*' or '.', as the value of "
             "a pointer variable, or as an argument (language, section 4.5)");
+        return POISON_TYPE;
+    }
+    if (type != POISON_TYPE && !resource_allowed && self.types.resource_of(type) != POISON_TYPE) {
+        self.error(
+            self.expr_span(context.file, id), "a resource can only call one of its methods, as in "
+            "'texture.sample(sampler, uv)', or be the sampler argument of one (language, section 9)");
         return POISON_TYPE;
     }
     ExprFacts* facts = self.facts(context.file, id);
@@ -293,7 +303,7 @@ fn TypeId Checker.check_name(&self, Context context, ExprId id, Expr expr, TypeI
             ExprFacts* facts = self.facts(context.file, id);
             facts.ref = GLOBAL;
             facts.index = global - 1;
-            facts.assignable = true;
+            facts.assignable = self.globals[(sz)global - 1].kind != RESOURCE;
             return self.globals[(sz)global - 1].type;
         case FUNCTION:
             self.error(
@@ -1375,6 +1385,7 @@ fn TypeId Checker.check_swizzle(
 fn TypeId Checker.check_index(&self, Context context, ExprId id, Expr expr) {
     SyntaxTree* tree = self.tree(context.file);
     SourceSpan span = tree.span(expr.token);
+    self.current.resource_allowed = true;
     TypeId base = self.check_expr(context, expr.a);
     Expr index_expr = *tree.expr(expr.b);
     if (index_expr.kind == UNARY && index_expr.op == CARET) {
@@ -1404,7 +1415,7 @@ fn TypeId Checker.check_index(&self, Context context, ExprId id, Expr expr) {
         return POISON_TYPE;
     }
     ConstValue* value = self.constant_of(context.file, expr.b);
-    if (value && (value.integer < 0 || value.integer >= info.length)) {
+    if (value && (value.integer < 0 || (info.length > 0 && value.integer >= info.length))) {
         self.error(
             self.expr_span(context.file, expr.b), "the index %s is out of range for '%s'", tree.text(index_expr.token),
             info.name);
@@ -1621,6 +1632,7 @@ fn TypeId Checker.check_method_call(&self, Context context, ExprId id, Expr expr
     SyntaxTree* tree = self.tree(context.file);
     SourceSpan span = tree.span(callee.token);
     String name = tree.text(callee.token);
+    self.current.resource_allowed = true;
     TypeId receiver = self.check_expr(context, callee.a);
     if (receiver == POISON_TYPE) return POISON_TYPE;
     TypeInfo info = *self.types.get(receiver);
@@ -1631,6 +1643,7 @@ fn TypeId Checker.check_method_call(&self, Context context, ExprId id, Expr expr
         self.error(span, "'%s' has no method '%s'", info.name, name);
         return POISON_TYPE;
     }
+    if (info.kind == RESOURCE) return self.check_resource_method(context, id, expr, symbol, receiver, span);
     if (!info.is_gpu_ptr) {
         self.error(span, "methods are planned for phase 3");
         return POISON_TYPE;
@@ -1722,6 +1735,7 @@ fn bool Checker.check_args(&self, Context context, ExprId call, uint function, u
         }
         given[param] = true;
         self.current.pointer_allowed = self.types.kind(params[param].type) == POINTER;
+        self.current.resource_allowed = self.types.kind(params[param].type) == RESOURCE;
         TypeId type = self.check_expr(context, value, params[param].type);
         if (type == POISON_TYPE || !self.convert(context, value, params[param].type)) ok = false;
         if (item.kind == NAMED_ARG) {
@@ -1776,6 +1790,8 @@ fn String Checker.gpu_type_problem(&self, TypeId type) {
             return "a 'bool' is not allowed in GPU memory; use 'uint', or a bool field of a bitstruct";
         case POINTER:
             return "a local pointer cannot be in GPU memory; use a 'GpuPtr'";
+        case RESOURCE:
+            return "a resource is not data; it is a module variable with '@Binding(set, binding)'";
         case VECTOR:
         case ARRAY:
         case TYPEDEF:

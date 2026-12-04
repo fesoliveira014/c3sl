@@ -18,6 +18,20 @@ enum TypeKind {
     ENUM,
     CONSTDEF,
     BITSTRUCT,
+    RESOURCE,
+}
+
+<* The kind of a RESOURCE type of the support library (language, section 4.6). *>
+enum ResourceKind {
+    NONE,
+    SAMPLER,
+    ACCELERATION_STRUCTURE,
+    TEXTURE_2D,
+    TEXTURE_3D,
+    TEXTURE_CUBE,
+    TEXTURE_2D_MS,
+    IMAGE_2D,
+    IMAGE_3D,
 }
 
 enum LayoutState {
@@ -60,6 +74,7 @@ struct TypeInfo {
     bool is_signed;
     bool is_inline;
     bool is_gpu_ptr;
+    ResourceKind resource;
     LayoutState state;
     TypeId element;
     uint length;
@@ -178,9 +193,10 @@ fn TypeId TypeTable.array(&self, TypeId element, uint length) {
     TypeId found = self.find_composite(ARRAY, element, length);
     if (found != POISON_TYPE) return found;
     TypeInfo* inner = self.get(element);
+    String name = length == 0 ? string::tformat("%s[]", inner.name) : string::tformat("%s[%d]", inner.name, length);
     return self.add({
         .kind      = ARRAY,
-        .name      = self.own(string::tformat("%s[%d]", inner.name, length)),
+        .name      = self.own(name),
         .size      = inner.size * length,
         .alignment = inner.alignment,
         .state     = inner.state,
