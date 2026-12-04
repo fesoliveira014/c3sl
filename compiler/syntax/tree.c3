@@ -86,6 +86,7 @@ enum StmtKind {
     NEXTCASE,
     DEFER,
     CT_ASSERT,
+    CT_IF,
     ASSERT,
 }
 

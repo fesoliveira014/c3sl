@@ -94,6 +94,7 @@ struct Checker {
     FunctionState current;
     uint facts_from;
     uint facts_to;
+    String[] features;
 }
 
 <* Where `Checker.facts` reads the facts of one file: an instance of a generic function has its own facts
@@ -109,12 +110,14 @@ fn void init_checker(
     SourceMap* sources,
     DiagnosticList* diagnostics,
     SyntaxTree[] trees,
+    String[] features = {},
 ) {
     *checker = {
         .allocator   = allocator,
         .sources     = sources,
         .diagnostics = diagnostics,
         .trees       = trees,
+        .features    = features,
         .facts_from  = NO_FACTS_REDIRECT,
     };
     init_type_table(&checker.types, allocator);
@@ -292,7 +295,12 @@ fn bool Checker.feature_value(&self, uint file, ExprId id) {
     Expr* expr = tree.expr(id);
     switch (expr.kind) {
         case NAME:
-            return tree.text(expr.token) == "C3SL";
+            String name = tree.text(expr.token);
+            if (name == "C3SL") return true;
+            foreach (feature : self.features) {
+                if (feature == name) return true;
+            }
+            return false;
         case PAREN:
             return self.feature_value(file, expr.a);
         case UNARY:

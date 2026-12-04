@@ -848,6 +848,31 @@ fn StmtId? Parser.parse_block(&self) {
     return self.add_stmt({ .kind = BLOCK, .token = token, .list = self.take_list(mark) });
 }
 
+<* `$if condition: statements [$else statements] $endif`. Each branch is a BLOCK statement, but `$if` makes
+   no scope, as in C3. *>
+fn StmtId? Parser.parse_ct_if(&self) {
+    TokenIndex token = self.advance();
+    ExprId condition = self.parse_expr()!;
+    self.expect(COLON, "':' after the condition of '$if'")!;
+    StmtId then_branch = self.parse_ct_branch(token)!;
+    StmtId else_branch = NO_STMT;
+    if (self.at(CT_ELSE)) else_branch = self.parse_ct_branch(self.advance())!;
+    self.expect(CT_ENDIF, "'$endif' at the end of the '$if'")!;
+    return self.add_stmt({
+        .kind  = CT_IF,
+        .token = token,
+        .a     = condition,
+        .body  = then_branch,
+        .other = else_branch,
+    });
+}
+
+fn StmtId? Parser.parse_ct_branch(&self, TokenIndex token) {
+    uint mark = self.mark();
+    while (!self.at(CT_ELSE) && !self.at(CT_ENDIF) && !self.at(EOF)) self.push_id(self.parse_statement()!);
+    return self.add_stmt({ .kind = BLOCK, .token = token, .list = self.take_list(mark) });
+}
+
 fn TokenIndex Parser.parse_label(&self) {
     if (self.at(CONST_IDENT) && self.kind(1) == COLON) {
         TokenIndex label = self.advance();
@@ -938,6 +963,7 @@ fn StmtId? Parser.parse_statement(&self) {
             self.expect(SEMICOLON, "';' after 'assert'")!;
             return self.add_stmt({ .kind = ASSERT, .token = token, .list = args });
         case CT_IF:
+            return self.parse_ct_if();
         case CT_FOR:
         case CT_FOREACH:
         case CT_SWITCH:
@@ -1387,11 +1413,13 @@ fn void? Parser.parse_decl(&self) {
             if (!self.starts_type()) self.fail("expected a declaration")!;
             self.parse_global(first, false)!;
         case CT_ASSERT:
-            self.advance();
+            TokenIndex token = self.advance();
             ExprId condition = self.parse_expr()!;
-            if (self.accept(COLON)) self.parse_expr()!;
+            ExprId message = NO_EXPR;
+            if (self.accept(COLON)) message = self.parse_expr()!;
             self.expect(SEMICOLON, "';' after '$assert'")!;
-            self.push_decl({ .kind = CT_ASSERT, .first = first, .value = condition });
+            StmtId statement = self.add_stmt({ .kind = CT_ASSERT, .token = token, .a = condition, .b = message });
+            self.push_decl({ .kind = CT_ASSERT, .first = first, .value = condition, .body = statement });
         case MACRO:
             self.parse_host_only(MACRO);
         case INTERFACE:

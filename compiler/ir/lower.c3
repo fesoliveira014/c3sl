@@ -78,7 +78,7 @@ fn Module lower_program(Checker* checker, Allocator allocator) {
         Lowerer lowerer = { .checker = checker, .types = &checker.types, .program = &program };
         foreach (&global : checker.globals) {
             uint constant = 0;
-            if (global.constant != 0) constant = program.add_constant(checker.constants[(sz)global.constant - 1]) + 1;
+            if (global.constant != 0) constant = lowerer.add_constant(checker.constants[(sz)global.constant - 1]) + 1;
             program.globals.push({
                 .name     = global.name,
                 .type     = global.type,
@@ -126,6 +126,20 @@ fn String function_name(Checker* checker, FunctionInfo* info) {
     if (decl.owner == syntax::NO_TYPE && info.instance != check::POISON_TYPE) return checker.types.name(info.instance);
     if (decl.owner == syntax::NO_TYPE) return symbol.name;
     return checker.own(string::tformat("%s.%s", tree.text(tree.type(decl.owner).token), symbol.name));
+}
+
+<* Add a constant to the module. A LIST and its elements, which are in `Checker.constants`, are copied. *>
+fn uint Lowerer.add_constant(&self, ConstValue value) {
+    if (value.kind != LIST) return self.program.add_constant(value);
+    uint start = (uint)self.program.constants.len();
+    for (uint i = 0; i < value.list_count; i++) self.program.constants.push({});
+    for (uint i = 0; i < value.list_count; i++) {
+        ConstValue element = self.checker.constants[(sz)(value.list_start + i)];
+        if (element.kind == LIST) element = self.program.constants[(sz)self.add_constant(element)];
+        self.program.constants.set((sz)(start + i), element);
+    }
+    value.list_start = start;
+    return self.program.add_constant(value);
 }
 
 fn Function* Lowerer.current(&self) => self.program.functions.get_ref((sz)self.function);
@@ -203,6 +217,7 @@ fn void Lowerer.lower_function(&self, uint function, uint target, uint forms_sta
 
 fn ValueId Lowerer.constant(&self, TypeId type, ConstValue value) {
     TypeInfo* info = self.types.get(self.types.flat(type));
+    if (value.kind == LIST) return self.emit({ .op = CONSTANT, .type = type, .a = self.add_constant(value) });
     if (info.kind == VECTOR) {
         ValueId scalar = self.constant(info.element, value);
         return self.emit({ .op = SPLAT, .type = type, .a = (uint)scalar });
@@ -320,6 +335,11 @@ fn void Lowerer.lower_stmt(&self, StmtId id) {
             self.lower_switch(stmt);
         case DEFER:
             self.defers.push(stmt.body);
+        case CT_IF:
+            StmtId branch = self.checker.ct_branch(self.file, id);
+            if (branch != syntax::NO_STMT) {
+                foreach (child : tree.ids(tree.stmt(branch).list)) self.lower_stmt((StmtId)child);
+            }
         case RETURN:
             ValueId value = stmt.a != syntax::NO_EXPR ? self.lower_expr(stmt.a) : NO_VALUE;
             self.run_defers(0);
@@ -617,10 +637,7 @@ fn ValueId Lowerer.lower_init_list(&self, Expr expr, TypeId type) {
         Expr item = *tree.expr((ExprId)element);
         if (item.kind == DESIGNATOR) {
             uint member = self.facts((ExprId)element).index;
-            ValueId value = item.a == syntax::NO_EXPR
-                ? self.constant(check::BOOL_TYPE, check::bool_value(true))
-                : self.lower_expr(item.a);
-            parts.set(member, (uint)value);
+            parts.set(member, (uint)self.lower_expr(item.a));
         } else {
             parts.set(position, (uint)self.lower_expr((ExprId)element));
         }

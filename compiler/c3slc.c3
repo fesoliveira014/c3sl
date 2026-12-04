@@ -10,6 +10,7 @@ faultdef SEARCH_DIR_NOT_FOUND, SOURCE_ERRORS;
 struct CompileOptions {
     String[] inputs;
     String[] search_dirs;
+    String[] features;
 }
 
 struct Compilation {
@@ -18,6 +19,7 @@ struct Compilation {
     DiagnosticList diagnostics;
     List{SourceId} files;
     List{SyntaxTree} trees;
+    String[] features;
     Checker checker;
     bool has_checker;
     ir::Module program;
@@ -60,6 +62,7 @@ fn void destroy_compilation(Compilation* compilation) {
    @param [&in] options : "The input files and the search directories."
    @return "Nothing, or one of the faults above." *>
 fn void? find_modules(Compilation* compilation, CompileOptions* options) {
+    compilation.features = options.features;
     foreach (input : options.inputs) {
         SourceId? source = load_source(&compilation.sources, input);
         if (catch excuse = source) {
@@ -123,6 +126,7 @@ fn void? check_modules(Compilation* compilation) {
         sources:     &compilation.sources,
         diagnostics: &compilation.diagnostics,
         trees:       compilation.trees.array_view(),
+        features:    compilation.features,
     );
     compilation.has_checker = true;
     @pool() {

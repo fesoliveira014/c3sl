@@ -1,0 +1,33 @@
+# Compile time: $if, $assert, $feat, constant lists (language, sections 11 and 15). Text before "@@" goes before the entry point.
+$if 1 > 0: f = 1; $else f = 2; $endif
+$if true: float g = 1; $endif f = g;
+$if false: f = undefined_name; $endif
+$if false: f = 1; $else $if true: f = 3; $endif $endif
+$if u > 1: f = 1; $endif
+$if 1: f = 1; $endif
+$if $feat(C3SL): f = 1; $else f = undefined_name; $endif
+$if $feat(NO_SUCH_FLAG): f = undefined_name; $endif
+b = $feat(NO_SUCH_FLAG);
+$if $feat(C3SL) && 2 > 1: f = 1; $endif
+fn int pick() { $if true: return 1; $else return 2; $endif } @@ i = pick();
+fn int pick() { $if false: return 1; $endif } @@ i = pick();
+$assert 1 < 2;
+$assert 1 > 2 : "too big";
+$assert u > 2;
+$assert 1 < 2 @@ f = 1;
+$assert 1 > 2 : "nope"; @@ f = 1;
+const int[4] A = { 1, 2, 3, 4 }; @@ i = A[u % 4];
+const int[4] A = { 1, 2, 3, 4 }; $assert A.len == 4; $assert A[2] == 3; @@ i = A[2];
+const int[4] A = { 1, 2 }; @@ i = A[3];
+const int[4] A = {}; $assert A[3] == 0; @@ i = A[3];
+struct Sx { int a; int b; } const Sx C = { 1 }; @@ i = C.b;
+struct Sx { int a; int b; } @@ Sx s = { 1 }; i = s.b;
+const float[<3>] V = { 1, 2, 3 }; $assert V.y == 2; @@ fv.xyz = V;
+struct Sx { bool b; int x; float[2] y; } const Sx C = { .x = 2, .y = { 1, 2 } }; $assert C.x == 2; $assert !C.b; @@ f = C.y[1];
+struct Sx { bool b; int x; } const Sx C = { .b, .x = 1 }; @@ i = C.x;
+struct Sx { bool b; int x; } @@ Sx s = { .b, .x = 1 }; i = s.x;
+const float[2][2] GRID = { { 1, 2 }, { 3, 4 } }; @@ f = GRID[u % 2][1];
+const float[4] A = { 1, 2, 3, f }; @@ f = A[0];
+uint[<2>] v2 = { 1, 2 }; u = v2.len;
+float[3] arr; u = arr.len;
+$switch (u) $case 1: f = 1; $endswitch

@@ -154,7 +154,7 @@ fn void test_error_reports_position_and_recovers() @test {
 }
 
 fn void test_unsupported_statements_are_errors() @test {
-    expect_parse_error("module test;\nfn void f() {\n    $if 1: $endif\n}", "compile-time statement", { 3, 5 });
+    expect_parse_error("module test;\nfn void f() {\n    $switch 1 $endswitch\n}", "compile-time statement", { 3, 5 });
     expect_parse_error("module test;\nfn void f() { static int x; }", "declare it in the module", { 2, 15 });
     expect_parse_error("module test;\nconst X = fn int() => 1;", "lambda", { 2, 11 });
     expect_parse_error("module test;\nfn void f() { var n = 3; }", "only inside a macro", { 2, 15 });

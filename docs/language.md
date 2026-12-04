@@ -648,7 +648,7 @@ layouts, the host program does not compile.
 | `enum`, `constdef`, `bitstruct`, `typedef`, `alias` | Yes |
 | Generic struct, generic `typedef`, generic `alias` | Yes; each instance is made when used |
 | `attrdef` | Yes; `c3slc` reads the tags it knows and ignores the others |
-| `$assert` | Evaluated when `c3slc` can compute the expression; otherwise ignored |
+| `$assert` | `c3c` checks it. `c3slc` does not evaluate a `$assert` of a shared file yet; it evaluates each `$assert` of a shader file (section 11). |
 | Function declaration without a body | Host-only, except the built-in functions of module `c3sl` |
 | `union`, `interface`, `faultdef`, `macro`, global variables | Host-only, except the built-in macros of module `c3sl`. A shader declares its module variables in a shader file (section 16). |
 | A declaration with `@feat(!C3SL)` | Hidden from `c3slc` |
@@ -1100,7 +1100,8 @@ the subset in this document.
 | `defer` | Done in phase 3 |
 | `foreach` over the output slice of a mesh shader | Later, with the mesh stages |
 | Labelled `break`, `continue`, `switch`, and `foreach`; `nextcase` with an expression or `default`; `nextcase` before the end of a case | Later |
-| `$if`, `$assert`, `$feat(...)` on constants | Phase 3 |
+| `$if`, `$assert`, `$feat(...)` on constants; constant initializer lists | Done in phase 3 |
+| `$switch`, `$for`, `$foreach`, compile-time variables, the other `$` functions, and `@if` | Later |
 | `try`, `catch`, `!`, `!!`, `??`, `~` | Not available |
 
 `switch`, `foreach`, and `defer` follow C3, with these limits:
@@ -1135,6 +1136,31 @@ the subset in this document.
 `test/shaders/control.c3sl` uses each of these forms, and
 `test/data/conformance/statement_bodies.txt` holds the cases that `c3slc` and
 `c3c` must agree on.
+
+The compile-time forms also follow C3:
+
+- `$if condition: ... $else ... $endif` selects statements in a function
+  body. The condition is a constant bool or integer. `c3slc` checks and
+  compiles only the branch that the condition selects, and the branch makes
+  no scope. C3 has no `$elif`: write `$else $if ... $endif $endif`. A
+  declaration uses `@if` instead, which comes later.
+- `$assert condition;` and `$assert condition : "message";` work in a
+  function body and in a module of a shader file. The condition is a
+  constant. A false condition is an error with the message.
+- `$feat(NAME)` is a constant bool: true when the build defines the feature
+  flag (section 15).
+- A constant can be an initializer list for an array, a vector, or a struct,
+  as in `const Vec2f[4] CORNERS = { ... }`. A list with designators can leave
+  out members, which are zero. As in C3 0.8.6, a list without designators
+  gives every element or every member, or none (`{}`). A member, one
+  component, or an element at a constant index of a constant is a constant
+  too, so `$if SETTINGS.passes > 1:` works. In SPIR-V, the list is an
+  `OpConstantComposite`. A constant matrix comes later.
+- `.len` of a fixed array or a vector is a `uint` constant.
+
+`test/shaders/compile_time.c3sl` uses each of these forms, and
+`test/data/conformance/compile_time_bodies.txt` holds the cases that `c3slc`
+and `c3c` must agree on.
 
 Expressions follow C3:
 
@@ -1267,8 +1293,9 @@ profile is a build that does not allow `scalarBlockLayout`.
 ## 15. Variants
 
 c3sl has no preprocessor. A build passes feature flags to `c3slc` as it does
-to `c3c`. `@feat(NAME)` on a declaration and `$feat(NAME)` in an expression
-select code. Each set of flags produces its own set of output files. SPIR-V
+to `c3c`: `c3slc -D NAME` defines the flag `NAME`, as `c3c -D NAME` does.
+`@feat(NAME)` on a declaration and `$feat(NAME)` in an expression select
+code. `c3slc` always defines `C3SL`. Each set of flags produces its own set of output files. SPIR-V
 specialization constants are not planned; `gpu.c3l` decided against them for
 its pipelines.
 

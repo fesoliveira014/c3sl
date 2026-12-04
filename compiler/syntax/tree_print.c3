@@ -359,6 +359,16 @@ fn void SyntaxTree.print_stmt(&self, DString* out, StmtId id) {
             out.append("($assert ");
             self.print_expr(out, stmt.a);
             out.append(")");
+        case CT_IF:
+            out.append("($if ");
+            self.print_expr(out, stmt.a);
+            out.append(" ");
+            self.print_stmt(out, stmt.body);
+            if (stmt.other != NO_STMT) {
+                out.append(" $else ");
+                self.print_stmt(out, stmt.other);
+            }
+            out.append(")");
         case ASSERT:
             out.append("(assert ");
             self.print_expr_list(out, stmt.list, " ");

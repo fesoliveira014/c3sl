@@ -11,6 +11,7 @@ const String USAGE = `usage: c3slc [options] <file>...
 Options:
   -o <dir>         Write the output files to <dir>. The default is the current directory.
   -I <dir>         Search <dir> and its subdirectories for imported modules.
+  -D <name>        Define the feature flag <name> for '@feat' and '$feat', as 'c3c -D' does.
   --profile <name> The layout validation profile: 'scalar' (the default) or 'std430'.
   --check          Parse and check the input files and the files that they import. Write nothing.
   --list-modules   List the files that the input files import, directly or not.
@@ -35,6 +36,7 @@ struct Arguments {
     Mode mode;
     List{String} inputs;
     List{String} search_dirs;
+    List{String} features;
     String output_dir;
     c3slc::LayoutProfile profile;
 }
@@ -45,9 +47,11 @@ fn int main(String[] args) {
     Arguments arguments = { .output_dir = "." };
     arguments.inputs.init(mem);
     arguments.search_dirs.init(mem);
+    arguments.features.init(mem);
     defer {
         arguments.inputs.free();
         arguments.search_dirs.free();
+        arguments.features.free();
     }
     if (catch parse_arguments(args[1..], &arguments)) {
         io::eprintfn("%s", USAGE);
@@ -89,6 +93,14 @@ fn void? parse_arguments(String[] args, Arguments* arguments) {
                 arguments.search_dirs.push(args[++i]);
             case arg.starts_with("-I"):
                 arguments.search_dirs.push(arg[2..]);
+            case arg == "-D":
+                if (i + 1 >= args.len) {
+                    io::eprintfn("c3slc: '-D' must be followed by a feature flag");
+                    return INVALID_ARGUMENTS~;
+                }
+                arguments.features.push(args[++i]);
+            case arg.starts_with("-D"):
+                arguments.features.push(arg[2..]);
             case arg == "--profile":
                 String name = i + 1 < args.len ? args[++i] : "";
                 switch (name) {
@@ -138,6 +150,7 @@ fn int run(Arguments* arguments) {
         CompileOptions options = {
             .inputs      = arguments.inputs.array_view(),
             .search_dirs = arguments.search_dirs.array_view(),
+            .features    = arguments.features.array_view(),
         };
         failure = @catch(c3slc::find_modules(&compilation, &options));
         if (!failure) {

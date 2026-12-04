@@ -282,6 +282,8 @@ fn bool Checker.breaks_switch(&self, uint file, StmtId id) {
             return false;
         case IF:
             return self.breaks_switch(file, stmt.body) || self.breaks_switch(file, stmt.other);
+        case CT_IF:
+            return self.breaks_switch(file, self.ct_branch(file, id));
         default:
             return false;
     }

@@ -99,15 +99,62 @@ fn ConstValue? Checker.check_constant(&self, Context context, ExprId id, TypeId 
     self.current.active = active;
     if (type == POISON_TYPE) return BAD_LITERAL~;
     ConstValue* value = self.constant_of(context.file, id);
-    if (!value) {
-        if (self.tree(context.file).expr(id).kind == INIT_LIST) {
-            self.error(self.expr_span(context.file, id), "constant initializer lists are not supported yet");
+    if (!value && self.tree(context.file).expr(id).kind == INIT_LIST) {
+        if (self.types.kind(self.types.flat(type)) == MATRIX) {
+            self.error(self.expr_span(context.file, id), "a constant matrix is not supported yet");
             return BAD_LITERAL~;
         }
+        ConstValue list;
+        if (!self.list_constant(context.file, id, &list)) {
+            self.error(
+                self.expr_span(context.file, id), "each element of this list must be known at compile time");
+            return BAD_LITERAL~;
+        }
+        self.facts(context.file, id).constant = self.add_constant(list);
+        return list;
+    }
+    if (!value) {
         self.error(self.expr_span(context.file, id), "this value must be known at compile time");
         return BAD_LITERAL~;
     }
     return *value;
+}
+
+<* The value of an initializer list that check_expr checked, when each element is known at compile time: a
+   LIST with one value for each element of the array or vector, or for each member of the struct. A
+   missing element is zero: a value of kind NONE. *>
+fn bool Checker.list_constant(&self, uint file, ExprId id, ConstValue* result) {
+    SyntaxTree* tree = self.tree(file);
+    TypeId type = self.types.flat(self.facts(file, id).type);
+    TypeInfo info = *self.types.get(type);
+    bool is_struct = info.kind == STRUCT;
+    if (!is_struct && info.kind != ARRAY && info.kind != VECTOR) return false;
+    MemberInfo[] members = is_struct ? self.types.members_of(type) : {};
+    uint count = is_struct ? (uint)members.len : info.length;
+    List{ConstValue} values;
+    values.tinit();
+    for (uint i = 0; i < count; i++) values.push({});
+    foreach (position, element : tree.ids(tree.expr(id).list)) {
+        Expr item = *tree.expr((ExprId)element);
+        sz slot = (sz)position;
+        ExprId value_id = (ExprId)element;
+        if (item.kind == DESIGNATOR) {
+            slot = (sz)self.facts(file, (ExprId)element).index;
+            value_id = item.a;
+        }
+        TypeId slot_type = is_struct ? members[slot].type : info.element;
+        ConstValue value;
+        ConstValue* found = self.constant_of(file, value_id);
+        if (found) {
+            value = self.convert_value(*found, self.facts(file, value_id).type, slot_type);
+        } else if (tree.expr(value_id).kind != INIT_LIST || !self.list_constant(file, value_id, &value)) {
+            return false;
+        }
+        values.set(slot, value);
+    }
+    *result = { .kind = LIST, .list_start = (uint)self.constants.len(), .list_count = count };
+    foreach (value : values) self.constants.push(value);
+    return true;
 }
 
 <* Check an expression and record its facts. `expected` is the type that the context wants, or POISON_TYPE;
@@ -243,9 +290,12 @@ fn TypeId Checker.check_expr_kind(&self, Context context, ExprId id, Expr expr, 
         case TYPE:
             self.error(span, "a type is not a value here");
             return POISON_TYPE;
-        case CT_NAME:
         case CT_CALL:
-            self.error(span, "compile-time functions are planned for phase 3");
+            if (expr.op == CT_FEAT) return self.check_feat(context, id, expr, span);
+            self.error(span, "c3sl does not support '%s' yet", tree.text(expr.token));
+            return POISON_TYPE;
+        case CT_NAME:
+            self.error(span, "c3sl does not support compile-time variables yet");
             return POISON_TYPE;
         default:
             break;
@@ -1335,6 +1385,10 @@ fn TypeId Checker.check_member(&self, Context context, ExprId id, Expr expr) {
         base_facts.assignable = true;
     }
     TypeInfo* info = self.types.get(base);
+    if (name == "len" && ((info.kind == ARRAY && info.length > 0) || info.kind == VECTOR)) {
+        self.facts(context.file, id).constant = self.add_constant(int_value(info.length));
+        return UINT_TYPE;
+    }
     switch (info.kind) {
         case STRUCT:
             if (!self.complete(base)) return POISON_TYPE;
@@ -1347,9 +1401,11 @@ fn TypeId Checker.check_member(&self, Context context, ExprId id, Expr expr) {
             facts.ref = MEMBER;
             facts.index = (uint)member;
             facts.assignable = base_facts.assignable;
-            return self.types.members_of(base)[member].type;
+            TypeId member_type = self.types.members_of(base)[member].type;
+            self.fold_part(context.file, id, expr.a, (uint)member, member_type);
+            return member_type;
         case VECTOR:
-            return self.check_swizzle(
+            TypeId result = self.check_swizzle(
                 context:    context,
                 id:         id,
                 base:       base,
@@ -1357,6 +1413,10 @@ fn TypeId Checker.check_member(&self, Context context, ExprId id, Expr expr) {
                 span:       span,
                 assignable: base_facts.assignable,
             );
+            if (result != POISON_TYPE && name.len == 1) {
+                self.fold_part(context.file, id, expr.a, (self.facts(context.file, id).index >> 4) & 3, result);
+            }
+            return result;
         case BITSTRUCT:
             return self.check_bit_field(context, id, base, name, span);
         case MATRIX:
@@ -1467,7 +1527,28 @@ fn TypeId Checker.check_index(&self, Context context, ExprId id, Expr expr) {
     }
     facts = self.facts(context.file, id);
     facts.assignable = self.facts(context.file, expr.a).assignable;
+    if (value) self.fold_part(context.file, id, expr.a, (uint)value.integer, info.element);
     return info.element;
+}
+
+<* When `base` is a constant list, its element `index`, of the type `type`, is the constant value of `id`: a
+   member, one component, or an element at a constant index of a constant. *>
+fn void Checker.fold_part(&self, uint file, ExprId id, ExprId base, uint index, TypeId type) {
+    ConstValue* list = self.constant_of(file, base);
+    if (!list || list.kind != LIST || index >= list.list_count) return;
+    ConstValue element = self.constants[(sz)(list.list_start + index)];
+    if (element.kind == NONE) element = self.zero_constant(type);
+    self.facts(file, id).constant = self.add_constant(element);
+}
+
+<* The zero value of a scalar type, or a value of kind NONE, which means zero, for another type. *>
+fn ConstValue Checker.zero_constant(&self, TypeId type) {
+    switch (self.types.kind(self.types.flat(type))) {
+        case INTEGER: return int_value(0);
+        case FLOAT: return float_value(0.0);
+        case BOOL: return bool_value(false);
+        default: return {};
+    }
 }
 
 fn TypeId Checker.check_init_list(&self, Context context, ExprId id, Expr expr, TypeId expected) {
@@ -1487,6 +1568,11 @@ fn TypeId Checker.check_init_list(&self, Context context, ExprId id, Expr expr, 
             return expected;
         case STRUCT:
             MemberInfo[] members = self.types.members_of(type);
+            if (elements.len > 0 && elements.len < members.len && tree.expr((ExprId)elements[0]).kind != DESIGNATOR) {
+                self.error(span, "'%s' has %d members, but the list has %d; as in C3, a list without names gives "
+                    "each member", info.name, members.len, elements.len);
+                return POISON_TYPE;
+            }
             foreach (position, element : elements) {
                 Expr item = *tree.expr((ExprId)element);
                 if (item.kind == INDEX_DESIGNATOR) {
@@ -1517,11 +1603,8 @@ fn TypeId Checker.check_init_list(&self, Context context, ExprId id, Expr expr, 
                 facts.type = member_type;
                 facts.target = member_type;
                 if (item.a == syntax::NO_EXPR) {
-                    if (member_type != BOOL_TYPE) {
-                        self.error(tree.span(item.token), "'.%s' without a value needs a bool member", name);
-                        return POISON_TYPE;
-                    }
-                    continue;
+                    self.error(tree.span(item.token), "'.%s' needs a value, as in C3", name);
+                    return POISON_TYPE;
                 }
                 if (tree.expr(item.a).kind == DESIGNATOR || tree.expr(item.a).kind == INDEX_DESIGNATOR) {
                     self.error(tree.span(item.token), "c3sl does not support a nested designator yet");
@@ -1536,7 +1619,7 @@ fn TypeId Checker.check_init_list(&self, Context context, ExprId id, Expr expr, 
                 self.error(span, "'%s' has %d elements, but the list has %d", info.name, info.length, elements.len);
                 return POISON_TYPE;
             }
-            if (info.kind == VECTOR && elements.len != 0 && elements.len != info.length) {
+            if (elements.len != 0 && elements.len != info.length) {
                 self.error(span, "'%s' needs %d elements, but the list has %d", info.name, info.length, elements.len);
                 return POISON_TYPE;
             }

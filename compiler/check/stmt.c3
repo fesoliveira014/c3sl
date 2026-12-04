@@ -205,7 +205,7 @@ fn void Checker.check_program(&self) {
             uint symbol = self.symbol_of_decl({ (uint)file, (DeclId)index });
             if (symbol == NO_SYMBOL) {
                 if (decl.kind == CT_ASSERT) {
-                    self.error(tree.span(decl.first), "'$assert' is planned for phase 3");
+                    self.check_ct_assert(self.decl_context({ (uint)file, (DeclId)index }), *tree.stmt(decl.body));
                 }
                 continue;
             }
@@ -405,7 +405,9 @@ fn void Checker.check_stmt(&self, Context context, StmtId id) {
         case DEFAULT:
             self.error(span, "'%s' is only allowed inside a 'switch'", tree.text(stmt.token));
         case CT_ASSERT:
-            self.error(span, "'$assert' is planned for phase 3");
+            self.check_ct_assert(context, stmt);
+        case CT_IF:
+            self.check_ct_if(context, id, stmt);
         case NONE:
             break;
     }
@@ -522,6 +524,13 @@ fn bool Checker.always_returns(&self, uint file, StmtId id) {
             return self.always_returns(file, stmt.body) && self.always_returns(file, stmt.other);
         case SWITCH:
             return self.switch_returns(file, stmt);
+        case CT_IF:
+            StmtId branch = self.ct_branch(file, id);
+            if (branch == syntax::NO_STMT) return false;
+            foreach (child : tree.ids(tree.stmt(branch).list)) {
+                if (self.always_returns(file, (StmtId)child)) return true;
+            }
+            return false;
         default:
             return false;
     }

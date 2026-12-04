@@ -120,6 +120,7 @@ The program writes one SPIR-V file for each entry point, as
 build/c3slc -o build -I lib/c3sl.c3l -I test/shaders test/shaders/doubler.c3sl
 build/c3slc --check -I lib/c3sl.c3l -I test/shaders test/shaders/doubler.c3sl
 build/c3slc --check --profile std430 -I lib/c3sl.c3l -I test/shaders test/shaders/histogram.c3sl
+build/c3slc --check -D FAST_WEIGHTS -I lib/c3sl.c3l -I test/shaders test/shaders/compile_time.c3sl
 build/c3slc --dump-ir -I lib/c3sl.c3l -I test/shaders test/shaders/doubler.c3sl
 build/c3slc --list-modules -I lib/c3sl.c3l -I test/shaders test/shaders/sprites.c3sl
 build/c3slc --dump-tokens test/shaders/sprites.c3sl

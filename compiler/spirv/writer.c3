@@ -377,6 +377,8 @@ fn uint Writer.uint_constant(&self, uint value) {
 }
 
 fn uint Writer.constant_id(&self, TypeId type, ConstValue value) {
+    if (value.kind == NONE) return self.null_id(type);
+    if (value.kind == LIST) return self.composite_constant(type, value);
     type = self.flat(type);
     TypeInfo info = *self.types.get(type);
     uint type_id = self.type_id(type);
@@ -411,6 +413,29 @@ fn uint Writer.constant_id(&self, TypeId type, ConstValue value) {
         emit(&self.globals, OP_CONSTANT, { type_id, id, (uint)word });
     }
     self.constants.push({ type_id, bits, false, id });
+    return id;
+}
+
+<* `OpConstantComposite` for a LIST constant: an array, a vector, or a struct. Its elements are in
+   `Module.constants`. *>
+fn uint Writer.composite_constant(&self, TypeId type, ConstValue value) {
+    type = self.flat(type);
+    TypeInfo info = *self.types.get(type);
+    uint type_id = self.type_id(type);
+    uint found = self.constant_bits(type_id, value.list_start, false);
+    if (found != 0) return found;
+    List{uint} operands;
+    operands.tinit();
+    operands.push(type_id);
+    operands.push(0);
+    for (uint i = 0; i < value.list_count; i++) {
+        TypeId element = info.kind == STRUCT ? self.types.members_of(type)[i].type : info.element;
+        operands.push(self.constant_id(element, self.program.constants[(sz)(value.list_start + i)]));
+    }
+    uint id = self.new_id();
+    operands[1] = id;
+    emit(&self.globals, OP_CONSTANT_COMPOSITE, operands.array_view());
+    self.constants.push({ type_id, value.list_start, false, id });
     return id;
 }
 

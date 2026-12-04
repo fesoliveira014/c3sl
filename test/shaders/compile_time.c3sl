@@ -1,0 +1,44 @@
+module shader_test::compile_time;
+import c3sl, shader_test::doubler;
+
+const float[4] WEIGHTS = { 0.1f, 0.2f, 0.3f, 0.4f };
+const uint[<2>] OFFSET = { 1, 2 };
+
+struct Settings {
+    float scale;
+    uint passes;
+    bool clamp;
+}
+
+const Settings SETTINGS = { .passes = 2, .scale = 1.5f, .clamp = true };
+
+$assert WEIGHTS.len == 4 : "four weights";
+
+fn float weigh(uint index) {
+    $assert doubler::GROUP_SIZE % 32 == 0;
+    $if $feat(FAST_WEIGHTS):
+        return 0.25f;
+    $else
+        return WEIGHTS[index % 4];
+    $endif
+}
+
+fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId)
+    @Compute @LocalSize(doubler::GROUP_SIZE, 1, 1) {
+    DoublerRoot root = push.root.load();
+    if (id.x >= root.count) return;
+    float total = root.input[id.x] * SETTINGS.scale;
+    $if SETTINGS.passes > 1:
+        float extra = weigh(id.x + OFFSET.y);
+        total += extra;
+    $endif
+    total += extra;
+    $if SETTINGS.clamp:
+        if (total > 100.0f) total = 100.0f;
+    $else
+        $if $feat(C3SL):
+            total = undefined_name;
+        $endif
+    $endif
+    root.output[id.x] = total;
+}

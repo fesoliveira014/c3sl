@@ -349,6 +349,17 @@ fn void test_generic_errors() @test {
         "cannot implicitly be converted", "a * k");
 }
 
+fn void test_compile_time_errors() @test {
+    const String OPEN = "fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) "
+        +++ "@Compute @LocalSize(1, 1, 1) {\n";
+    expect_check_error(OPEN +++ "$assert 1 > 2 : \"too big\"; }", "'$assert' failed: too big", "$assert");
+    expect_check_error("$assert 2 > 3;\n" +++ OPEN +++ "}", "'$assert' failed", "$assert");
+    expect_check_error(OPEN +++ "$if id.x > 1: id.y = 2; $endif }", "known at compile time", "id.x > 1");
+    expect_check_error(OPEN +++ "bool b = $feat(A, B); }", "takes one feature flag", "$feat");
+    expect_check_error(OPEN +++ "$if false: id.y = 2; $else id.y = nothing; $endif }", "'nothing'", "nothing");
+    expect_check_error(OPEN +++ "uint[4] a = { 1, 2 }; }", "needs 4 elements", "{ 1, 2 }");
+}
+
 fn void test_matrix_layout() @test {
     const String TEXT = "import std::math;\nstruct Rec { float a; Matrix3f m; float b; }\n";
     Compilation compilation = check_text(CHECK_PREFIX +++ TEXT);
