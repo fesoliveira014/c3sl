@@ -4,7 +4,8 @@ import c3slc::syntax @public;
 <* The built-in methods of `RayQuery` (language, section 8.6). The support library declares their
    signatures. A CANDIDATE_ method reads the candidate intersection, and a COMMITTED_ method reads the
    committed one. The SPIR-V writer depends on the order: the CANDIDATE_ methods from CANDIDATE_TYPE, then
-   the COMMITTED_ methods from COMMITTED_TYPE. *>
+   the COMMITTED_ methods from COMMITTED_TYPE. The _TO_ methods return the 4x3 matrix of SPIR-V as a
+   `Mat4f` whose fourth row is (0, 0, 0, 1). *>
 enum RayQueryMethod {
     INIT,
     PROCEED,
@@ -27,6 +28,8 @@ enum RayQueryMethod {
     CANDIDATE_FRONT_FACE,
     CANDIDATE_OBJECT_RAY_ORIGIN,
     CANDIDATE_OBJECT_RAY_DIRECTION,
+    CANDIDATE_OBJECT_TO_WORLD,
+    CANDIDATE_WORLD_TO_OBJECT,
     COMMITTED_TYPE,
     COMMITTED_T,
     COMMITTED_INSTANCE_CUSTOM_INDEX,
@@ -38,6 +41,8 @@ enum RayQueryMethod {
     COMMITTED_FRONT_FACE,
     COMMITTED_OBJECT_RAY_ORIGIN,
     COMMITTED_OBJECT_RAY_DIRECTION,
+    COMMITTED_OBJECT_TO_WORLD,
+    COMMITTED_WORLD_TO_OBJECT,
 }
 
 fn bool ray_query_method_named(String name, RayQueryMethod* method) {

@@ -169,6 +169,30 @@ fn void hit(Sphere* sphere @HitAttribute) @Intersection {
     assert(find_instruction(hit, spirv::OP_ENTRY_POINT)[0] == spirv::EXECUTION_MODEL_INTERSECTION_KHR);
 }
 
+fn void test_ray_tracing_helper_spirv() @test {
+    const String TEXT = `
+struct Payload { float[<3>] color; uint depth; }
+AccelerationStructure[] tlas_heap @Binding(0, 5);
+fn void cast(Payload* p) {
+    c3sl::trace_ray(tlas_heap[0], RayFlags.OPAQUE, 0xff, { 0.0f, 0.0f, 0.0f }, 0.0f, { 0.0f, 0.0f, 1.0f }, 9.0f, p);
+}
+fn void cast_twice(Payload* p) { cast(p); cast(p); }
+fn void gen() @RayGeneration {
+    Payload payload;
+    cast_twice(&payload);
+}
+fn void hit(Payload* payload @RayPayload, Mat4f to_world @ObjectToWorld) @ClosestHit {
+    payload.color = (to_world * (float[<4>]){ 0.0f, 0.0f, 0.0f, 1.0f }).xyz;
+    cast(payload);
+}`;
+    uint[] gen = spirv_text(TEXT, "gen");
+    assert(count_instructions(gen, spirv::OP_TRACE_RAY_KHR) == 1, "the helper is one function with one trace");
+    assert(count_instructions(gen, spirv::OP_FUNCTION_CALL) == 3);
+    uint[] hit = spirv_text(TEXT, "hit");
+    assert(count_instructions(hit, spirv::OP_TYPE_MATRIX) == 2, "the 4x3 input and the Mat4f");
+    assert(count_instructions(hit, spirv::OP_TRACE_RAY_KHR) == 1);
+}
+
 fn void test_doubler_spirv() @test {
     Compilation compilation = c3slc::create_compilation(mem);
     defer c3slc::destroy_compilation(&compilation);

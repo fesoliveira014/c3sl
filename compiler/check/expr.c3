@@ -2218,6 +2218,14 @@ fn bool Checker.check_args(&self, Context context, ExprId call, uint function, u
         } else if (type == POISON_TYPE || !self.convert(context, value, params[param].type)) {
             ok = false;
         }
+        if (ok && self.current.active && self.types.kind(params[param].type) == POINTER) {
+            self.pointer_args.push({
+                .caller = self.current.function,
+                .file   = context.file,
+                .value  = value,
+                .param  = info.params_start + first_param + (uint)param,
+            });
+        }
         if (item.kind == NAMED_ARG) {
             ExprFacts* facts = self.facts(context.file, (ExprId)arg);
             facts.type = type;

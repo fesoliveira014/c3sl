@@ -61,6 +61,8 @@ fn BuiltinValue builtin_named(String name) {
         case name == "hit_kind": return HIT_KIND;
         case name == "incoming_ray_flags": return INCOMING_RAY_FLAGS;
         case name == "ray_geometry_index": return RAY_GEOMETRY_INDEX;
+        case name == "object_to_world": return OBJECT_TO_WORLD;
+        case name == "world_to_object": return WORLD_TO_OBJECT;
         default: return NONE;
     }
 }
@@ -118,6 +120,8 @@ fn bool builtin_allowed(BuiltinValue value, Stage stage, bool output) {
         case INSTANCE_CUSTOM_INDEX:
         case INSTANCE_ID:
         case RAY_GEOMETRY_INDEX:
+        case OBJECT_TO_WORLD:
+        case WORLD_TO_OBJECT:
             return is_hit_stage(stage) && !output;
         case HIT_KIND:
             return (stage == ANY_HIT || stage == CLOSEST_HIT) && !output;
@@ -148,6 +152,9 @@ fn bool Checker.builtin_type_ok(&self, BuiltinValue value, TypeId type) {
             return type == self.types.vector(UINT_TYPE, 3);
         case POSITION:
             return type == self.types.vector(FLOAT_TYPE, 4);
+        case OBJECT_TO_WORLD:
+        case WORLD_TO_OBJECT:
+            return type == self.types.matrix(FLOAT_TYPE, 4);
         case WORLD_RAY_ORIGIN:
         case WORLD_RAY_DIRECTION:
         case OBJECT_RAY_ORIGIN:
@@ -185,6 +192,9 @@ fn String Checker.builtin_type_text(&self, BuiltinValue value) {
         case LAUNCH_SIZE:
             return "uint[<3>]";
         case POSITION: return "float[<4>]";
+        case OBJECT_TO_WORLD:
+        case WORLD_TO_OBJECT:
+            return "Mat4f";
         case WORLD_RAY_ORIGIN:
         case WORLD_RAY_DIRECTION:
         case OBJECT_RAY_ORIGIN:

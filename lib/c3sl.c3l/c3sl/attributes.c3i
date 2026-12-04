@@ -57,6 +57,8 @@ attrdef @ObjectRayDirection   = @tag("c3sl.builtin", "object_ray_direction");
 attrdef @InstanceId           = @tag("c3sl.builtin", "instance_id");
 attrdef @IncomingRayFlags     = @tag("c3sl.builtin", "incoming_ray_flags");
 attrdef @RayGeometryIndex     = @tag("c3sl.builtin", "ray_geometry_index");
+attrdef @ObjectToWorld        = @tag("c3sl.builtin", "object_to_world");
+attrdef @WorldToObject        = @tag("c3sl.builtin", "world_to_object");
 
 attrdef @MeshVertices   = @tag("c3sl.io", "mesh_vertices");
 attrdef @MeshTriangles  = @tag("c3sl.io", "mesh_triangles");

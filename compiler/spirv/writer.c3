@@ -77,6 +77,7 @@ struct Writer {
     bool mesh_shading;
     bool ray_query;
     bool ray_tracing;
+    uint matrix_4x3;
     List{PushMember} push_members;
     ir::Function* function;
     List{uint} values;
@@ -1384,6 +1385,8 @@ fn uint builtin_decoration(BuiltinValue value, Stage stage) {
         case HIT_KIND: return BUILT_IN_HIT_KIND_KHR;
         case INCOMING_RAY_FLAGS: return BUILT_IN_INCOMING_RAY_FLAGS_KHR;
         case RAY_GEOMETRY_INDEX: return BUILT_IN_RAY_GEOMETRY_INDEX_KHR;
+        case OBJECT_TO_WORLD: return BUILT_IN_OBJECT_TO_WORLD_KHR;
+        case WORLD_TO_OBJECT: return BUILT_IN_WORLD_TO_OBJECT_KHR;
         case NONE: unreachable("not a built-in value");
     }
 }
@@ -1404,13 +1407,19 @@ fn uint builtin_capability(BuiltinValue value, Stage stage) {
     }
 }
 
+fn bool is_transform(BuiltinValue value) => value == OBJECT_TO_WORLD || value == WORLD_TO_OBJECT;
+
+<* The SPIR-V type of the variable of an interface value. The object-to-world and world-to-object matrices are
+   4 columns of 3 floats, and the shader sees them as a `Mat4f`. *>
+fn uint Writer.io_type_id(&self, IoVar* io) => is_transform(io.builtin) ? self.matrix_4x3_id() : self.type_id(io.type);
+
 <* Declare one Input or Output variable for each interface value of the entry point `f`. In a fragment
    shader, an integer input is `Flat`; the checker makes sure that a user input says so. *>
 fn void Writer.declare_io(&self, ir::Function* f) {
     foreach (&io : f.io) {
         uint storage = io.output ? STORAGE_CLASS_OUTPUT : STORAGE_CLASS_INPUT;
         uint variable = self.new_id();
-        uint pointer = self.pointer_id(storage, self.type_id(io.type));
+        uint pointer = self.pointer_id(storage, self.io_type_id(io));
         emit(&self.globals, OP_VARIABLE, { pointer, variable, storage });
         self.name(variable, io.name);
         self.interface_variables.push(variable);
@@ -1458,7 +1467,8 @@ fn uint Writer.input(&self, uint index) {
         parts.tinit();
         foreach (i, &io : self.function.io) {
             if (io.output || io.param != index) continue;
-            uint value = self.op(OP_LOAD, self.type_id(io.type), { self.io_variables[i] });
+            uint value = self.op(OP_LOAD, self.io_type_id(io), { self.io_variables[i] });
+            if (is_transform(io.builtin)) value = self.affine_matrix(value);
             if (io.member < 0) return value;
             parts.push(value);
         }

@@ -288,11 +288,17 @@ fn void test_ray_tracing_errors() @test {
         "fn void f() @ClosestHit { c3sl::terminate_ray(); }",
         "reaches 'terminate_ray', which only an any hit shader can use", "f(");
     expect_check_error(
-        DATA +++ "fn void cast(Data* d) { " +++ TRACE +++ "d); }",
-        "the payload of 'trace_ray' is the address of a local variable", "d); }");
+        DATA +++ "struct Holder { Data d; }\nfn void cast(Data* d) { " +++ TRACE +++
+        "d); }\nfn void f() @RayGeneration { Holder h; cast(&h.d); }",
+        "the parameter 'd' goes to 'trace_ray', so the argument is the address of a whole local variable", "&h.d");
     expect_check_error(
         DATA +++ "fn void f() @RayGeneration { Data d; c3sl::execute_callable(0, &d); " +++ TRACE +++ "&d); }",
-        "the payload of 'trace_ray' is the address of a local variable", "&d); }");
+        "a variable or a pointer is a payload or callable data, not both", "&d); }");
+    expect_check_error(
+        DATA +++ "fn void both(Data* d) { c3sl::execute_callable(0, d); " +++ TRACE +++ "d); }",
+        "a variable or a pointer is a payload or callable data, not both", "d); }");
+    expect_check_error(
+        "fn void f(Mat4f m @ObjectToWorld) @Miss {}", "a miss entry point cannot read the built-in value", "m @");
     expect_check_error(
         DATA +++ "tlocal Data shared;\nfn void f() @RayGeneration { c3sl::execute_callable(0, &shared); }",
         "the data of 'execute_callable' is the address of a local variable", "&shared");

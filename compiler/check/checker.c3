@@ -90,6 +90,7 @@ struct Checker {
     List{GlobalInfo} globals;
     List{IoVar} io_vars;
     List{IoVar} mesh_parts;
+    List{PointerArg} pointer_args;
     List{FunctionInfo} functions;
     List{uint} calls;
     List{String} owned;
@@ -137,6 +138,7 @@ fn void init_checker(
     checker.globals.init(allocator);
     checker.io_vars.init(allocator);
     checker.mesh_parts.init(allocator);
+    checker.pointer_args.init(allocator);
     checker.functions.init(allocator);
     checker.calls.init(allocator);
     checker.owned.init(allocator);
@@ -172,6 +174,7 @@ fn void destroy_checker(Checker* checker) {
     checker.globals.free();
     checker.io_vars.free();
     checker.mesh_parts.free();
+    checker.pointer_args.free();
     checker.functions.free();
     checker.calls.free();
     foreach (&text : checker.owned) text.free(checker.allocator);

@@ -81,6 +81,8 @@ enum BuiltinValue {
     HIT_KIND,
     INCOMING_RAY_FLAGS,
     RAY_GEOMETRY_INDEX,
+    OBJECT_TO_WORLD,
+    WORLD_TO_OBJECT,
 }
 
 struct ParamInfo {
@@ -92,6 +94,8 @@ struct ParamInfo {
     BuiltinValue builtin;
     AttributeSet attributes;
     uint global;
+    bool ray_data;
+    GlobalKind ray_data_kind;
 }
 
 <* A local variable or a parameter of a function body. `constant` is an index + 1 into
@@ -300,6 +304,7 @@ fn void Checker.check_program(&self) {
         }
     }
     self.check_recursion();
+    self.resolve_ray_data();
     self.check_stage_uses();
 }
 

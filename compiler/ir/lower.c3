@@ -1353,6 +1353,28 @@ fn ValueId Lowerer.lower_ray_query_method(&self, Expr expr, ExprFacts facts) {
     return facts.type == check::VOID_TYPE ? NO_VALUE : result;
 }
 
+<* The module variable, as an index + 1, that the payload argument of `trace_ray` or the data argument of
+   `execute_callable` names: a payload or callable data local, or the target of a pointer to one. 0 after an
+   error, when the target is something else (language, section 8.5). *>
+fn uint Lowerer.ray_data_target(&self, ExprId value, RayFunction kind) {
+    bool address;
+    ExprId name = self.checker.ray_data_name(self.file, value, &address);
+    Place place = self.place(name);
+    bool payload = kind == TRACE_RAY;
+    if (place.kind == GLOBAL && place.path_count == 0) {
+        GlobalKind target = self.program.globals[(sz)place.slot].kind;
+        if (payload && (target == RAY_PAYLOAD || target == INCOMING_RAY_PAYLOAD)) return (uint)place.slot + 1;
+        if (!payload && (target == CALLABLE_DATA || target == INCOMING_CALLABLE_DATA)) return (uint)place.slot + 1;
+    }
+    self.checker.error(
+        self.checker.expr_span(self.file, value), payload
+            ? "this pointer does not point to a payload: its target must be a whole local variable whose address "
+              "goes to 'trace_ray', directly or through a function, or the incoming payload"
+            : "this pointer does not point to callable data: its target must be a whole local variable whose "
+              "address goes to 'execute_callable', directly or through a function, or the incoming callable data");
+    return 0;
+}
+
 <* A ray tracing built-in function. The payload of `trace_ray` and the data of `execute_callable` are not
    values: the instruction names the module variable, in `b`. *>
 fn ValueId Lowerer.lower_ray_function(&self, Expr expr, ExprFacts facts) {
@@ -1370,9 +1392,7 @@ fn ValueId Lowerer.lower_ray_function(&self, Expr expr, ExprFacts facts) {
         uint param = item.kind == NAMED_ARG ? self.facts((ExprId)arg).index : (uint)position;
         ExprId value = item.kind == NAMED_ARG ? item.a : (ExprId)arg;
         if (param == data_param) {
-            bool address;
-            ExprId name = self.checker.ray_data_name(self.file, value, &address);
-            global = self.checker.locals[(sz)self.facts(name).index].global;
+            global = self.ray_data_target(value, kind);
             continue;
         }
         values.set(param, (uint)self.lower_expr(value));
@@ -1387,6 +1407,7 @@ fn ValueId Lowerer.lower_ray_function(&self, Expr expr, ExprFacts facts) {
         self.checker.restore_facts(saved_facts);
         self.file = saved;
     }
+    if (has_data && global == 0) return NO_VALUE;
     if (has_data) values.remove_at(data_param);
     Inst inst = { .op = RAY_FUNCTION, .type = facts.type, .a = facts.index, .b = global - 1 };
     ValueId result = self.emit(inst, values.array_view());

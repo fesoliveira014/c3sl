@@ -690,7 +690,7 @@ C3 requires that the name of a user attribute starts with an uppercase letter.
 | `@GlobalInvocationId`, `@LocalInvocationId`, `@LocalInvocationIndex`, `@WorkGroupId`, `@NumWorkGroups` | Compute, task, and mesh inputs |
 | `@SubgroupSize`, `@SubgroupInvocationId`, `@SubgroupId`, `@NumSubgroups` | Subgroup inputs (section 16.6). `@SubgroupId` and `@NumSubgroups` are for compute, task, and mesh entry points only. |
 | `@MeshVertices`, `@MeshTriangles`, `@MeshPrimitives`, `@TaskPayload` | Mesh and task interface |
-| `@RayPayload`, `@HitAttribute`, `@CallableData`, `@LaunchId`, `@LaunchSize`, `@WorldRayOrigin`, `@WorldRayDirection`, `@ObjectRayOrigin`, `@ObjectRayDirection`, `@RayTmin`, `@RayTmax`, `@IncomingRayFlags`, `@InstanceCustomIndex`, `@InstanceId`, `@RayGeometryIndex`, `@HitKind` | Ray tracing interface (section 8.5) |
+| `@RayPayload`, `@HitAttribute`, `@CallableData`, `@LaunchId`, `@LaunchSize`, `@WorldRayOrigin`, `@WorldRayDirection`, `@ObjectRayOrigin`, `@ObjectRayDirection`, `@RayTmin`, `@RayTmax`, `@IncomingRayFlags`, `@InstanceCustomIndex`, `@InstanceId`, `@RayGeometryIndex`, `@ObjectToWorld`, `@WorldToObject`, `@HitKind` | Ray tracing interface (section 8.5) |
 
 ### Resource and layout attributes
 
@@ -994,12 +994,20 @@ miss, closest hit, or callable shader can also pass its own incoming
 pointer on.
 
 - The payload argument of `trace_ray` and the data argument of
-  `execute_callable` are `&x`, where `x` is a local variable that is not a
-  parameter or a pointer. Or the argument is the incoming `@RayPayload` or
-  `@CallableData` pointer of the shader.
-- A local pointer to a payload can go to another function, but that function
-  cannot pass the pointer to `trace_ray`.
-- A local variable is a payload or callable data, not both.
+  `execute_callable` are `&x`, where `x` is a whole local variable that is
+  not a parameter or a pointer, or a pointer to a payload or to callable
+  data.
+- A pointer to a payload is the incoming `@RayPayload` pointer, or a pointer
+  parameter that receives `&x` or another pointer to a payload. So a helper
+  function with a `Payload*` parameter can pass it to `trace_ray`, and the
+  caller passes `&x`. `c3slc` follows the pointer parameters through the
+  calls, and `x` becomes the payload. Callable data follows the same rules.
+  `test/data/conformance/ray_tracing_bodies.txt` has cases with one and two
+  helper functions.
+- The target of another local pointer, such as `Payload* q = &x;`, must be a
+  payload already. A member, as in `&holder.payload`, or a module variable
+  is never a payload.
+- A variable or a pointer is a payload or callable data, not both.
 
 | Function | Stages | Effect |
 |---|---|---|
@@ -1020,13 +1028,19 @@ calls a helper with `trace_ray` must be one of the stages of `trace_ray`.
 | `@IncomingRayFlags` | `uint` | Intersection, any hit, closest hit, miss |
 | `@ObjectRayOrigin`, `@ObjectRayDirection` | `float[<3>]` | Intersection, any hit, closest hit |
 | `@InstanceCustomIndex`, `@InstanceId`, `@RayGeometryIndex`, `@PrimitiveId` | `uint` | Intersection, any hit, closest hit |
+| `@ObjectToWorld`, `@WorldToObject` | `Mat4f` | Intersection, any hit, closest hit |
 | `@HitKind` | `uint` | Any hit, closest hit |
+| `@SubgroupSize`, `@SubgroupInvocationId` | `uint` | All six (section 16.6) |
+
+SPIR-V gives the object-to-world and world-to-object matrices as 4 columns
+of 3 floats. c3sl has no type of that shape, so the shader sees a `Mat4f`
+whose fourth row is (0, 0, 0, 1). `to_world * (float[<4>]){ p.x, p.y, p.z,
+1.0f }` transforms the point `p`. `c3slc` reads the SPIR-V matrix and
+builds the `Mat4f` from its columns.
 
 The stage rules of the built-in values and of the functions come from
 `spirv-val`: for each value or instruction and each stage, a small module
-was assembled and validated with `--target-env vulkan1.3`. c3sl does not
-have the object-to-world and world-to-object matrices yet, for the reason
-that section 8.6 gives.
+was assembled and validated with `--target-env vulkan1.3`.
 
 `test/shaders/ray_tracing.c3sl` has an entry point for each stage, and
 `test/data/conformance/ray_tracing_bodies.txt` holds the cases that `c3slc`
@@ -1128,13 +1142,11 @@ intersection holds the result.
 | `candidate_aabb_opaque()` | `bool`: the AABB candidate is opaque |
 | `candidate_type()` | `RayQueryCandidate`: `TRIANGLE` or `AABB` |
 | `committed_type()` | `RayQueryCommitted`: `NONE`, `TRIANGLE`, or `GENERATED` |
-| `candidate_x()`, `committed_x()` | The value `x` of the candidate or the committed intersection: `t`, `instance_custom_index`, `instance_id`, `instance_sbt_offset`, `geometry_index`, and `primitive_index` (`float` and `uint`), `barycentrics` (`float[<2>]`), `front_face` (`bool`), `object_ray_origin`, and `object_ray_direction` (`float[<3>]`) |
+| `candidate_x()`, `committed_x()` | The value `x` of the candidate or the committed intersection: `t`, `instance_custom_index`, `instance_id`, `instance_sbt_offset`, `geometry_index`, and `primitive_index` (`float` and `uint`), `barycentrics` (`float[<2>]`), `front_face` (`bool`), `object_ray_origin` and `object_ray_direction` (`float[<3>]`), and `object_to_world` and `world_to_object` (`Mat4f`, as in section 8.5) |
 
-c3sl does not have the object-to-world and world-to-object matrices of an
-intersection yet. SPIR-V gives them as a matrix of 4 columns of 3 floats, and
-c3sl has no type for it. The `SPV_KHR_ray_query` specification gives the
-rules of each method, for example which candidate a method can read.
-`c3slc` does not check these rules.
+The `SPV_KHR_ray_query` specification gives the rules of each method, for
+example which candidate a method can read. `c3slc` does not check these
+rules.
 
 In the example, each invocation looks for a triangle between a point and a
 light. `start` takes the ray query by pointer. `c3slc` and `c3c` accept the
