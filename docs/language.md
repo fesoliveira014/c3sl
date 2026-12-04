@@ -1137,7 +1137,9 @@ meaning, so a shared function can call them on both sides:
 Other parts of the C3 standard library are host-only.
 
 A file names a `math::` function only when it imports `std::math` or
-`std`, as in C3. The checker gives all arguments the type of the main
+`std`, as in C3. The functions are C3 macros, so an argument cannot be an
+untyped list such as `{ 1, 2 }`; `c3c` 0.8.6 rejects it, and so does
+`c3slc`. The checker gives all arguments the type of the main
 argument: the receiver of a method, `x` of `step` and `smoothstep`, and
 the first argument of the other functions. Only `abs`, `sign`, `min`,
 `max`, `clamp`, the reductions, and `popcount` also take integers.

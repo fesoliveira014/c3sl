@@ -281,6 +281,14 @@ fn ExprId[]? Checker.math_values(&self, Context context, uint[] args, ExprId rec
             self.error(self.expr_span(context.file, (ExprId)arg), "c3sl does not support named arguments here");
             return FAILED_ARGUMENTS~;
         }
+        // The std::math functions are macros, and c3c 0.8.6 rejects an untyped list as a macro argument.
+        if (item.kind == INIT_LIST) {
+            self.error(
+                self.expr_span(context.file, (ExprId)arg),
+                "an untyped list cannot be the argument of a math function; give it a type, as in "
+                "'(float[<2>]){ 1, 2 }'");
+            return FAILED_ARGUMENTS~;
+        }
         values.push((ExprId)arg);
     }
     return values.array_view();

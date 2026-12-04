@@ -272,4 +272,6 @@ fn void test_math_errors() @test {
         HEAD +++ OPEN +++ "float[<2>] v; float x = v.cross(v); }", "'cross' for 3-element vectors only", "v.cross");
     expect_check_error(HEAD +++ OPEN +++ "float x = 1.0f; float y = x.dot(x); }", "a method of a vector", "x.dot");
     expect_check_error(OPEN +++ "float x = math::sqrt(2.0f); }", "not declared in a visible module", "sqrt(");
+    expect_check_error(
+        HEAD +++ OPEN +++ "float[<2>] v; v = math::fma(v, { 1, 1 }, v); }", "an untyped list cannot be", "{ 1, 1 }");
 }
