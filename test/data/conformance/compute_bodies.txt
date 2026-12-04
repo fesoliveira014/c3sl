@@ -98,8 +98,8 @@ while (u > 0) { u--; break; }
 do { u++; } while (u < 5);
 break;
 uint u = 3;
-reject: switch (u) { default: break; }  # switch is planned for phase 3
-reject: defer u++;  # defer is planned for phase 3
+switch (u) { default: break; }
+defer u++;
 
 # Names and constants
 uint x = doubler::GROUP_SIZE;

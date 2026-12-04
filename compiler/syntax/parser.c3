@@ -905,13 +905,14 @@ fn StmtId? Parser.parse_statement(&self) {
         case NEXTCASE:
             self.advance();
             ExprId value = NO_EXPR;
+            TokenIndex target = NO_TOKEN;
             if (self.at(DEFAULT)) {
-                self.advance();
+                target = self.advance();
             } else if (!self.at(SEMICOLON)) {
                 value = self.parse_expr()!;
             }
             self.expect(SEMICOLON, "';' after 'nextcase'")!;
-            return self.add_stmt({ .kind = NEXTCASE, .token = token, .a = value });
+            return self.add_stmt({ .kind = NEXTCASE, .token = token, .label = target, .a = value });
         case DEFER:
             self.advance();
             if (self.at(TRY) || self.at(CATCH)) {
@@ -1024,9 +1025,32 @@ fn StmtId? Parser.parse_if(&self) {
     TokenIndex token = self.advance();
     TokenIndex label = self.parse_label();
     ExprId condition = self.parse_condition()!;
+    TokenIndex then_token = (TokenIndex)self.pos;
     StmtId then_branch = self.parse_statement()!;
     StmtId else_branch = NO_STMT;
-    if (self.accept(ELSE)) else_branch = self.parse_statement()!;
+    if (self.at(ELSE)) {
+        TokenIndex else_token = self.advance();
+        if (self.tree.stmt(then_branch).kind != BLOCK) {
+            c3slc::report_error(self.diagnostics, self.tree.span(then_token),
+                "an 'if' with an 'else' must use '{ }' even around a single statement, as in C3");
+            return SYNTAX_ERROR~;
+        }
+        else_branch = self.parse_statement()!;
+        StmtKind kind = self.tree.stmt(else_branch).kind;
+        if (kind != BLOCK && kind != IF) {
+            c3slc::report_error(self.diagnostics, self.tree.span(else_token),
+                "an 'else' must use '{ }' even around a single statement, as in C3");
+            return SYNTAX_ERROR~;
+        }
+        if (kind == IF) {
+            Stmt* inner = self.tree.stmt(self.tree.stmt(else_branch).body);
+            if (inner.kind != BLOCK) {
+                c3slc::report_error(self.diagnostics, self.tree.span(inner.token),
+                    "an 'else if' must use '{ }' even around a single statement, as in C3");
+                return SYNTAX_ERROR~;
+            }
+        }
+    }
     return self.add_stmt({
         .kind  = IF,
         .token = token,

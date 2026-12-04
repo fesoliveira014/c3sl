@@ -97,6 +97,7 @@ const ushort OP_ALL = 155;
 const ushort OP_ANY = 154;
 const ushort OP_LOOP_MERGE = 246;
 const ushort OP_SELECTION_MERGE = 247;
+const ushort OP_SWITCH = 251;
 const ushort OP_LABEL = 248;
 const ushort OP_BRANCH = 249;
 const ushort OP_BRANCH_CONDITIONAL = 250;

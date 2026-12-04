@@ -100,6 +100,9 @@ struct FunctionState {
     TypeId result;
     List{ScopeEntry} names;
     uint loop_depth;
+    uint break_depth;
+    uint switch_depth;
+    bool in_defer;
 }
 
 // --- Signatures ---
@@ -264,6 +267,9 @@ fn void Checker.check_body(&self, uint function) {
     self.current.function = function;
     self.current.result = info.result;
     self.current.loop_depth = 0;
+    self.current.break_depth = 0;
+    self.current.switch_depth = 0;
+    self.current.in_defer = false;
     self.current.names.clear();
     for (uint i = 0; i < info.params_count; i++) {
         ParamInfo param = self.params[(sz)(info.params_start + i)];
@@ -307,7 +313,7 @@ fn uint Checker.add_local(
     bool is_param,
     uint constant,
 ) {
-    if (self.find_local(name) != NO_SYMBOL) {
+    if (name.len > 0 && self.find_local(name) != NO_SYMBOL) {
         self.error(span, "'%s' is already declared in this function", name);
     }
     self.locals.push({
@@ -319,7 +325,7 @@ fn uint Checker.add_local(
         .constant = constant,
     });
     uint local = (uint)self.locals.len() - 1;
-    self.current.names.push({ .name = name, .local = local });
+    if (name.len > 0) self.current.names.push({ .name = name, .local = local });
     return local;
 }
 
@@ -361,23 +367,33 @@ fn void Checker.check_stmt(&self, Context context, StmtId id) {
             self.check_loop_body(context, stmt.body);
             self.current.names.size = mark;
         case RETURN:
+            if (self.current.in_defer) self.error(span, "'return' is not allowed inside a 'defer'");
             self.check_return(context, stmt, span);
         case BREAK:
         case CONTINUE:
+            bool is_break = stmt.kind == BREAK;
+            uint depth = is_break ? self.current.break_depth : self.current.loop_depth;
             if (stmt.label != syntax::NO_TOKEN) {
                 self.error(span, "a labelled 'break' or 'continue' is not supported yet");
-            } else if (self.current.loop_depth == 0) {
-                self.error(span, "'%s' is only allowed inside a loop", tree.text(stmt.token));
+            } else if (depth == 0 && self.current.in_defer) {
+                self.error(span, "a '%s' cannot leave a 'defer'", tree.text(stmt.token));
+            } else if (depth == 0) {
+                self.error(span, is_break ? "'break' is only allowed inside a loop or a 'switch'"
+                    : "'continue' is only allowed inside a loop");
             }
         case ASSERT:
             self.check_branch_condition(context, stmt.a);
         case SWITCH:
+            self.check_switch(context, id, stmt);
         case FOREACH:
+            self.check_foreach(context, id, stmt);
         case DEFER:
+            self.check_defer(context, stmt);
         case NEXTCASE:
+            self.check_nextcase(stmt, span);
         case CASE:
         case DEFAULT:
-            self.error(span, "'%s' is planned for phase 3", tree.text(stmt.token));
+            self.error(span, "'%s' is only allowed inside a 'switch'", tree.text(stmt.token));
         case CT_ASSERT:
             self.error(span, "'$assert' is planned for phase 3");
         case NONE:
@@ -393,7 +409,9 @@ fn void Checker.check_scoped(&self, Context context, StmtId id) {
 
 fn void Checker.check_loop_body(&self, Context context, StmtId id) {
     self.current.loop_depth++;
+    self.current.break_depth++;
     self.check_scoped(context, id);
+    self.current.break_depth--;
     self.current.loop_depth--;
 }
 
@@ -492,6 +510,8 @@ fn bool Checker.always_returns(&self, uint file, StmtId id) {
         case IF:
             if (stmt.other == syntax::NO_STMT) return false;
             return self.always_returns(file, stmt.body) && self.always_returns(file, stmt.other);
+        case SWITCH:
+            return self.switch_returns(file, stmt);
         default:
             return false;
     }

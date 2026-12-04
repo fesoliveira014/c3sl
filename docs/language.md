@@ -1077,12 +1077,46 @@ the subset in this document.
 |---|---|
 | Local variable declaration; zero value by default, as in C3 | Phase 1 |
 | `if`, `else`, `for`, `while`, `do while`, `return`, `break`, `continue` | Phase 1 |
-| `switch` with the C3 rule that a case does not fall through; `nextcase` to the following case | Phase 3 |
-| `foreach` over a fixed array, a vector, or an output slice | Phase 3 |
-| `defer` | Phase 3 |
-| Labelled `break` and `continue`; `nextcase` with an expression | Later |
+| `switch` with the C3 rule that a case does not fall through; a plain `nextcase` as the last statement of a case | Done in phase 3 |
+| `foreach` and `foreach_r` over a fixed array or a vector | Done in phase 3 |
+| `defer` | Done in phase 3 |
+| `foreach` over the output slice of a mesh shader | Later, with the mesh stages |
+| Labelled `break`, `continue`, `switch`, and `foreach`; `nextcase` with an expression or `default`; `nextcase` before the end of a case | Later |
 | `$if`, `$assert`, `$feat(...)` on constants | Phase 3 |
 | `try`, `catch`, `!`, `!!`, `??`, `~` | Not available |
+
+`switch`, `foreach`, and `defer` follow C3, with these limits:
+
+- `switch` takes an integer, a float, a bool, an enum, or a distinct type of
+  one of these. It can also have no value: then each case is a condition. A
+  case range `a..b` needs constant ends. Two cases with the same constant
+  value are an error. A switch on an enum without `default` must handle each
+  value of the enum. `break` leaves the switch, and `continue` goes to the
+  loop around it.
+- A case falls through to the next case only when it has no statements, or
+  when its last statement is a plain `nextcase`. C3 also allows `nextcase`
+  inside an `if` in a case. `c3slc` rejects it: SPIR-V allows a branch to the
+  next case only from the end of a case. I checked with `spirv-val` that a
+  branch to the next case from inside a nested `if` is invalid ("exits the
+  selection ... not via a structured exit").
+- When each case is an integer constant, and the ranges give 256 values or
+  fewer, the switch is one `OpSwitch`. Otherwise `c3slc` tests the cases in
+  source order, as C3 does, and then selects the body with `OpSwitch`.
+- The index of `foreach` is a `uint`, unless the loop gives it another
+  integer type, because c3sl has no `usz` (section 12). The value can have
+  its own type when each element converts to it implicitly. With `&`, the
+  value is a local pointer to the element (section 4.5), and the collection
+  is a variable, an element, or a member.
+- `defer` runs its statement at the end of its scope. It also runs it before
+  `return`, `break`, `continue`, or `nextcase` leaves the scope; `return`
+  computes its value first. The last `defer` runs first. As in C3, a `defer`
+  cannot contain `return`, or a `break`, `continue`, or `nextcase` that
+  leaves it. `defer (catch ...)` is not available, because c3sl has no
+  faults.
+
+`test/shaders/control.c3sl` uses each of these forms, and
+`test/data/conformance/statement_bodies.txt` holds the cases that `c3slc` and
+`c3c` must agree on.
 
 Expressions follow C3:
 
@@ -1093,7 +1127,9 @@ Expressions follow C3:
   be assigned (`v.xy = w.zw`).
 - An initializer list makes a struct, an array, or a vector:
   `{ .position = p, .uv = uv }`, `{ 1.0f, 0.0f, 0.0f }`.
-- C3 0.8.6 requires a block after `else if`. c3sl has the same rule.
+- C3 0.8.6 requires `{ }` around the body of an `else if`, around an `else`
+  body, and around the body of an `if` that has an `else`. c3sl has the same
+  rules.
 
 ## 12. Differences from C3
 
@@ -1104,7 +1140,7 @@ Expressions follow C3:
 | Recursion, function pointers | Allowed | Errors |
 | Optionals, faults, `any`, interfaces, strings, heap allocation | Available | Not available |
 | Unions | Available | Not available |
-| `usz`, `sz` | 64-bit integers | Not available. The `.len` of an array is a `uint` constant. |
+| `usz`, `sz` | 64-bit integers | Not available. The `.len` of an array is a `uint` constant, and the index of `foreach` is a `uint` by default (section 11). |
 | `tlocal` variables | One copy for each thread | One copy for each invocation (section 16.1) |
 | Other mutable global variables | One copy for the program. All threads share it. | Legal only with `@Workgroup`: one copy for each workgroup, and its invocations share it (section 16.2) |
 | The ordering argument of an atomic operation | Selects the memory ordering | No effect (section 16.3) |

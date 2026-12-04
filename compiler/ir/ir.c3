@@ -83,6 +83,8 @@ enum ItemKind {
     BREAK,
     CONTINUE,
     RETURN,
+    SWITCH,
+    NEXTCASE,
 }
 
 struct Inst {
@@ -98,7 +100,9 @@ struct Inst {
 <* One item of a block. INST: `value` is the instruction. IF: `value` is the condition, `first` the then
    block, `second` the else block or NO_BLOCK. LOOP: `first` is the condition block and `value` its
    condition, or NO_VALUE for a loop without one; `second` is the body; `third` is the continue block;
-   `back` is the condition at its end, or NO_VALUE. RETURN: `value` is the result or NO_VALUE. *>
+   `back` is the condition at its end, or NO_VALUE. RETURN: `value` is the result or NO_VALUE. SWITCH:
+   `value` is the selector, an integer, and `index` the switch in `Function.switches`. NEXTCASE ends a body of
+   the innermost switch and goes on to its next body. *>
 struct Item {
     ItemKind kind;
     ValueId value;
@@ -106,7 +110,25 @@ struct Item {
     BlockId second;
     BlockId third;
     ValueId back;
+    uint index;
     ItemId next;
+}
+
+<* One integer value of a switch selector and the body that it selects. `literal` holds the bits of the value
+   at the width of the selector. *>
+struct SwitchTarget {
+    ulong literal;
+    uint body;
+}
+
+<* A switch: its targets in `Function.switch_targets` and its bodies, in source order, in
+   `Function.switch_bodies`. `default_body` is the body of `default`, or -1 when the switch has none. *>
+struct SwitchInfo {
+    uint targets_start;
+    uint targets_count;
+    uint bodies_start;
+    uint bodies_count;
+    int default_body;
 }
 
 struct Block {
@@ -168,6 +190,9 @@ struct Function {
     List{uint} args;
     List{Item} items;
     List{Block} blocks;
+    List{SwitchInfo} switches;
+    List{SwitchTarget} switch_targets;
+    List{BlockId} switch_bodies;
 }
 
 <* The IR of a compilation. It uses the type table of the checker. Destroy it with destroy_module. *>
@@ -197,6 +222,9 @@ fn void destroy_module(Module* program) {
         function.args.free();
         function.items.free();
         function.blocks.free();
+        function.switches.free();
+        function.switch_targets.free();
+        function.switch_bodies.free();
     }
     program.functions.free();
     program.globals.free();
@@ -213,6 +241,9 @@ fn uint Module.add_function(&self, String name, String module_name, TypeId resul
     function.args.init(self.allocator);
     function.items.init(self.allocator);
     function.blocks.init(self.allocator);
+    function.switches.init(self.allocator);
+    function.switch_targets.init(self.allocator);
+    function.switch_bodies.init(self.allocator);
     function.insts.push({});
     function.items.push({});
     function.blocks.push({});

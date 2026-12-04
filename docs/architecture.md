@@ -280,10 +280,15 @@ A function of the IR has *slots*, *values*, and *blocks*:
   only in its own block or in a block nested in it. A value that two paths of
   control flow make goes through a slot.
 - A **block** is a list of items. An item is an instruction, an `if` region,
-  a loop region, `break`, `continue`, or `return`. An `if` region has a
-  condition and one or two blocks. A loop region has a condition block, a
-  body block, and a continue block, and an optional condition at the end of
-  the continue block for `do`-`while`.
+  a loop region, a switch region, `break`, `continue`, `nextcase`, or
+  `return`. An `if` region has a condition and one or two blocks. A loop
+  region has a condition block, a body block, and a continue block, and an
+  optional condition at the end of the continue block for `do`-`while`. A
+  switch region has an integer selector, a table of selector values and
+  bodies, and one block for each body, in source order. `nextcase` ends a
+  body and goes on to the next body. The lowering stage expands `foreach`
+  into a loop region and copies each `defer` statement to each exit of its
+  scope, so the IR has neither.
 
 The types are the types of the checker. The lowering stage makes these
 decisions, so the SPIR-V writer does not see them:
@@ -671,7 +676,7 @@ counts an item as open when the language definition marks it "planned" or
 
 | Step | Content | State |
 |---|---|---|
-| 1 | Statements: `switch` with `nextcase` to the following case, `foreach` over a fixed array, a vector, or a slice, and `defer`. | Open |
+| 1 | Statements: `switch` with `nextcase` to the following case, `foreach` over a fixed array or a vector, and `defer`. `foreach` over the output slice of a mesh shader comes with the mesh stages. | Done |
 | 2 | Methods: `self` and `&self`, static calls, and a call on an element in GPU memory that changes it in place. | Open |
 | 3 | Generic functions. | Open |
 | 4 | Compile time: `$if`, `$assert`, `$feat(...)`, and constant initializer lists. `sprites.c3sl` needs the constant lists. | Open |
@@ -781,8 +786,9 @@ when it has code.
   `spirv-val` on each SPIR-V file. `codegen_bodies.txt` holds the cases that
   exist for code generation, `memory_bodies.txt` the cases for module
   variables, atomic operations, and barriers, `pointer_bodies.txt` the
-  cases for local pointers, `layout_bodies.txt` the cases for `@Std430`, and
-  `matrix_bodies.txt` the cases for the matrix types.
+  cases for local pointers, `layout_bodies.txt` the cases for `@Std430`,
+  `matrix_bodies.txt` the cases for the matrix types, and
+  `statement_bodies.txt` the cases for `switch`, `foreach`, and `defer`.
   The cases are compute bodies, so a vertex or fragment feature has its test
   shader in `test/shaders`, such as `quad.c3sl`.
 - **Shared memory.** A test shader with a workgroup variable, an atomic

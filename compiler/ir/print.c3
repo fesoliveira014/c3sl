@@ -140,6 +140,32 @@ fn void? write_block(Module* program, Function* function, BlockId block, uint de
                 io::fprintn(out, "break")!;
             case CONTINUE:
                 io::fprintn(out, "continue")!;
+            case NEXTCASE:
+                io::fprintn(out, "nextcase")!;
+            case SWITCH:
+                SwitchInfo info = function.switches[item.index];
+                io::fprintfn(out, "switch %%%d {", item.value)!;
+                for (uint body = 0; body < info.bodies_count; body++) {
+                    write_indent(depth + 1, out)!;
+                    io::fprint(out, "case")!;
+                    for (uint t = 0; t < info.targets_count; t++) {
+                        SwitchTarget target = function.switch_targets[(sz)(info.targets_start + t)];
+                        if (target.body == body) io::fprintf(out, " %d", target.literal)!;
+                    }
+                    if (info.default_body == (int)body) io::fprint(out, " default")!;
+                    io::fprintn(out, " {")!;
+                    write_block(
+                        program:  program,
+                        function: function,
+                        block:    function.switch_bodies[(sz)(info.bodies_start + body)],
+                        depth:    depth + 2,
+                        out:      out,
+                    )!;
+                    write_indent(depth + 1, out)!;
+                    io::fprintn(out, "}")!;
+                }
+                write_indent(depth, out)!;
+                io::fprintn(out, "}")!;
             case RETURN:
                 if (item.value != NO_VALUE) {
                     io::fprintfn(out, "return %%%d", item.value)!;

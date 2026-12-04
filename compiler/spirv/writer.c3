@@ -27,6 +27,13 @@ struct LoopLabels {
     uint next;
 }
 
+<* The labels of the bodies of a switch that the writer is in, in `Writer.switch_labels`, and the body that it
+   writes. *>
+struct SwitchLabels {
+    uint start;
+    uint body;
+}
+
 <* One leaf member of the flat push block: its type, and its offset in the push struct. *>
 struct PushMember {
     TypeId type;
@@ -65,6 +72,8 @@ struct Writer {
     List{uint} slot_variables;
     List{uint} param_ids;
     List{LoopLabels} loops;
+    List{SwitchLabels} switches;
+    List{uint} switch_labels;
     bool terminated;
 }
 
@@ -111,6 +120,8 @@ fn void Writer.init_lists(&self) {
     foreach (g : self.program.globals) self.global_variables.push(0);
     self.param_ids.tinit();
     self.loops.tinit();
+    self.switches.tinit();
+    self.switch_labels.tinit();
     foreach (f : self.program.functions) self.function_ids.push(0);
 }
 
@@ -490,6 +501,45 @@ fn void Writer.write_function(&self, uint index, bool entry) {
     emit(&self.code, OP_FUNCTION_END, {});
 }
 
+<* A switch: `OpSwitch` in a selection construct. Its bodies follow in source order, so a body can fall
+   through to the next one with NEXTCASE. `break` in a body goes to the merge block, and `continue` to the
+   enclosing loop. *>
+fn void Writer.write_switch(&self, Item* item) {
+    ir::Function* f = self.function;
+    SwitchInfo info = f.switches[(sz)item.index];
+    uint merge = self.new_id();
+    uint start = (uint)self.switch_labels.len();
+    for (uint body = 0; body < info.bodies_count; body++) self.switch_labels.push(self.new_id());
+    uint default_label = info.default_body >= 0 ? self.switch_labels[(sz)start + info.default_body] : merge;
+    TypeId selector = self.flat(f.type_of(item.value));
+    bool wide = self.types.get(selector).size == 8;
+    List{uint} operands;
+    operands.tinit();
+    operands.push(self.value(item.value));
+    operands.push(default_label);
+    for (uint t = 0; t < info.targets_count; t++) {
+        SwitchTarget target = f.switch_targets[(sz)(info.targets_start + t)];
+        operands.push((uint)target.literal);
+        if (wide) operands.push((uint)(target.literal >> 32));
+        operands.push(self.switch_labels[(sz)(start + target.body)]);
+    }
+    emit(&self.code, OP_SELECTION_MERGE, { merge, 0 });
+    emit(&self.code, OP_SWITCH, operands.array_view());
+    self.terminated = true;
+    self.loops.push({ merge, self.loops.len() > 0 ? self.loops[^1].next : 0 });
+    self.switches.push({ start, 0 });
+    for (uint body = 0; body < info.bodies_count; body++) {
+        self.switches[^1].body = body;
+        self.label(self.switch_labels[(sz)(start + body)]);
+        self.write_block(f.switch_bodies[(sz)(info.bodies_start + body)]);
+        self.branch(merge);
+    }
+    self.switches.pop()!!;
+    self.loops.pop()!!;
+    self.switch_labels.size = start;
+    self.label(merge);
+}
+
 fn void Writer.label(&self, uint id) {
     emit(&self.code, OP_LABEL, { id });
     self.terminated = false;
@@ -557,6 +607,11 @@ fn void Writer.write_block(&self, BlockId block) {
                     self.branch(header);
                 }
                 self.label(merge);
+            case SWITCH:
+                self.write_switch(&item);
+            case NEXTCASE:
+                SwitchLabels current = self.switches[^1];
+                self.branch(self.switch_labels[(sz)(current.start + current.body + 1)]);
             case BREAK:
                 self.branch(self.loops[^1].merge);
             case CONTINUE:

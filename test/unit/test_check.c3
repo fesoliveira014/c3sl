@@ -294,6 +294,37 @@ fn void test_matrix_errors() @test {
     expect_check_error(OPEN +++ "Matrix2f m; }", "is not declared", "Matrix2f m");
 }
 
+fn void test_flow_errors() @test {
+    const String OPEN = "fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) "
+        +++ "@Compute @LocalSize(1, 1, 1) {\n";
+    expect_check_error(
+        OPEN +++ "switch (id.x) { case 1: if (id.y > 0) { nextcase; } case 2: break; } }", "only as the last statement",
+        "nextcase; }");
+    expect_check_error(
+        OPEN +++ "switch (id.x) { case 1: nextcase 2; case 2: break; } }",
+        "with a target", "nextcase 2");
+    expect_check_error(
+        OPEN +++ "switch (id.x) { case 1: break; case 2: nextcase; } }",
+        "the last case", "nextcase; }");
+    expect_check_error(
+        OPEN +++ "switch (id.x) { case 1: break; case 1: break; } }",
+        "more than once", "case 1: break; }");
+    expect_check_error(OPEN +++ "switch (id.x) { case 1..4: break; case 3: break; } }", "more than once", "case 3");
+    expect_check_error(OPEN +++ "switch (id) { default: break; } }", "needs an integer", "id) {");
+    expect_check_error(OPEN +++ "foreach (x : id.x) { } }", "a fixed array or a vector", "id.x) {");
+    expect_check_error(
+        OPEN +++ "foreach (int x : (float[<2>]){ 1, 2 }) { } }",
+        "cannot implicitly be converted", "x :");
+    expect_check_error(OPEN +++ "defer { return; } }", "inside a 'defer'", "return;");
+    expect_check_error(
+        OPEN +++ "for (int k = 0; k < 2; k++) { defer { break; } } }",
+        "cannot leave a 'defer'", "break;");
+    expect_check_error(OPEN +++ "nextcase; }", "only allowed inside a 'switch'", "nextcase;");
+    expect_check_error(
+        OPEN +++ "if (id.x > 1) id.y = 2; else { id.y = 3; } }",
+        "even around a single statement", "id.y = 2");
+}
+
 fn void test_matrix_layout() @test {
     const String TEXT = "import std::math;\nstruct Rec { float a; Matrix3f m; float b; }\n";
     Compilation compilation = check_text(CHECK_PREFIX +++ TEXT);

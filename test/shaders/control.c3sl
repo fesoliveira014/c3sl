@@ -1,0 +1,73 @@
+module shader_test::control_pass;
+import c3sl, shader_test::doubler;
+
+enum Mode : uint {
+    ADD,
+    SCALE,
+    CLEAR,
+}
+
+fn float apply(Mode mode, float value) {
+    switch (mode) {
+        case ADD: return value + 1.0f;
+        case SCALE: return value * 2.0f;
+        case CLEAR: return 0.0f;
+    }
+}
+
+fn uint classify(uint value, float level) {
+    uint result;
+    switch (value) {
+        case 0:
+        case 1:
+            result = 10;
+        case 2..4:
+            result = 20;
+            nextcase;
+        case 5:
+            result += 1;
+        case 100:
+            if (level > 0.5f) break;
+            result = 30;
+        default:
+            result = 40;
+    }
+    switch {
+        case level < 0.0f: result += 100;
+        case level > 1.0f: result += 200;
+    }
+    switch (level) {
+        case 0.25f: result += 1000;
+        default: result += 2000;
+    }
+    return result;
+}
+
+fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {
+    DoublerRoot root = push.root.load();
+    if (id.x >= root.count) return;
+    float[4] values = { 1.0f, 2.0f, 3.0f, 4.0f };
+    float total = 0.0f;
+    defer root.output[id.x] = total;
+    foreach (i, v : values) {
+        if (i == 3) break;
+        total += v * (float)i;
+    }
+    foreach (&v : values) *v *= 2.0f;
+    foreach_r (int i, v : values) {
+        defer total += 1.0f;
+        if (i == 0) continue;
+        total += v;
+    }
+    float[<3>] direction = { 1.0f, 0.5f, 0.25f };
+    foreach (c : direction) total += c;
+    for (uint k = 0; k < 4; k++) {
+        switch (k) {
+            case 1: continue;
+            case 2: break;
+            default: total += 0.5f;
+        }
+        total += apply((Mode)(k % 3), root.input[id.x]);
+    }
+    total += (float)classify(id.x % 8, root.input[id.x]);
+}

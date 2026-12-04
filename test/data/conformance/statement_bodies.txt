@@ -1,0 +1,55 @@
+# switch, foreach, and defer (language, section 11). Text before "@@" goes before the entry point.
+switch (u) { case 1: case 2: f = 1; default: f = 2; }
+switch (u) { case 1..3: f = 1; case 4: f = 2; nextcase; case 5: f += 1; }
+switch { case u > 2: f = 1; case f > 0.5f: f = 2; }
+int z = 3; switch (i) { case z: f = 1; case 4: f = 2; }
+for (int k = 0; k < 3; k++) { switch (k) { case 1: continue; case 2: break; } f++; }
+switch (f) { case 1.0f: d = 1; case 2.5f: d = 2; }
+switch (u > 3) { case true: f = 1; }
+switch (c) { case 1: f = 1; case 200: f = 2; }
+switch (l) { case 1: f = 1; case 0x1_0000_0000: f = 2; }
+switch (i) { case -1: f = 1; case -5..-3: f = 2; }
+enum Kind : uint { A, B, C } @@ Kind k = (Kind)(u % 3); switch (k) { case A: f = 1; case B..C: f = 2; }
+switch (u) { case 1: int q = 2; i = q; case 2: int q = 3; i = q; }
+switch (u) { default: f = 1; case 2: f = 2; }
+switch (u) { case 1: break; }
+switch (u) { case 0: switch (i) { case 1: f = 2; nextcase; case 2: break; } f = 3; }
+fn int pick(uint x) { switch (x) { case 0: return 1; default: return 2; } } @@ i = pick(u);
+enum Kind : uint { A, B } fn int pick(Kind k) { switch (k) { case A: return 1; case B: return 2; } } @@ i = pick(Kind.A);
+fn int pick(uint x) { switch (x) { case 0: return 1; case 1: break; default: return 2; } } @@ i = pick(u);
+fn int pick(uint x) { switch (x) { case 0: return 1; case 1: return 3; } } @@ i = pick(u);
+fn int pick(uint x) { switch (x) { case 0: nextcase; default: return 2; } } @@ i = pick(u);
+switch (u) { case 1: f = 3; case 2: f = 1; nextcase; }
+switch (u) { case 1: f = 1; case 1: f = 2; }
+switch (u) { case 1..3: f = 1; case 2: f = 2; }
+switch (u) { case 3..1: f = 1; }
+switch (u) { default: f = 1; default: f = 2; }
+switch (fv) { case 1: f = 1; }
+enum Kind : uint { A, B, C } @@ Kind k = (Kind)(u % 3); switch (k) { case A: f = 1; case B: f = 2; }
+nextcase;
+switch { case 1..2: f = 1; }
+foreach (k, a : fv) f += a + (float)k;
+foreach (int k, a : fv) i += k;
+foreach (float a : fv) f += a;
+foreach (double a : fv) d += a;
+float[4] arr; foreach (&a : arr) *a = 1; foreach_r (k, a : arr) f += a;
+foreach (&a : fv) *a = 2;
+float[4] arr; foreach (a : arr) { a = 2; f += a; }
+float[2][3] grid; foreach (row : grid) foreach (x : row) f += x;
+foreach (k, a : fv) { if (k == 1) continue; if (k == 2) break; f += a; }
+foreach (a : u) f += 1;
+foreach (float k, a : fv) f += a;
+defer f = 2; { defer f++; }
+for (int k = 0; k < 2; k++) { defer f++; if (k == 1) break; }
+foreach (a : fv) { defer f += a; if (a > 1) continue; f *= 2; }
+switch (u) { case 1: defer f = 1; f = 2; nextcase; case 2: f += 3; }
+defer { return; }
+for (int k = 0; k < 2; k++) { defer { break; } }
+defer { if (u > 1) f = 3; else f = 4; }
+reject: switch (u) { case 1: if (f > 0) nextcase; f = 3; case 2: f = 1; } # nextcase only as the last statement of a case
+reject: switch (u) { case 1: f = 1; nextcase 2; case 2: f = 2; } # nextcase with a target is planned for later
+reject: switch (u) { case 1: f = 1; nextcase default; default: f = 2; } # nextcase with a target is planned for later
+if (u > 1) { f = 1; } else if (u > 2) f = 2;
+if (u > 1) { f = 1; } else if (u > 2) { f = 2; } else { f = 3; }
+if (u > 1) f = 1; else { f = 2; }
+if (u > 1) { f = 1; } else f = 2;

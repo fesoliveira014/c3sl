@@ -58,6 +58,9 @@ struct Lowerer {
     List{PointerForm} forms;
     List{Specialization} specializations;
     List{Place} pointers;
+    List{StmtId} defers;
+    List{uint} break_marks;
+    List{uint} continue_marks;
     uint function;
     uint file;
     FunctionInfo info;
@@ -90,6 +93,9 @@ fn Module lower_program(Checker* checker, Allocator allocator) {
         lowerer.forms.tinit();
         lowerer.specializations.tinit();
         lowerer.pointers.tinit();
+        lowerer.defers.tinit();
+        lowerer.break_marks.tinit();
+        lowerer.continue_marks.tinit();
         foreach (&info : checker.functions) {
             uint mapped = 0;
             if (info.checked && !lowerer.has_pointer_params(info)) {
@@ -139,6 +145,9 @@ fn void Lowerer.lower_function(&self, uint function, uint target, uint forms_sta
     self.block = ir.body;
     self.terminated = false;
     self.pointers.clear();
+    self.defers.clear();
+    self.break_marks.clear();
+    self.continue_marks.clear();
     for (uint i = 0; i < self.info.locals_count; i++) {
         LocalInfo local = self.checker.locals[(sz)(self.info.locals_start + i)];
         ir.add_slot(local.name, local.type);
@@ -254,7 +263,9 @@ fn void Lowerer.lower_stmt(&self, StmtId id) {
     Stmt stmt = *tree.stmt(id);
     switch (stmt.kind) {
         case BLOCK:
+            sz mark = self.defers.len();
             foreach (child : tree.ids(stmt.list)) self.lower_stmt((StmtId)child);
+            self.end_scope(mark);
         case EXPR:
             self.lower_expr(stmt.a);
         case LOCAL:
@@ -289,14 +300,23 @@ fn void Lowerer.lower_stmt(&self, StmtId id) {
                 steps:     tree.ids(stmt.steps),
                 at_end:    false,
             );
+        case FOREACH:
+            self.lower_foreach(id, stmt);
+        case SWITCH:
+            self.lower_switch(stmt);
+        case DEFER:
+            self.defers.push(stmt.body);
         case RETURN:
             ValueId value = stmt.a != syntax::NO_EXPR ? self.lower_expr(stmt.a) : NO_VALUE;
+            self.run_defers(0);
             self.add_item({ .kind = RETURN, .value = value });
             self.terminated = true;
         case BREAK:
+            self.run_defers(self.break_marks[^1]);
             self.add_item({ .kind = BREAK });
             self.terminated = true;
         case CONTINUE:
+            self.run_defers(self.continue_marks[^1]);
             self.add_item({ .kind = CONTINUE });
             self.terminated = true;
         default:
@@ -304,12 +324,25 @@ fn void Lowerer.lower_stmt(&self, StmtId id) {
     }
 }
 
+<* Lower the deferred statements from `mark` on, the last one first. *>
+fn void Lowerer.run_defers(&self, sz mark) {
+    for (sz i = self.defers.len(); i > mark; i--) self.lower_stmt(self.defers[i - 1]);
+}
+
+<* End a scope: run its deferred statements when the end is reachable, and forget them. *>
+fn void Lowerer.end_scope(&self, sz mark) {
+    if (!self.terminated) self.run_defers(mark);
+    self.defers.size = mark;
+}
+
 <* Lower a statement into another block, then continue in the current one. *>
 fn void Lowerer.lower_in(&self, BlockId block, StmtId id) {
     BlockId saved = self.block;
     self.block = block;
     self.terminated = false;
+    sz mark = self.defers.len();
     self.lower_stmt(id);
+    self.end_scope(mark);
     self.block = saved;
     self.terminated = false;
 }
@@ -350,7 +383,11 @@ fn void Lowerer.lower_loop(&self, ExprId condition, StmtId body, uint[] steps, b
         self.block = condition_block;
         test = self.condition(condition);
     }
+    self.break_marks.push((uint)self.defers.len());
+    self.continue_marks.push((uint)self.defers.len());
     self.lower_in(body_block, body);
+    self.break_marks.pop()!!;
+    self.continue_marks.pop()!!;
     self.block = continue_block;
     self.terminated = false;
     foreach (step : steps) self.lower_expr((ExprId)step);
@@ -1350,4 +1387,236 @@ fn ValueId Lowerer.lower_matrix_part(&self, MathFunction function, TypeId type, 
             }
             return self.load_slot(slot);
     }
+}
+
+// --- foreach and switch ---
+
+<* `foreach` or `foreach_r`: a loop over an index slot. The first local of the statement is the index and the
+   second the value, or a local pointer to the element with `&`. A collection that is a value goes to a
+   temporary slot first, so that the loop can index it. *>
+fn void Lowerer.lower_foreach(&self, StmtId id, Stmt stmt) {
+    SyntaxTree* tree = self.tree();
+    bool reverse = tree.text(stmt.token) == "foreach_r";
+    uint first = self.checker.files[self.file].stmt_locals[(sz)id] - self.info.locals_start;
+    SlotId index_slot = (SlotId)first;
+    SlotId value_slot = (SlotId)(first + 1);
+    TypeId index_type = self.current().slots[(sz)index_slot].type;
+    Place collection = self.place(stmt.a);
+    self.fix_address(&collection);
+    if (collection.swizzle != 0) {
+        ValueId value = self.read(&collection);
+        collection = { .kind = VALUE, .type = self.current().type_of(value), .value = value };
+    }
+    TypeInfo info = *self.types.get(self.types.flat(collection.type));
+    if (collection.kind == VALUE && info.kind == ARRAY) {
+        SlotId copy = self.temporary(collection.type);
+        self.store_slot(copy, collection.value);
+        collection = { .kind = SLOT, .type = collection.type, .slot = copy };
+    }
+    ValueId length = self.constant(index_type, check::int_value(info.length));
+    ValueId zero = self.zero(index_type);
+    self.store_slot(index_slot, reverse ? length : zero);
+    Function* ir = self.current();
+    BlockId condition_block = ir.add_block();
+    BlockId body_block = ir.add_block();
+    BlockId continue_block = ir.add_block();
+    ItemId item = self.add_item({
+        .kind   = LOOP,
+        .first  = condition_block,
+        .second = body_block,
+        .third  = continue_block,
+    });
+    BlockId saved = self.block;
+    self.block = condition_block;
+    ValueId test = self.binary(
+        op:   reverse ? Op.GT : Op.LT,
+        type: check::BOOL_TYPE,
+        a:    self.load_slot(index_slot),
+        b:    reverse ? zero : length,
+    );
+    self.block = body_block;
+    self.terminated = false;
+    ValueId one = self.constant(index_type, check::int_value(1));
+    if (reverse) self.store_slot(index_slot, self.binary(SUB, index_type, self.load_slot(index_slot), one));
+    ValueId index = self.load_slot(index_slot);
+    Place element = self.part_place(
+        base:     collection,
+        type:     info.element,
+        index:    index,
+        constant: -1,
+        offset:   0,
+    );
+    if (stmt.by_ref) {
+        self.fix_address(&element);
+        self.pointers.set((sz)value_slot, element);
+    } else {
+        TypeId value_type = self.current().slots[(sz)value_slot].type;
+        self.store_slot(value_slot, self.convert(self.read(&element), info.element, value_type));
+    }
+    self.break_marks.push((uint)self.defers.len());
+    self.continue_marks.push((uint)self.defers.len());
+    sz mark = self.defers.len();
+    self.lower_stmt(stmt.body);
+    self.end_scope(mark);
+    self.break_marks.pop()!!;
+    self.continue_marks.pop()!!;
+    self.block = continue_block;
+    self.terminated = false;
+    if (!reverse) self.store_slot(index_slot, self.binary(ADD, index_type, self.load_slot(index_slot), one));
+    self.current().item(item).value = test;
+    self.block = saved;
+    self.terminated = false;
+}
+
+<* The largest number of selector values that the cases of a switch can expand to for `OpSwitch`. A switch
+   with more, or with a case that is not an integer constant, selects its body with comparisons first. *>
+const uint MAX_SWITCH_LITERALS = 256;
+
+<* A switch. Each case with statements, and the last case, starts a body; an empty case shares the next
+   body. When each case is an integer constant, the value is the selector of `OpSwitch`. Otherwise the cases
+   are tested in source order, as in C3, and the number of the first body that matches is the selector. *>
+fn void Lowerer.lower_switch(&self, Stmt stmt) {
+    SyntaxTree* tree = self.tree();
+    uint[] cases = tree.ids(stmt.list);
+    List{uint} body_of;
+    body_of.tinit();
+    uint bodies = 0;
+    sz pending = 0;
+    foreach (index, case_id : cases) {
+        body_of.push(0);
+        if (tree.ids(tree.stmt((StmtId)case_id).list).len == 0 && index != cases.len - 1) continue;
+        for (sz i = pending; i <= (sz)index; i++) body_of.set((usz)i, bodies);
+        pending = (sz)index + 1;
+        bodies++;
+    }
+    int default_body = -1;
+    foreach (index, case_id : cases) {
+        if (tree.stmt((StmtId)case_id).kind == DEFAULT) default_body = (int)body_of[index];
+    }
+    ValueId value = stmt.a != syntax::NO_EXPR ? self.lower_expr(stmt.a) : NO_VALUE;
+    Function* ir = self.current();
+    uint targets_start = (uint)ir.switch_targets.len();
+    ValueId selector;
+    if (self.switch_literals(stmt, cases, body_of.array_view())) {
+        selector = value;
+        TypeInfo* base = self.types.get(self.base(self.current().type_of(value)));
+        if (base.size < 4) {
+            selector = self.emit({ .op = CONVERT, .type = base.is_signed ? check::INT_TYPE : check::UINT_TYPE,
+                .a = (uint)value });
+        }
+    } else {
+        selector = self.select_body(value, cases, body_of.array_view(), default_body, bodies);
+        for (uint body = 0; body < bodies; body++) self.current().switch_targets.push({ body, body });
+    }
+    ir = self.current();
+    uint bodies_start = (uint)ir.switch_bodies.len();
+    for (uint body = 0; body < bodies; body++) ir.switch_bodies.push(ir.add_block());
+    ir.switches.push({
+        .targets_start = targets_start,
+        .targets_count = (uint)ir.switch_targets.len() - targets_start,
+        .bodies_start  = bodies_start,
+        .bodies_count  = bodies,
+        .default_body  = default_body,
+    });
+    self.add_item({ .kind = SWITCH, .value = selector, .index = (uint)ir.switches.len() - 1 });
+    BlockId saved = self.block;
+    self.break_marks.push((uint)self.defers.len());
+    foreach (index, case_id : cases) {
+        uint[] body = tree.ids(tree.stmt((StmtId)case_id).list);
+        if (body.len == 0 && index != cases.len - 1) continue;
+        self.block = self.current().switch_bodies[(sz)(bodies_start + body_of[index])];
+        self.terminated = false;
+        sz mark = self.defers.len();
+        bool falls = body.len > 0 && tree.stmt((StmtId)body[^1]).kind == NEXTCASE;
+        foreach (position, child : body) {
+            if (falls && position == body.len - 1) break;
+            self.lower_stmt((StmtId)child);
+        }
+        self.end_scope(mark);
+        if (falls && !self.terminated) {
+            self.add_item({ .kind = NEXTCASE });
+            self.terminated = true;
+        }
+    }
+    self.break_marks.pop()!!;
+    self.block = saved;
+    self.terminated = false;
+}
+
+<* When each case of the switch is an integer constant or a constant range, add the `OpSwitch` targets for
+   them and return true. Otherwise add nothing and return false. *>
+fn bool Lowerer.switch_literals(&self, Stmt stmt, uint[] cases, uint[] body_of) {
+    if (stmt.a == syntax::NO_EXPR) return false;
+    TypeId type = self.facts(stmt.a).target;
+    TypeInfo* base = self.types.get(self.base(type));
+    if (base.kind != INTEGER) return false;
+    SyntaxTree* tree = self.tree();
+    ulong total = 0;
+    foreach (case_id : cases) {
+        Stmt item = *tree.stmt((StmtId)case_id);
+        if (item.kind == DEFAULT) continue;
+        long low;
+        long high;
+        if (!self.case_constant(item.a, type, &low)) return false;
+        high = low;
+        if (item.b != syntax::NO_EXPR && !self.case_constant(item.b, type, &high)) return false;
+        total += (ulong)(high - low) + 1;
+        if (total > MAX_SWITCH_LITERALS) return false;
+    }
+    ulong mask = base.size == 8 ? ~0ul : 0xFFFF_FFFF;
+    foreach (index, case_id : cases) {
+        Stmt item = *tree.stmt((StmtId)case_id);
+        if (item.kind == DEFAULT) continue;
+        long low;
+        long high;
+        self.case_constant(item.a, type, &low);
+        high = low;
+        if (item.b != syntax::NO_EXPR) self.case_constant(item.b, type, &high);
+        for (long v = low; v <= high; v++) self.current().switch_targets.push({ (ulong)v & mask, body_of[index] });
+    }
+    return true;
+}
+
+<* The value of the case expression `id` at the type `type`, when it is an integer constant. *>
+fn bool Lowerer.case_constant(&self, ExprId id, TypeId type, long* result) {
+    ConstValue* value = self.checker.constant_of(self.file, id);
+    if (!value) return false;
+    ConstValue converted = self.checker.convert_value(*value, self.facts(id).type, type);
+    if (converted.kind != INT) return false;
+    *result = (long)converted.integer;
+    return true;
+}
+
+<* The number of the first body whose case matches, tested in source order with a chain of `if`s; `default`,
+   or `bodies` when there is no `default`, when none matches. A switch without a value tests each case as a
+   condition. *>
+fn ValueId Lowerer.select_body(&self, ValueId value, uint[] cases, uint[] body_of, int default_body, uint bodies) {
+    SyntaxTree* tree = self.tree();
+    SlotId slot = self.temporary(check::UINT_TYPE);
+    uint none = default_body >= 0 ? (uint)default_body : bodies;
+    self.store_slot(slot, self.uint_constant(none));
+    BlockId saved = self.block;
+    foreach (index, case_id : cases) {
+        Stmt item = *tree.stmt((StmtId)case_id);
+        if (item.kind == DEFAULT) continue;
+        ValueId test;
+        if (value == NO_VALUE) {
+            test = self.condition(item.a);
+        } else if (item.b != syntax::NO_EXPR) {
+            ValueId low = self.binary(GE, check::BOOL_TYPE, value, self.lower_expr(item.a));
+            ValueId high = self.binary(LE, check::BOOL_TYPE, value, self.lower_expr(item.b));
+            test = self.binary(BIT_AND, check::BOOL_TYPE, low, high);
+        } else {
+            test = self.binary(EQ, check::BOOL_TYPE, value, self.lower_expr(item.a));
+        }
+        Function* ir = self.current();
+        BlockId then_block = ir.add_block();
+        BlockId else_block = ir.add_block();
+        self.add_item({ .kind = IF, .value = test, .first = then_block, .second = else_block });
+        self.block = then_block;
+        self.store_slot(slot, self.uint_constant(body_of[index]));
+        self.block = else_block;
+    }
+    self.block = saved;
+    return self.load_slot(slot);
 }
