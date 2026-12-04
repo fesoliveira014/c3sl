@@ -100,7 +100,8 @@ fn Module lower_program(Checker* checker, Allocator allocator) {
             uint mapped = 0;
             if (info.checked && !lowerer.has_pointer_params(info)) {
                 Symbol symbol = checker.symbols[info.symbol];
-                mapped = program.add_function(symbol.name, checker.modules[symbol.module_id].name, info.result) + 1;
+                String name = function_name(checker, info);
+                mapped = program.add_function(name, checker.modules[symbol.module_id].name, info.result) + 1;
             }
             lowerer.function_map.push(mapped);
         }
@@ -114,6 +115,15 @@ fn Module lower_program(Checker* checker, Allocator allocator) {
         }
     };
     return program;
+}
+
+<* The name of a function in the IR: `Owner.name` for a method. *>
+fn String function_name(Checker* checker, FunctionInfo* info) {
+    Symbol symbol = checker.symbols[info.symbol];
+    SyntaxTree* tree = checker.tree(info.decl.file);
+    Decl* decl = tree.decl(info.decl.decl);
+    if (decl.owner == syntax::NO_TYPE) return symbol.name;
+    return checker.own(string::tformat("%s.%s", tree.text(tree.type(decl.owner).token), symbol.name));
 }
 
 fn Function* Lowerer.current(&self) => self.program.functions.get_ref((sz)self.function);
@@ -765,9 +775,22 @@ fn ValueId Lowerer.lower_function_call(&self, Expr expr, ExprFacts facts) {
         values.push((uint)NO_VALUE);
         places.push({});
     }
+    uint first_param = facts.index;
+    if (first_param == 1) {
+        ExprId receiver = tree.expr(expr.a).a;
+        if (self.types.kind(self.checker.params[(sz)callee.params_start].type) == POINTER) {
+            places.set(0, self.receiver_place(receiver));
+            values.set(0, 1);
+        } else if (self.types.kind(self.facts(receiver).type) == POINTER) {
+            Place target = self.place(receiver);
+            values.set(0, (uint)self.read(&target));
+        } else {
+            values.set(0, (uint)self.lower_expr(receiver));
+        }
+    }
     foreach (position, arg : tree.ids(expr.list)) {
         Expr item = *tree.expr((ExprId)arg);
-        sz param = item.kind == NAMED_ARG ? (sz)self.facts((ExprId)arg).index : (sz)position;
+        sz param = (item.kind == NAMED_ARG ? (sz)self.facts((ExprId)arg).index : (sz)position) + first_param;
         ExprId value = item.kind == NAMED_ARG ? item.a : (ExprId)arg;
         if (self.types.kind(self.checker.params[(sz)callee.params_start + param].type) == POINTER) {
             Place target = self.place(value);
@@ -803,6 +826,18 @@ fn ValueId Lowerer.lower_function_call(&self, Expr expr, ExprFacts facts) {
     }
     uint target = self.specialize(facts.function, forms.array_view());
     return self.emit({ .op = CALL, .type = callee.result, .a = target }, args.array_view());
+}
+
+<* The place that a method with `&self` receives: the receiver itself, the target of a receiver that is a
+   pointer, or a temporary copy of a receiver that is a value only, as in C3 (`make().change()`). *>
+fn Place Lowerer.receiver_place(&self, ExprId receiver) {
+    Place target = self.place(receiver);
+    self.fix_address(&target);
+    if (target.kind != VALUE && target.swizzle == 0) return target;
+    ValueId value = self.read(&target);
+    SlotId copy = self.temporary(self.current().type_of(value));
+    self.store_slot(copy, value);
+    return { .kind = SLOT, .type = self.current().type_of(value), .slot = copy };
 }
 
 <* The form of a pointer argument with the target `place`. The values that the copy receives for it go to
@@ -854,7 +889,7 @@ fn uint Lowerer.specialize(&self, uint function, PointerForm[] forms) {
     FunctionInfo info = self.checker.functions[function];
     Symbol symbol = self.checker.symbols[info.symbol];
     String module_name = self.checker.modules[symbol.module_id].name;
-    uint target = self.program.add_function(symbol.name, module_name, info.result);
+    uint target = self.program.add_function(function_name(self.checker, &info), module_name, info.result);
     uint start = (uint)self.forms.len();
     foreach (form : forms) self.forms.push(form);
     self.specializations.push({

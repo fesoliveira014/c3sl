@@ -1682,6 +1682,79 @@ fn TypeId Checker.check_call(&self, Context context, ExprId id, Expr expr) {
     }
 }
 
+<* The symbol of the method `name` of `type`. A generic type has its methods under the name of its
+   declaration. *>
+fn uint? Checker.method_symbol(&self, TypeId type, String name) {
+    TypeInfo* info = self.types.get(type);
+    String owner = info.name;
+    if (info.args_count > 0) owner = self.symbols[self.symbol_of_decl(info.decl)].name;
+    return self.methods.get(string::tformat("%s.%s", owner, name));
+}
+
+<* A call of a method that a shader declares (language, section 10). `receiver` is the type of the value
+   before the dot, or POISON_TYPE for a call through the type name, `Type.method(value, ...)`, where the
+   first argument is `self`. A call through a value passes it as `self`: its address when `self` is a
+   pointer, and the value that it points to when the value is a pointer and `self` is not. *>
+fn TypeId Checker.check_user_method(
+    &self,
+    Context context,
+    ExprId id,
+    Expr expr,
+    uint symbol,
+    TypeId receiver,
+    SourceSpan span
+) {
+    Decl* decl = self.decl_of(self.symbols[symbol].decl);
+    String name = self.symbols[symbol].name;
+    uint[] args = self.tree(context.file).ids(expr.list);
+    if (decl.kind != FUNCTION) {
+        self.error(span, "'%s' is not a method", name);
+        return POISON_TYPE;
+    }
+    if (decl.generic_params.count > 0) {
+        self.error(span, "generic functions are planned for phase 3");
+        return POISON_TYPE;
+    }
+    uint function = self.function_of(symbol, POISON_TYPE);
+    FunctionInfo info = self.functions[function];
+    if (info.is_builtin) {
+        self.error(span, "the built-in method '%s' is not supported yet", name);
+        return POISON_TYPE;
+    }
+    if (!decl.flags.has_body) {
+        self.error(span, "'%s' has no body that c3sl can compile; it is host-only", name);
+        return POISON_TYPE;
+    }
+    if (info.params_count == 0) return POISON_TYPE;
+    uint first_param = 0;
+    if (receiver != POISON_TYPE) {
+        TypeId self_type = self.params[(sz)info.params_start].type;
+        if (self_type == POISON_TYPE) return POISON_TYPE;
+        TypeId owner = self.types.kind(self_type) == POINTER ? self.types.get(self_type).element : self_type;
+        TypeId value = self.types.kind(receiver) == POINTER ? self.types.get(receiver).element : receiver;
+        if (value != owner) {
+            self.error(span, "the method '%s' takes a '%s', not a '%s'", name, self.types.name(owner),
+                self.types.name(value));
+            return POISON_TYPE;
+        }
+        first_param = 1;
+    }
+    bool args_valid = self.check_args(
+        context:     context,
+        call:        id,
+        function:    function,
+        args:        args,
+        first_param: first_param,
+    );
+    if (!args_valid) return POISON_TYPE;
+    ExprFacts* facts = self.facts(context.file, id);
+    facts.operation = CALL;
+    facts.function = function;
+    facts.index = first_param;
+    self.add_call(function);
+    return info.result;
+}
+
 fn ExprId Checker.arg_value(&self, uint file, ExprId arg) {
     Expr* expr = self.tree(file).expr(arg);
     return expr.kind == NAMED_ARG || expr.kind == SPLAT ? expr.a : arg;
@@ -1691,9 +1764,44 @@ fn TypeId Checker.check_method_call(&self, Context context, ExprId id, Expr expr
     SyntaxTree* tree = self.tree(context.file);
     SourceSpan span = tree.span(callee.token);
     String name = tree.text(callee.token);
+    if (tree.expr(callee.a).kind == TYPE) {
+        TypeId owner = self.resolve_type(context, tree.expr(callee.a).type);
+        if (owner == POISON_TYPE) return POISON_TYPE;
+        uint? symbol = self.method_symbol(owner, name);
+        if (catch symbol) {
+            self.error(span, "'%s' has no method '%s'", self.types.name(owner), name);
+            return POISON_TYPE;
+        }
+        return self.check_user_method(
+            context:  context,
+            id:       id,
+            expr:     expr,
+            symbol:   symbol,
+            receiver: POISON_TYPE,
+            span:     span,
+        );
+    }
     self.current.resource_allowed = true;
+    self.current.pointer_allowed = true;
     TypeId receiver = self.check_expr(context, callee.a);
     if (receiver == POISON_TYPE) return POISON_TYPE;
+    if (self.types.kind(receiver) == POINTER) {
+        TypeId target = self.types.get(receiver).element;
+        uint? symbol = self.method_symbol(target, name);
+        if (try symbol) {
+            return self.check_user_method(
+                context:  context,
+                id:       id,
+                expr:     expr,
+                symbol:   symbol,
+                receiver: receiver,
+                span:     span,
+            );
+        }
+        self.error(span, "'%s' has no method '%s'; call it on '*%s'", self.types.name(target), name,
+            tree.text(tree.expr(callee.a).token));
+        return POISON_TYPE;
+    }
     TypeInfo info = *self.types.get(receiver);
     TypeKind flat_kind = self.types.kind(self.types.flat(receiver));
     MathFunction math;
@@ -1712,17 +1820,21 @@ fn TypeId Checker.check_method_call(&self, Context context, ExprId id, Expr expr
             span:    span,
         );
     }
-    String owner = info.name;
-    if (info.args_count > 0) owner = self.symbols[self.symbol_of_decl(info.decl)].name;
-    uint? symbol = self.methods.get(string::tformat("%s.%s", owner, name));
+    uint? symbol = self.method_symbol(receiver, name);
     if (catch symbol) {
         self.error(span, "'%s' has no method '%s'", info.name, name);
         return POISON_TYPE;
     }
     if (info.kind == RESOURCE) return self.check_resource_method(context, id, expr, symbol, receiver, span);
     if (!info.is_gpu_ptr) {
-        self.error(span, "methods are planned for phase 3");
-        return POISON_TYPE;
+        return self.check_user_method(
+            context:  context,
+            id:       id,
+            expr:     expr,
+            symbol:   symbol,
+            receiver: receiver,
+            span:     span,
+        );
     }
     Operation operation;
     switch (name) {
@@ -1765,10 +1877,11 @@ fn bool Checker.check_args(&self, Context context, ExprId call, uint function, u
     bool ok = true;
     bool named_seen = false;
     usz last_named = 0;
-    foreach (position, arg : args) {
+    usz position = 0;
+    foreach (arg : args) {
         Expr item = *tree.expr((ExprId)arg);
         SourceSpan span = tree.span(item.token);
-        usz param = (usz)position;
+        usz param = position;
         ExprId value = (ExprId)arg;
         if (item.kind == SPLAT) {
             self.error(span, "c3sl does not support '...' arguments");
@@ -1776,7 +1889,6 @@ fn bool Checker.check_args(&self, Context context, ExprId call, uint function, u
             continue;
         }
         if (item.kind == NAMED_ARG) {
-            named_seen = true;
             String name = tree.text(item.token);
             param = params.len;
             foreach (index, &candidate : params) {
@@ -1784,10 +1896,12 @@ fn bool Checker.check_args(&self, Context context, ExprId call, uint function, u
             }
             if (param == params.len) {
                 self.error(span, "the function has no parameter '%s'", name);
+                self.current.pointer_allowed = true;
                 self.check_expr(context, item.a);
                 ok = false;
                 continue;
             }
+            named_seen = true;
             if (named_seen && param < last_named) {
                 self.error(span, "named arguments must be in the order of the parameters, as in C3");
                 ok = false;
@@ -1799,6 +1913,8 @@ fn bool Checker.check_args(&self, Context context, ExprId call, uint function, u
             self.error(span, "a positional argument cannot follow a named argument");
             ok = false;
             continue;
+        } else {
+            position++;
         }
         if (param >= params.len) {
             self.error(span, "too many arguments: the function takes %d", params.len);

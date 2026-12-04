@@ -227,10 +227,7 @@ fn void Checker.check_declaration(&self, uint symbol) {
         case CONST:
             self.symbol_constant(symbol);
         case FUNCTION:
-            if (decl.owner != syntax::NO_TYPE) {
-                self.error(span, "methods are planned for phase 3");
-                return;
-            }
+            if (decl.owner != syntax::NO_TYPE && !self.check_method_decl(symbol)) return;
             if (decl.generic_params.count > 0) {
                 self.error(span, "generic functions are planned for phase 3");
                 return;
@@ -544,4 +541,26 @@ fn void Checker.visit_calls(&self, uint function, List{char}* state) {
         if ((*state)[callee] == 0) self.visit_calls(callee, state);
     }
     state.set(function, 2);
+}
+
+<* A method declaration (language, section 10): as in C3, its first parameter has the type of the owner or a
+   pointer to it. *>
+fn bool Checker.check_method_decl(&self, uint symbol) {
+    DeclRef ref = self.symbols[symbol].decl;
+    SyntaxTree* tree = self.tree(ref.file);
+    Decl decl = *tree.decl(ref.decl);
+    SourceSpan span = tree.span(decl.name);
+    TypeId owner = self.resolve_type(self.decl_context(ref, POISON_TYPE), decl.owner);
+    if (owner == POISON_TYPE) return false;
+    uint function = self.function_of(symbol, POISON_TYPE);
+    FunctionInfo info = self.functions[function];
+    TypeId first = info.params_count > 0 ? self.params[(sz)info.params_start].type : POISON_TYPE;
+    if (first == POISON_TYPE && info.params_count > 0) return false;
+    if (first != owner && first != self.types.pointer(owner)) {
+        String owner_name = self.types.name(owner);
+        self.error(span, "the first parameter of a method must be of type '%s' or '%s*', as in C3", owner_name,
+            owner_name);
+        return false;
+    }
+    return true;
 }

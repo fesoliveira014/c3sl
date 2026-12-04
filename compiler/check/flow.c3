@@ -136,8 +136,8 @@ fn void Checker.check_enum_cases(&self, TypeId type, CaseRange[] seen, SourceSpa
 
 <* `foreach` and `foreach_r` over a fixed array or a vector. The loop has two locals: the index, which is
    hidden when the loop does not name it, and the value, a local pointer with `&`. The index is a `uint`
-   unless the loop gives it an integer type: c3sl has no `usz` (language, section 12). A value with its own type gets each element with an implicit
-   conversion, as in C3. *>
+   unless the loop gives it an integer type: c3sl has no `usz` (language, section 12). A value with its own
+   type gets each element with an implicit conversion, as in C3. *>
 fn void Checker.check_foreach(&self, Context context, StmtId id, Stmt stmt) {
     SyntaxTree* tree = self.tree(context.file);
     SourceSpan span = tree.span(stmt.token);

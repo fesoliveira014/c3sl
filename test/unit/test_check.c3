@@ -325,6 +325,18 @@ fn void test_flow_errors() @test {
         "even around a single statement", "id.y = 2");
 }
 
+fn void test_method_errors() @test {
+    const String FOO = "struct Foo { float x; }\n"
+        +++ "fn void Foo.add(&self, float v) { self.x += v; }\n";
+    const String OPEN = "fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) "
+        +++ "@Compute @LocalSize(1, 1, 1) {\n";
+    expect_check_error(FOO +++ "fn float Foo.get(int v) => 1;\n" +++ OPEN +++ "}", "must be of type 'Foo'", "get(");
+    expect_check_error(FOO +++ OPEN +++ "Foo a; a.missing(); }", "has no method 'missing'", "missing(");
+    expect_check_error(FOO +++ OPEN +++ "Foo a; Foo.add(a, 2); }", "cannot implicitly", "a, 2");
+    expect_check_error(FOO +++ OPEN +++ "Foo a; a.add(self: &a, 1); }", "no parameter 'self'", "self:");
+    expect_check_error(FOO +++ OPEN +++ "Foo a; Foo* p = &a; p.length(); }", "call it on '*p'", "length(");
+}
+
 fn void test_matrix_layout() @test {
     const String TEXT = "import std::math;\nstruct Rec { float a; Matrix3f m; float b; }\n";
     Compilation compilation = check_text(CHECK_PREFIX +++ TEXT);

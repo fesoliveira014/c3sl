@@ -1054,10 +1054,19 @@ does not declare the acceleration structure binding.
 - Function pointers are not available.
 - Default arguments and named arguments work as in C3. As in C3, named
   arguments must be in the order of the parameters.
-- **Methods** (phase 3): `fn float Material.luminance(self)` and
-  `fn void Light.fade(&self, float amount)`. A call is static. A method with
-  `&self` can change an element in GPU memory in place:
-  `lights[i].fade(0.5f)`.
+- **Methods** (done in phase 3): `fn float Light.luminance(self)` and
+  `fn void Light.fade(&self, float amount)`. As in C3, the first parameter
+  has the type of the owner or a pointer to it, and it can have any name. A
+  call is static: `light.luminance()`, or `Light.luminance(light)` through
+  the type name. A call through a value passes the address of the value when
+  the first parameter is a pointer. It passes the value that a pointer points
+  to when the first parameter is not a pointer. The value can be a variable,
+  an element, a member, a local pointer, or a temporary value such as the
+  result of a call. A method with `&self` can change an element in GPU memory
+  in place: `lights[i].fade(0.5f)`. In the IR and in SPIR-V, the name of a
+  method is `Owner.name`. `test/shaders/methods.c3sl` uses each form, and
+  `test/data/conformance/method_bodies.txt` holds the cases that `c3slc` and
+  `c3c` must agree on.
 - **Generics** (phase 3 for functions): `fn Type lerp3(Type a, Type b, float t) <Type>`.
   Generic structs and aliases are in phase 1, because `GpuPtr` and the push
   structs need them.

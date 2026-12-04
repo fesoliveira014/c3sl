@@ -1,0 +1,48 @@
+module shader_test::methods;
+import c3sl, shader_test::lights;
+
+typedef Meters = float;
+
+enum Fade : uint {
+    LINEAR,
+    SQUARE,
+}
+
+fn float Light.luminance(self) => self.color.x * 0.2126f + self.color.y * 0.7152f + self.color.z * 0.0722f;
+
+fn void Light.fade(&self, float amount) {
+    self.intensity *= amount;
+}
+
+fn void Light.tint(Light* light, float[<3>] color, float scale = 1.0f) {
+    light.color *= color * scale;
+}
+
+fn float Meters.half(self) => (float)self * 0.5f;
+
+fn float Fade.apply(self, float value) {
+    switch (self) {
+        case LINEAR: return value;
+        case SQUARE: return value * value;
+    }
+}
+
+fn Light dim_light() => { .color = { 0.1f, 0.1f, 0.1f }, .intensity = 0.5f };
+
+fn void compute(LightPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {
+    LightRoot root = push.root.load();
+    if (id.x >= root.count) return;
+    root.lights[id.x].fade(0.5f);
+    root.lights[id.x].tint(color: { 1.0f, 0.5f, 0.25f });
+    Light copy = root.lights[id.x];
+    Light* pointer = &copy;
+    pointer.fade(Fade.SQUARE.apply(0.9f));
+    float level = pointer.luminance() + copy.luminance() + Light.luminance(copy);
+    Light.fade(&copy, ((Meters)level).half());
+    Light[2] pair = { copy, dim_light() };
+    foreach (&light : pair) light.tint({ 0.5f, 0.5f, 0.5f }, scale: 2.0f);
+    pair[1].fade(2.0f);
+    dim_light().fade(3.0f);
+    root.lights[id.x] = pair[0];
+    root.lights[id.x].intensity += dim_light().luminance();
+}

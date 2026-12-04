@@ -1,0 +1,16 @@
+module shader_test::lights;
+import c3sl;
+
+struct Light {
+    float[<3>] color;
+    float intensity;
+}
+
+struct LightRoot {
+    GpuPtr{Light} lights;
+    uint count;
+}
+
+struct LightPush {
+    GpuPtr{LightRoot} root;
+}
