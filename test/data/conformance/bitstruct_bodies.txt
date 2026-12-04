@@ -36,3 +36,11 @@ bitstruct Bits : uint { bool a : 0; uint b : 1..4; int c : 5..8; } @@ Bits x = {
 bitstruct Bits : uint { bool a : 0; uint b : 1..4; int c : 5..8; } @@ Bits x = { .b };
 bitstruct Bits : uint { bool a : 0; uint b : 1..4; int c : 5..8; } struct Sx { Bits bits; uint n; } const Sx S = { .bits = { .b = 5 }, .n = 1 }; $assert S.bits.b == 5; @@ u = (uint)S.bits + S.n;
 bitstruct Bits : uint { bool a : 0; uint b : 1..4; int c : 5..8; } fn Bits make(uint v) => { .b = v, .a }; @@ u = (uint)make(u);
+# Overlapping fields need '@overlap', as in C3.
+bitstruct Lap : uint { uint low : 0..7; uint mid : 4..11; } @@ u = 1;
+bitstruct Lap : uint { bool x : 3; bool y : 3; } @@ u = 1;
+bitstruct Lap : uint { uint low : 0..7; uint mid : 4..11; } @@ Lap w; w.mid = 3; u = (uint)w;
+bitstruct Lap : uint @overlap { uint low : 0..7; uint mid : 4..11; bool f : 4; } @@ Lap w; w.mid = 3; u = w.low;
+bitstruct Lap : uint @overlap { uint low : 0..7; uint mid : 4..11; } @@ u = 1;
+bitstruct Next : uint { uint low : 0..7; uint high : 8..15; } @@ u = 1;
+reject: bitstruct Big : uint @bigendian { uint low : 0..7; } @@ Big b; b.low = 3; u = (uint)b; # c3sl has no big-endian bitstructs

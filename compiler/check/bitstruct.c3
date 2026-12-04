@@ -87,6 +87,48 @@ fn BitField Checker.bit_field_at(&self, TypeId type, uint index, SourceSpan span
     return { .type = field_type, .bits = (uint)low.integer | (uint)high.integer << 8 };
 }
 
+<* Check each field of the bitstruct `type` at its declaration. As in C3, two fields can share bits only when
+   the bitstruct has `@overlap`. c3sl has no `@bigendian` bitstruct. *>
+fn bool Checker.check_bit_fields(&self, TypeId type) {
+    TypeInfo info = *self.types.get(type);
+    SyntaxTree* tree = self.tree(info.decl.file);
+    Decl* decl = tree.decl(info.decl.decl);
+    foreach (id : tree.ids(decl.attributes)) {
+        TokenIndex name = tree.attribute((AttrId)id).name.last;
+        if (tree.text(name) == "@bigendian") {
+            self.error(tree.span(name), "c3sl does not support '@bigendian' bitstructs");
+            return false;
+        }
+    }
+    AttributeSet attributes = self.read_attributes(self.decl_context(info.decl), decl.attributes);
+    uint[] members = tree.ids(decl.members);
+    List{BitField} fields;
+    fields.tinit();
+    bool ok = true;
+    foreach (index, member_id : members) {
+        SourceSpan span = tree.span(tree.member((MemberId)member_id).name);
+        BitField field = self.bit_field_at(type, (uint)index, span);
+        fields.push(field);
+        if (field.type == POISON_TYPE) {
+            ok = false;
+            continue;
+        }
+        if (attributes.overlap) continue;
+        foreach (before, other : fields.array_view()[:index]) {
+            if (other.type == POISON_TYPE) continue;
+            bool apart = (field.bits >> 8) < (other.bits & 0xff) || (other.bits >> 8) < (field.bits & 0xff);
+            if (apart) continue;
+            String other_name = tree.text(tree.member((MemberId)members[before]).name);
+            self.error(
+                span, "the bits of '%s.%s' overlap the bits of '%s'; as in C3, add '@overlap' to the bitstruct "
+                "when this is intended", info.name, tree.text(tree.member((MemberId)member_id).name), other_name);
+            ok = false;
+            break;
+        }
+    }
+    return ok;
+}
+
 <* The value of `field` in the backing integer `whole`. *>
 fn ConstValue Checker.bits_value(&self, int128 whole, BitField field) {
     uint low = field.bits & 0xff;

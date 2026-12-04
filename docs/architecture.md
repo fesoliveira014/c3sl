@@ -228,9 +228,13 @@ flowchart TD
 1. **Find modules.** `c3slc` takes the shader files to compile and a list of
    search directories. It indexes every `.c3sl` and `.c3i` file by the name on
    its `module` line. A shared `.c3` file is an input: the command line names
-   it, because a library keeps its host code in `.c3` files. It also reads
-   `manifest.json` of each unpacked `.c3l` library to find the source files of
-   that library. An `import` resolves against this index, with the C3 rule
+   it, because a library keeps its host code in `.c3` files. `c3slc` searches
+   each directory and its subdirectories. It does not read the
+   `manifest.json` of a `.c3l` library: the `sources` list of a manifest
+   names the files that `c3c` compiles for the host, and shader library code
+   such as `gpu/shader/heap.c3sl` of `gpu.c3l` is not in that list. A build
+   names the library folder (`-I lib/c3sl.c3l`) or the folder of its shader
+   modules (`-I gpu`). An `import` resolves against this index, with the C3 rule
    that an import includes sub-modules. An `import` also resolves to a module
    that an input file declares.
 2. **Parse.** The parser accepts the C3 grammar for the constructs that c3sl

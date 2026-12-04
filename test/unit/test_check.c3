@@ -428,6 +428,12 @@ fn void test_bitstruct_field_errors() @test {
     expect_check_error(BITS +++ OPEN +++ "    Bits y = { .b = 2, .b = 3 }; }", "set twice", "b = 3 }");
     expect_check_error(BITS +++ OPEN +++ "    Bits y = { .b }; }", "needs a bool field", "b }");
     expect_check_error(BITS +++ OPEN +++ "    Bits y = { .d = 1 }; }", "has no field 'd'", "d = 1");
+    expect_check_error(
+        BITS +++ "bitstruct Lap : uint { uint low : 0..7; uint mid : 4..11; }\n" +++ OPEN +++ "}",
+        "the bits of 'Lap.mid' overlap the bits of 'low'", "mid : 4");
+    expect_check_error(
+        BITS +++ "struct Pair { int a; int b; }\n" +++ OPEN +++ "    Pair p = { .b = 1, .a = 2, .b = 3 }; }",
+        "'.b' is set twice in the list", "b = 3 }");
 }
 
 fn void test_matrix_layout() @test {

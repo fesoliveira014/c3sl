@@ -59,6 +59,7 @@ struct AttributeSet {
     uint alignment;
     bool packed;
     bool noinit;
+    bool overlap;
 }
 
 <* The use of an attribute definition: the arguments that its parameters stand for. *>
@@ -744,6 +745,7 @@ fn bool Checker.complete(&self, TypeId id) {
     info.alignment = inner.alignment;
     info.is_signed = inner.is_signed;
     info.state = DONE;
+    if (ok && info.kind == BITSTRUCT) ok = self.check_bit_fields(id);
     return ok;
 }
 
@@ -882,6 +884,10 @@ fn void Checker.read_attribute(
     }
     if (name == "@noinit") {
         set.noinit = true;
+        return;
+    }
+    if (name == "@overlap") {
+        set.overlap = true;
         return;
     }
     if (tree.token(attribute.name.last).kind != AT_TYPE_IDENT) return;

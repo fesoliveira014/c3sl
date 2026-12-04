@@ -351,7 +351,7 @@ has the measurements.
 |---|---|
 | `enum Kind : uint { A, B }` | An integer of the backing type. The value is the ordinal. Name inference works as in C3 (`kind == POINT`). Associated values are not available. |
 | `constdef Flags : uint { A = 1, B = 4 }` | Named constants of the backing type. A value is written `Flags.A`, or `A` where C3 infers the type. Arithmetic follows the rule of a `typedef`: `A \| B` and `A \| 0x40` have the type `Flags`. |
-| `bitstruct Bits : uint { bool a : 0; uint b : 8..15; }` | An integer of the backing type. A field has an integer or bool type. A field read becomes two shifts: a left shift that drops the bits above the field, then a right shift, arithmetic for a signed field. A bool field is true when its bit is set. A write (`=`, a compound assignment, `++`, `--`) reads the backing integer, replaces the bits of the field, and writes it back; the bits of the value above the field are dropped. As in C3, a constant must fit in the field, and a field has no address (`&x.b` is an error). An initializer list gives each field in order, or names them, as in `{ .a, .b = 3 }`; a field that it does not name is zero. `@bigendian` and `@overlap` are not available. `test/data/conformance/bitstruct_bodies.txt` holds the cases. |
+| `bitstruct Bits : uint { bool a : 0; uint b : 8..15; }` | An integer of the backing type. A field has an integer or bool type. A field read becomes two shifts: a left shift that drops the bits above the field, then a right shift, arithmetic for a signed field. A bool field is true when its bit is set. A write (`=`, a compound assignment, `++`, `--`) reads the backing integer, replaces the bits of the field, and writes it back; the bits of the value above the field are dropped. As in C3, a constant must fit in the field, and a field has no address (`&x.b` is an error). An initializer list gives each field in order, or names them, as in `{ .a, .b = 3 }`; a field that it does not name is zero. As in C3, two fields can share bits only when the bitstruct has `@overlap`. `@bigendian` is not available, and it is an error. `test/data/conformance/bitstruct_bodies.txt` holds the cases. |
 | `typedef Id = uint;` | A distinct type with the layout of `uint`. Conversions need a cast, as in C3. Arithmetic works on two values of the type, or on one value and a constant that fits `uint`; the result has the type `Id`. A comparison needs two values of the type. These are the rules of `c3c` 0.8.6, checked by `test/data/conformance/codegen_bodies.txt`. |
 | `alias Vec3f = float[<3>];` | Another name for the same type. |
 | `const uint N = 16;` | A constant. It can be used in attribute arguments and array sizes. |
@@ -1163,7 +1163,8 @@ The compile-time forms also follow C3:
   flag (section 15).
 - A constant can be an initializer list for an array, a vector, or a struct,
   as in `const Vec2f[4] CORNERS = { ... }`. A list with designators can leave
-  out members, which are zero. As in C3 0.8.6, a list without designators
+  out members, which are zero. As in C3, a list cannot set one member twice.
+  As in C3 0.8.6, a list without designators
   gives every element or every member, or none (`{}`). A member, one
   component, or an element at a constant index of a constant is a constant
   too, so `$if SETTINGS.passes > 1:` works. In SPIR-V, the list is an

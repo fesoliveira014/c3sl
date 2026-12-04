@@ -31,3 +31,7 @@ const float[4] A = { 1, 2, 3, f }; @@ f = A[0];
 uint[<2>] v2 = { 1, 2 }; u = v2.len;
 float[3] arr; u = arr.len;
 $switch (u) $case 1: f = 1; $endswitch
+# A member that a list sets twice is an error, as in C3.
+struct Pair { int a; int b; } @@ Pair p = { .a = 1, .a = 2 };
+struct Pair { int a; int b; } @@ Pair p = { .b = 1, .a = 2 }; i = p.a;
+struct Pair { int a; int b; } @@ Pair p = { .b = i, .a = 2, .b = 3 };

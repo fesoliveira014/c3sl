@@ -1589,6 +1589,8 @@ fn TypeId Checker.check_init_list(&self, Context context, ExprId id, Expr expr, 
                     "each member", info.name, members.len, elements.len);
                 return POISON_TYPE;
             }
+            List{int} seen;
+            seen.tinit();
             foreach (position, element : elements) {
                 Expr item = *tree.expr((ExprId)element);
                 if (item.kind == INDEX_DESIGNATOR) {
@@ -1613,6 +1615,11 @@ fn TypeId Checker.check_init_list(&self, Context context, ExprId id, Expr expr, 
                     self.error(tree.span(item.token), "'%s' has no member '%s'", info.name, name);
                     return POISON_TYPE;
                 }
+                if (array::contains(seen.array_view(), member)) {
+                    self.error(tree.span(item.token), "'.%s' is set twice in the list; C3 does not allow this", name);
+                    return POISON_TYPE;
+                }
+                seen.push(member);
                 ExprFacts* facts = self.facts(context.file, (ExprId)element);
                 *facts = { .ref = MEMBER, .index = (uint)member };
                 TypeId member_type = self.types.members_of(type)[member].type;
