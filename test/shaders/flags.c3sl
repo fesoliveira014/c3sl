@@ -1,0 +1,25 @@
+module shader_test::flags_pass;
+import c3sl, shader_test::flags;
+
+const CellFlags NEWBORN = { .alive, .energy = 8 };
+
+fn CellFlags age_cell(CellFlags cell) {
+    cell.age++;
+    cell.energy -= 1;
+    if (cell.energy <= 0) cell.alive = false;
+    return cell;
+}
+
+fn void compute(FlagsPush push @Push, uint[<3>] id @GlobalInvocationId)
+    @Compute @LocalSize(flags::GROUP_SIZE, 1, 1) {
+    FlagsRoot root = push.root.load();
+    if (id.x >= root.count) return;
+    CellFlags cell = root.cells[id.x];
+    if (!cell.alive) {
+        root.cells[id.x] = NEWBORN;
+        return;
+    }
+    root.cells[id.x] = age_cell(cell);
+    root.cells[id.x].edge = id.x == 0 || id.x == root.count - 1;
+    root.cells[id.x].age += 1;
+}

@@ -128,6 +128,7 @@ bitstruct DeclFlags : uint {
     bool short_body  : 3;
     bool host_only   : 4;
     bool is_static   : 5;
+    bool body_error  : 6;
 }
 
 bitstruct ParamFlags : uint {
@@ -229,6 +230,7 @@ struct Decl {
     ExprId value;
     StmtId body;
     TokenIndex body_first;
+    uint body_error;
     IdRange generic_params;
     IdRange params;
     IdRange members;
@@ -250,8 +252,10 @@ struct ModuleSection {
 }
 
 <* The syntax tree of one source file. It owns its tokens and its nodes.
-   Destroy it with destroy_syntax_tree. *>
+   Destroy it with destroy_syntax_tree. `body_errors` holds the first syntax error of each body of a shared
+   `.c3` file that c3sl cannot parse; `Decl.body_error` is an index into it. *>
 struct SyntaxTree {
+    Allocator allocator;
     TokenList tokens;
     List{ModuleSection} modules;
     List{Decl} decls;
@@ -263,10 +267,13 @@ struct SyntaxTree {
     List{Attribute} attributes;
     List{Import} imports;
     List{uint} lists;
+    List{Diagnostic} body_errors;
 }
 
 fn void init_syntax_tree(SyntaxTree* tree, Allocator allocator, TokenList tokens) {
+    tree.allocator = allocator;
     tree.tokens = tokens;
+    tree.body_errors.init(allocator);
     tree.modules.init(allocator);
     tree.decls.init(allocator);
     tree.exprs.init(allocator);
@@ -299,6 +306,8 @@ fn void destroy_syntax_tree(SyntaxTree* tree) {
     tree.attributes.free();
     tree.imports.free();
     tree.lists.free();
+    foreach (&error : tree.body_errors) error.message.free(tree.allocator);
+    tree.body_errors.free();
 }
 
 fn Token SyntaxTree.token(&self, TokenIndex index) => self.tokens.tokens[(sz)index];

@@ -310,7 +310,7 @@ fn bool Checker.check_atomic_value(&self, Context context, ExprId id, TypeId tar
    component of a vector, that can be changed. *>
 fn bool Checker.is_addressable(&self, uint file, ExprId id) {
     ExprFacts facts = *self.facts(file, id);
-    if (!facts.assignable) return false;
+    if (!facts.assignable || facts.ref == BIT_FIELD) return false;
     if (facts.ref == SWIZZLE && (facts.index & 15) != 1) return false;
     Expr* expr = self.tree(file).expr(id);
     return expr.kind != PAREN || self.is_addressable(file, expr.a);

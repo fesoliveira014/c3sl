@@ -3,6 +3,7 @@ import std::collections::list;
 import c3slc, c3slc::check @public, c3slc::syntax @public;
 
 const uint MAX_PATH = 16;
+const uint BIT_FIELD_PLACE = 1 << 16;
 
 enum PlaceKind {
     SLOT,
@@ -14,7 +15,9 @@ enum PlaceKind {
 <* Something that an expression can read and, when it is assignable, write. SLOT: a part of a slot,
    selected by `path` (index values). GLOBAL: the same for the module variable `slot`. GPU: GPU memory at
    `address` + `offset`, aligned to `align`. VALUE: the value `value`. `type` is the type of the selected part.
-   `swizzle` selects components of a vector part, as in `ExprFacts.index` of a SWIZZLE, or is 0. *>
+   `swizzle` selects components of a vector part, as in `ExprFacts.index` of a SWIZZLE, or is 0. When `bits`
+   is not 0, the place is a field of the bitstruct `type`, of the type `field`: `bits` has the low bit in bits
+   0 to 7, the high bit in bits 8 to 15, and BIT_FIELD_PLACE. *>
 struct Place {
     PlaceKind kind;
     TypeId type;
@@ -26,6 +29,8 @@ struct Place {
     uint align;
     ValueId value;
     uint swizzle;
+    uint bits;
+    TypeId field;
 }
 
 <* The form of the target of a pointer parameter, which selects one copy of the function (architecture,
@@ -629,6 +634,7 @@ fn ValueId Lowerer.lower_init_list(&self, Expr expr, TypeId type) {
     uint[] elements = tree.ids(expr.list);
     if (elements.len == 0) return self.zero(type);
     if (info.kind == MATRIX) return self.lower_matrix_init(elements, type);
+    if (info.kind == BITSTRUCT) return self.lower_bitstruct_init(elements, type);
     uint count = info.kind == STRUCT ? info.member_count : info.length;
     List{uint} parts;
     parts.tinit();
@@ -1002,6 +1008,11 @@ fn Place Lowerer.place(&self, ExprId id) {
         case MEMBER:
             Place base = self.place(expr.a);
             if (facts.ref == SWIZZLE) return self.swizzle_place(base, facts.index);
+            if (facts.ref == BIT_FIELD) {
+                base.bits = facts.index | BIT_FIELD_PLACE;
+                base.field = facts.type;
+                return base;
+            }
             if (facts.ref == MATRIX_ELEMENT) {
                 return self.matrix_element_place(base, facts.index >> 8, facts.index & 0xFF);
             }
@@ -1153,6 +1164,12 @@ fn Place Lowerer.component_place(&self, Place base, uint component) {
 }
 
 fn ValueId Lowerer.read(&self, Place* place) {
+    if (place.bits != 0) {
+        self.fix_address(place);
+        Place whole = *place;
+        whole.bits = 0;
+        return self.extract_bits(self.read(&whole), place.type, place.bits, place.field);
+    }
     ValueId value;
     switch (place.kind) {
         case SLOT:
@@ -1175,6 +1192,19 @@ fn ValueId Lowerer.read(&self, Place* place) {
 }
 
 fn void Lowerer.write(&self, Place* place, ValueId value) {
+    if (place.bits != 0) {
+        self.fix_address(place);
+        Place whole = *place;
+        whole.bits = 0;
+        ValueId merged = self.insert_bits(
+            whole: self.read(&whole),
+            value: value,
+            owner: place.type,
+            bits:  place.bits,
+        );
+        self.write(&whole, merged);
+        return;
+    }
     if (place.swizzle != 0) {
         Place whole = *place;
         whole.swizzle = 0;
@@ -1318,13 +1348,18 @@ fn ValueId Lowerer.lower_math(&self, Expr expr, ExprFacts facts) {
 <* A read of a bitstruct field: shift the backing integer and keep the bits of the field. A signed field
    gets the sign of its high bit, and a bool field is true when its bit is set. *>
 fn ValueId Lowerer.lower_bit_field(&self, Expr expr, ExprFacts facts) {
-    TypeId owner = self.facts(expr.a).type;
+    return self.extract_bits(self.lower_expr(expr.a), self.facts(expr.a).type, facts.index, facts.type);
+}
+
+<* The field `bits` (as in `Place.bits`) of the value `whole` of the bitstruct `owner`, as a value of the type
+   `field_type`: a left shift that drops the bits above the field, then a right shift. *>
+fn ValueId Lowerer.extract_bits(&self, ValueId whole, TypeId owner, uint bits, TypeId field_type) {
     TypeId backing = self.types.flat(owner);
     uint width = self.types.get(backing).size * 8;
-    uint low = facts.index & 0xff;
-    uint high = facts.index >> 8;
-    ValueId value = self.emit({ .op = CONVERT, .type = backing, .a = (uint)self.lower_expr(expr.a) });
-    TypeId field = self.types.flat(facts.type);
+    uint low = bits & 0xff;
+    uint high = (bits >> 8) & 0xff;
+    ValueId value = self.emit({ .op = CONVERT, .type = backing, .a = (uint)whole });
+    TypeId field = self.types.flat(field_type);
     bool signed = self.types.get(field).is_signed;
     if (signed) {
         TypeId signed_type = width == 64 ? check::LONG_TYPE : check::INT_TYPE;
@@ -1340,7 +1375,56 @@ fn ValueId Lowerer.lower_bit_field(&self, Expr expr, ExprFacts facts) {
         return self.emit({ .op = NE, .type = check::BOOL_TYPE, .a = (uint)value, .b = (uint)zero });
     }
     if (field == backing) return value;
-    return self.emit({ .op = CONVERT, .type = facts.type, .a = (uint)value });
+    return self.emit({ .op = CONVERT, .type = field_type, .a = (uint)value });
+}
+
+<* A bitstruct from an initializer list that is not a constant: zero, with each field of the list inserted. *>
+fn ValueId Lowerer.lower_bitstruct_init(&self, uint[] elements, TypeId type) {
+    SyntaxTree* tree = self.tree();
+    ValueId whole = self.zero(type);
+    foreach (position, element : elements) {
+        Expr item = *tree.expr((ExprId)element);
+        uint bits;
+        ValueId value;
+        if (item.kind == DESIGNATOR) {
+            bits = self.facts((ExprId)element).index;
+            value = item.a == syntax::NO_EXPR
+                ? self.constant(check::BOOL_TYPE, check::bool_value(true))
+                : self.lower_expr(item.a);
+        } else {
+            bits = self.checker.bit_field_at(self.types.flat(type), (uint)position, {}).bits;
+            value = self.lower_expr((ExprId)element);
+        }
+        whole = self.insert_bits(
+            whole: whole,
+            value: value,
+            owner: type,
+            bits:  bits,
+        );
+    }
+    return whole;
+}
+
+<* The value `whole` of the bitstruct `owner` with `value` in the field `bits` (as in `Place.bits`). The bits
+   of the value above the width of the field are dropped, as in C3. *>
+fn ValueId Lowerer.insert_bits(&self, ValueId whole, ValueId value, TypeId owner, uint bits) {
+    TypeId backing = self.types.flat(owner);
+    uint width = self.types.get(backing).size * 8;
+    uint low = bits & 0xff;
+    uint high = (bits >> 8) & 0xff;
+    ulong all = width == 64 ? ~0ul : (1ul << width) - 1;
+    ulong ones = high - low + 1 == 64 ? ~0ul : (1ul << (high - low + 1)) - 1;
+    ulong mask = (ones << low) & all;
+    ValueId field = self.emit({ .op = CONVERT, .type = backing, .a = (uint)value });
+    ValueId shift = self.constant(backing, check::int_value((int128)low));
+    field = self.emit({ .op = SHL, .type = backing, .a = (uint)field, .b = (uint)shift });
+    ValueId keep = self.constant(backing, check::int_value((int128)mask));
+    field = self.emit({ .op = BIT_AND, .type = backing, .a = (uint)field, .b = (uint)keep });
+    ValueId rest = self.constant(backing, check::int_value((int128)(~mask & all)));
+    ValueId base = self.emit({ .op = CONVERT, .type = backing, .a = (uint)whole });
+    base = self.emit({ .op = BIT_AND, .type = backing, .a = (uint)base, .b = (uint)rest });
+    base = self.emit({ .op = BIT_OR, .type = backing, .a = (uint)base, .b = (uint)field });
+    return self.emit({ .op = CONVERT, .type = owner, .a = (uint)base });
 }
 
 // --- Matrices ---

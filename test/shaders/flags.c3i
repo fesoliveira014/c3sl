@@ -1,0 +1,20 @@
+module shader_test::flags;
+import c3sl;
+
+const uint GROUP_SIZE = 64;
+
+bitstruct CellFlags : uint {
+    bool alive  : 0;
+    bool edge   : 1;
+    uint age    : 8..15;
+    int  energy : 16..23;
+}
+
+struct FlagsRoot {
+    GpuPtr{CellFlags} cells;
+    uint count;
+}
+
+struct FlagsPush {
+    GpuPtr{FlagsRoot} root;
+}

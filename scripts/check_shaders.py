@@ -6,7 +6,9 @@ each .c3sl file to a temporary .c3 file. It runs
 c3c with the original paths.
 
 Then it compiles each shader with build/c3slc and compiles the generated C3
-bindings with the shared files as host code, without `-D C3SL`. So the
+bindings with the shared files as host code, without `-D C3SL`. Each shared
+.c3 file is an input of each c3slc run, so a shader can call its functions
+(language, section 10). So the
 layout checks of each binding run, and each `$embed` must find its SPIR-V
 file. A shader that c3slc rejects is listed and not counted. Build c3slc first.
 
@@ -29,6 +31,7 @@ def collect(paths):
     for path in paths:
         if path.is_dir():
             files.extend(sorted(path.rglob("*.c3i")))
+            files.extend(sorted(path.rglob("*.c3")))
             files.extend(sorted(path.rglob("*.c3sl")))
         else:
             files.append(path)
@@ -72,7 +75,8 @@ def main(arguments):
 
 
 def check_bindings(files, shaders):
-    shared = [str(file) for file in files if file.suffix == ".c3i"]
+    shared = [str(file) for file in files if file.suffix in (".c3i", ".c3")]
+    shared_code = [str(file) for file in files if file.suffix == ".c3"]
     search = []
     for directory in sorted({str(file.parent) for file in files}):
         search += ["-I", directory]
@@ -82,7 +86,7 @@ def check_bindings(files, shaders):
             out = pathlib.Path(temp) / shader.stem
             out.mkdir()
             command = [str(ROOT / "build" / "c3slc"), "-o", str(out), "-I", str(ROOT / "lib" / "c3sl.c3l"),
-                       *search, str(shader)]
+                       *search, str(shader), *shared_code]
             result = subprocess.run(command, capture_output=True, text=True)
             if result.returncode != 0:
                 print(f"check_shaders: c3slc rejects {shader.name}; its binding is not checked")

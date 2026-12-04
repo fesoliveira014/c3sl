@@ -210,7 +210,7 @@ No c3sl compiler exists yet, so no example was compiled to SPIR-V.
 |---|---|---|
 | `.c3i` | `c3c` and `c3slc` | Shared declarations: types, constants, attributes. No function bodies; C3 does not allow them in this file type. |
 | `.c3sl` | `c3slc` only | Shader code: entry points, shader functions, resource declarations, shader-only types. |
-| `.c3` | `c3c`; `c3slc` on request (phase 3) | Host code. Also the place for functions that both sides share. |
+| `.c3` | `c3c`; `c3slc` when its command line names the file | Host code. Also the place for functions that both sides share (section 10). |
 
 Modules follow the C3 rules:
 
@@ -351,7 +351,7 @@ has the measurements.
 |---|---|
 | `enum Kind : uint { A, B }` | An integer of the backing type. The value is the ordinal. Name inference works as in C3 (`kind == POINT`). Associated values are not available. |
 | `constdef Flags : uint { A = 1, B = 4 }` | Named constants of the backing type. A value is written `Flags.A`, or `A` where C3 infers the type. Arithmetic follows the rule of a `typedef`: `A \| B` and `A \| 0x40` have the type `Flags`. |
-| `bitstruct Bits : uint { bool a : 0; uint b : 8..15; }` | An integer of the backing type. A field read becomes two shifts: a left shift that drops the bits above the field, then a right shift, arithmetic for a signed field. A bool field is true when its bit is set. A field of an integer or bool type can be read; a write is planned. `@bigendian` is not available. |
+| `bitstruct Bits : uint { bool a : 0; uint b : 8..15; }` | An integer of the backing type. A field has an integer or bool type. A field read becomes two shifts: a left shift that drops the bits above the field, then a right shift, arithmetic for a signed field. A bool field is true when its bit is set. A write (`=`, a compound assignment, `++`, `--`) reads the backing integer, replaces the bits of the field, and writes it back; the bits of the value above the field are dropped. As in C3, a constant must fit in the field, and a field has no address (`&x.b` is an error). An initializer list gives each field in order, or names them, as in `{ .a, .b = 3 }`; a field that it does not name is zero. `@bigendian` and `@overlap` are not available. `test/data/conformance/bitstruct_bodies.txt` holds the cases. |
 | `typedef Id = uint;` | A distinct type with the layout of `uint`. Conversions need a cast, as in C3. Arithmetic works on two values of the type, or on one value and a constant that fits `uint`; the result has the type `Id`. A comparison needs two values of the type. These are the rules of `c3c` 0.8.6, checked by `test/data/conformance/codegen_bodies.txt`. |
 | `alias Vec3f = float[<3>];` | Another name for the same type. |
 | `const uint N = 16;` | A constant. It can be used in attribute arguments and array sizes. |
@@ -1084,10 +1084,22 @@ does not declare the acceleration structure binding.
   time, because a shader cannot stop with an error.
 - `@inline` and `@noinline` become hints in SPIR-V.
 
-**Shared functions (phase 3).** A function that both sides use is written in
-an ordinary `.c3` file, because a `.c3i` file cannot have a body. `c3slc`
-compiles only the functions that a shader calls. Their bodies must stay inside
-the subset in this document.
+**Shared functions.** A function that both sides use is written in an
+ordinary `.c3` file, because a `.c3i` file cannot have a body. The command
+line of `c3slc` names the file next to the shader files, as in
+`c3slc -I lib/c3sl.c3l shader.c3sl random.c3`. A search directory does not
+give `c3slc` a `.c3` file, because a library keeps its host code in `.c3`
+files of the same modules. `c3slc` writes no SPIR-V file and no binding for a
+`.c3` file.
+
+`c3slc` checks and compiles only the functions of a `.c3` file that a shader
+calls, directly or not. Their bodies must stay inside the subset in this
+document. The other functions are host code and can use any C3 feature: a
+body that c3sl cannot parse, such as one with `try`, is an error only when a
+shader calls the function. A shared function can use a `tlocal` variable
+(section 16.1) and the `std::math` subset (section 13).
+`test/shaders/random.c3` is an example, and `test/shaders/shared_random.c3sl`
+calls it.
 
 ## 11. Statements and expressions
 
@@ -1334,7 +1346,7 @@ fn uint next_random()
 
 - `tlocal` is the C3 keyword for a variable with one copy for each thread. In
   a shader, each invocation has its own copy. The meaning is the same on both
-  sides, so a shared function can use a `tlocal` variable (phase 3).
+  sides, so a shared function can use a `tlocal` variable (section 10).
 - Each invocation starts with the initializer, or with zero. A value never
   goes from one invocation to the next.
 - The type is any type that a local variable can have, except a local

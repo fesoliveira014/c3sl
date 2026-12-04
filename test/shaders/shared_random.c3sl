@@ -1,0 +1,12 @@
+module shader_test::shared_random;
+import c3sl, shader_test::doubler, shader_test::random;
+
+fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId)
+    @Compute @LocalSize(doubler::GROUP_SIZE, 1, 1) {
+    DoublerRoot root = push.root.load();
+    if (id.x >= root.count) return;
+    random::seed_random(id.x);
+    Range range = { 0.5f, 2.0f };
+    float scale = range.pick() + random::random_length({ 1.0f, 2.0f });
+    root.output[id.x] = root.input[id.x] * scale;
+}

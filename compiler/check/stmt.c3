@@ -78,6 +78,7 @@ struct FunctionInfo {
     bool checked;
     bool generic_instance;
     bool called;
+    bool body_error_reported;
     uint facts_file;
     uint calls_start;
     uint calls_count;
@@ -212,12 +213,37 @@ fn void Checker.check_program(&self) {
             self.check_declaration(symbol);
         }
     }
-    for (sz function = 0; function < self.functions.len(); function++) {
-        FunctionInfo* info = self.functions.get_ref(function);
-        if (info.facts_file >= self.trees.len && !info.checked) self.check_body((uint)function);
+    // A generic instance, and a function of a shared `.c3` file that a shader calls, is checked here. Checking
+    // one body can call more functions, so this repeats until no function is left.
+    for (bool more = true; more;) {
+        more = false;
+        for (sz function = 0; function < self.functions.len(); function++) {
+            FunctionInfo info = self.functions[function];
+            if (info.checked || !self.decl_of(info.decl).flags.has_body) continue;
+            if (info.facts_file >= self.trees.len || (info.called && self.in_shared_file(info.decl))) {
+                self.check_body((uint)function);
+                more = true;
+            }
+        }
     }
     self.check_recursion();
     self.check_stage_uses();
+}
+
+<* True when the declaration is in a shared `.c3` file (language, section 10). *>
+fn bool Checker.in_shared_file(&self, DeclRef ref) {
+    return c3slc::source_file(self.sources, self.tree(ref.file).tokens.source).path.ends_with(".c3");
+}
+
+<* A shader calls `name`, a function of a shared `.c3` file whose body c3sl cannot parse. The error is the
+   first syntax error of that body, at its place in the `.c3` file, one time for each function. *>
+fn void Checker.report_body_error(&self, uint function, String name) {
+    FunctionInfo* info = self.functions.get_ref(function);
+    if (info.body_error_reported) return;
+    info.body_error_reported = true;
+    SyntaxTree* tree = self.tree(info.decl.file);
+    Diagnostic error = tree.body_errors[(sz)tree.decl(info.decl.decl).body_error];
+    self.error(error.span, "c3sl cannot compile the body of '%s', which a shader calls: %s", name, error.message);
 }
 
 fn void Checker.check_declaration(&self, uint symbol) {
@@ -266,6 +292,7 @@ fn void Checker.check_body(&self, uint function) {
     FunctionInfo* info = self.functions.get_ref(function);
     if (info.checked) return;
     info.checked = true;
+    if (self.decl_of(info.decl).flags.body_error) return;
     info.locals_start = (uint)self.locals.len();
     info.calls_start = (uint)self.calls.len();
     Decl decl = *self.decl_of(info.decl);

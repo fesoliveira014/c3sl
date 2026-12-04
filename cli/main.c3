@@ -8,6 +8,8 @@ const int EXIT_USAGE = 2;
 
 const String USAGE = `usage: c3slc [options] <file>...
 
+Each <file> is a shader file (.c3sl), or a shared file (.c3) with functions that the shaders can call.
+
 Options:
   -o <dir>         Write the output files to <dir>. The default is the current directory.
   -I <dir>         Search <dir> and its subdirectories for imported modules.

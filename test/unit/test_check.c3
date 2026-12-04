@@ -360,6 +360,54 @@ fn void test_compile_time_errors() @test {
     expect_check_error(OPEN +++ "uint[4] a = { 1, 2 }; }", "needs 4 elements", "{ 1, 2 }");
 }
 
+<* Check the shader `shader` with the shared `.c3` file `shared`, which declares the module `case_shared`. *>
+fn Compilation check_with_shared(String shader, String shared) {
+    Compilation compilation = c3slc::create_compilation(mem);
+    compilation.files.push(c3slc::add_source(&compilation.sources, "case.c3sl", shader));
+    compilation.files.push(c3slc::add_source(&compilation.sources, "shared.c3", shared));
+    String[2] dirs = { "lib/c3sl.c3l", "test/shaders" };
+    if (catch c3slc::find_imports(&compilation, dirs[..])) return compilation;
+    if (catch c3slc::parse_modules(&compilation)) return compilation;
+    (void)c3slc::check_modules(&compilation);
+    return compilation;
+}
+
+fn void test_shared_functions() @test {
+    const String SHARED = "module case_shared;\n"
+        +++ "tlocal uint state = 1;\n"
+        +++ "fn uint next() { state = state * 3 + 1; return state; }\n"
+        +++ "fn int host(int[] values) { if (try first = pick(values)) return first; return 0; }\n"
+        +++ "fn int? pick(int[] values) => values[0];\n";
+    const String SHADER = "module case_shader;\nimport c3sl, case_shared;\n"
+        +++ "fn void compute(uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(1, 1, 1) {\n";
+    Compilation good = check_with_shared(SHADER +++ "    uint n = case_shared::next();\n}\n", SHARED);
+    defer c3slc::destroy_compilation(&good);
+    assert_no_check_errors(&good);
+    Compilation bad = check_with_shared(SHADER +++ "    int n = case_shared::host({});\n}\n", SHARED);
+    defer c3slc::destroy_compilation(&bad);
+    assert(bad.diagnostics.error_count >= 1);
+    bool found;
+    foreach (diagnostic : bad.diagnostics.items) {
+        if (!diagnostic.message.contains("c3sl cannot compile the body of 'host'")) continue;
+        assert(diagnostic.span.source == (SourceId)1, "the error is not in the shared file");
+        found = true;
+    }
+    assert(found, "no error for the body of 'host'");
+}
+
+fn void test_bitstruct_field_errors() @test {
+    const String BITS = "bitstruct Bits : uint { bool a : 0; uint b : 1..4; int c : 5..8; }\n";
+    const String OPEN = "fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) "
+        +++ "@Compute @LocalSize(1, 1, 1) {\n    Bits x;\n";
+    expect_check_error(BITS +++ OPEN +++ "    x.b = 16; }", "does not fit in the 4 bits", "16;");
+    expect_check_error(BITS +++ OPEN +++ "    x.c = -9; }", "does not fit in the 4 bits", "-9;");
+    expect_check_error(BITS +++ OPEN +++ "    uint* p = &x.b; }", "has no address", "x.b;");
+    expect_check_error(BITS +++ OPEN +++ "    Bits y = { true, 3 }; }", "has 3 fields, but the list has 2", "{ true");
+    expect_check_error(BITS +++ OPEN +++ "    Bits y = { .b = 2, .b = 3 }; }", "set twice", "b = 3 }");
+    expect_check_error(BITS +++ OPEN +++ "    Bits y = { .b }; }", "needs a bool field", "b }");
+    expect_check_error(BITS +++ OPEN +++ "    Bits y = { .d = 1 }; }", "has no field 'd'", "d = 1");
+}
+
 fn void test_matrix_layout() @test {
     const String TEXT = "import std::math;\nstruct Rec { float a; Matrix3f m; float b; }\n";
     Compilation compilation = check_text(CHECK_PREFIX +++ TEXT);

@@ -227,17 +227,20 @@ flowchart TD
 
 1. **Find modules.** `c3slc` takes the shader files to compile and a list of
    search directories. It indexes every `.c3sl` and `.c3i` file by the name on
-   its `module` line. It also reads `manifest.json` of each unpacked `.c3l`
-   library to find the source files of that library. An `import` resolves
-   against this index, with the C3 rule that an import includes sub-modules.
-   An `import` also resolves to a module that an input file declares.
+   its `module` line. A shared `.c3` file is an input: the command line names
+   it, because a library keeps its host code in `.c3` files. It also reads
+   `manifest.json` of each unpacked `.c3l` library to find the source files of
+   that library. An `import` resolves against this index, with the C3 rule
+   that an import includes sub-modules. An `import` also resolves to a module
+   that an input file declares.
 2. **Parse.** The parser accepts the C3 grammar for the constructs that c3sl
    supports. A top-level declaration that c3sl does not support (for example a
    function that returns an optional) is kept as a *host-only* symbol and its
    body is skipped. This lets a shader import a real library interface such as
-   `gpu.c3i`. The parser reads function bodies only in `.c3sl` files. A body
-   in a shared `.c3` file is parsed when a shader calls the function, so an
-   unused host function there can use any C3 feature. `c3slc --dump-tree`
+   `gpu.c3i`. The parser reads function bodies in `.c3sl` files and in shared
+   `.c3` files. The tree keeps the first syntax error of a body in a `.c3`
+   file, and the checker reports it only when a shader calls the function, so
+   an unused host function there can use any C3 feature. `c3slc --dump-tree`
    writes the tree of one file.
 3. **Check.** This stage resolves names, checks types with the C3 conversion
    rules, evaluates constants, makes each generic instance, and reads the
@@ -683,7 +686,7 @@ counts an item as open when the language definition marks it "planned" or
 | 2 | Methods: `self` and `&self`, static calls, and a call on an element in GPU memory that changes it in place. | Done |
 | 3 | Generic functions. | Done |
 | 4 | Compile time: `$if`, `$assert`, `$feat(...)`, and constant initializer lists. `sprites.c3sl` needs the constant lists. | Done. `sprites.c3sl` now compiles, and `spirv-val` accepts both of its entry points. |
-| 5 | Shared functions in `.c3` files, with `tlocal` variables. A write to a bitstruct field. | Open |
+| 5 | Shared functions in `.c3` files, with `tlocal` variables. A write to a bitstruct field. | Done. `random.c3` and `shared_random.c3sl` test the shared functions; `flags.c3sl` writes bitstruct fields in GPU memory. Initializer lists for a bitstruct came with the writes. |
 | 6 | The rest of the `std::math` subset, such as `select`. | Open |
 | 7 | Subgroup operations, and the subgroup groups that each entry point needs, in the binding. `particles.c3sl` needs them. | Open |
 | 8 | Source line information in the SPIR-V. | Open |
@@ -793,8 +796,9 @@ when it has code.
   `matrix_bodies.txt` the cases for the matrix types,
   `statement_bodies.txt` the cases for `switch`, `foreach`, and `defer`,
   `method_bodies.txt` the cases for methods, `generic_bodies.txt` the cases
-  for generic functions, and `compile_time_bodies.txt` the cases for the
-  compile-time forms and the constant lists.
+  for generic functions, `compile_time_bodies.txt` the cases for the
+  compile-time forms and the constant lists, and `bitstruct_bodies.txt` the
+  cases for bitstruct fields.
   The cases are compute bodies, so a vertex or fragment feature has its test
   shader in `test/shaders`, such as `quad.c3sl`.
 - **Shared memory.** A test shader with a workgroup variable, an atomic

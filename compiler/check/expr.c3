@@ -759,6 +759,10 @@ fn TypeId Checker.check_unary(&self, Context context, ExprId id, Expr expr, Type
         case AMP:
             TypeId type = self.check_expr(context, expr.a);
             if (type == POISON_TYPE) return POISON_TYPE;
+            if (self.facts(context.file, expr.a).ref == BIT_FIELD) {
+                self.error(self.expr_span(context.file, expr.a), "a bitstruct field has no address, as in C3");
+                return POISON_TYPE;
+            }
             if (!self.is_addressable(context.file, expr.a)) {
                 self.error(
                     self.expr_span(context.file, expr.a),
@@ -1222,7 +1226,10 @@ fn TypeId Checker.check_assign(&self, Context context, ExprId id, Expr expr) {
     if (!self.require_assignable(context, expr.a)) return POISON_TYPE;
     if (expr.op == ASSIGN) {
         self.check_expr(context, expr.b, left);
-        self.convert(context, expr.b, left);
+        ExprFacts target = *self.facts(context.file, expr.a);
+        if (self.convert(context, expr.b, left) && target.ref == BIT_FIELD) {
+            self.check_bits_constant(context.file, expr.b, { .type = left, .bits = target.index });
+        }
         return left;
     }
     bool bitwise = expr.op == AMP_ASSIGN || expr.op == BAR_ASSIGN || expr.op == CARET_ASSIGN;
@@ -1418,7 +1425,14 @@ fn TypeId Checker.check_member(&self, Context context, ExprId id, Expr expr) {
             }
             return result;
         case BITSTRUCT:
-            return self.check_bit_field(context, id, base, name, span);
+            return self.check_bit_field(
+                context:    context,
+                id:         id,
+                base:       base,
+                name:       name,
+                span:       span,
+                assignable: base_facts.assignable,
+            );
         case MATRIX:
             return self.check_matrix_member(
                 context:    context,
@@ -1632,6 +1646,8 @@ fn TypeId Checker.check_init_list(&self, Context context, ExprId id, Expr expr, 
                 self.check_expr(context, (ExprId)element, info.element);
                 self.convert(context, (ExprId)element, info.element);
             }
+        case BITSTRUCT:
+            if (!self.check_bitstruct_init(context, id, type, elements, span)) return POISON_TYPE;
         default:
             self.error(span, "an initializer list cannot make a '%s'", info.name);
             return POISON_TYPE;
@@ -1794,6 +1810,10 @@ fn TypeId Checker.check_function_call(
         self.error(span, "'%s' has no body that c3sl can compile; it is host-only", name);
         return POISON_TYPE;
     }
+    if (decl.flags.body_error) {
+        self.report_body_error(function, name);
+        return POISON_TYPE;
+    }
     if (info.is_builtin && (name == "workgroup_barrier" || name == "memory_barrier")) {
         return self.check_barrier(
             context:  context,
@@ -1872,6 +1892,10 @@ fn TypeId Checker.check_user_method(
     }
     if (!decl.flags.has_body) {
         self.error(span, "'%s' has no body that c3sl can compile; it is host-only", name);
+        return POISON_TYPE;
+    }
+    if (decl.flags.body_error) {
+        self.report_body_error(function, name);
         return POISON_TYPE;
     }
     if (info.params_count == 0) return POISON_TYPE;

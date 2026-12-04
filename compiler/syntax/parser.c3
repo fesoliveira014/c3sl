@@ -11,6 +11,7 @@ struct Parser {
     DiagnosticList* diagnostics;
     List{uint} scratch;
     bool parse_bodies;
+    bool defer_body_errors;
     uint module_index;
 }
 
@@ -22,6 +23,7 @@ struct Parser {
    @param source : "The file to parse."
    @param [&inout] diagnostics : "The list that receives the lexical and syntax errors."
    @param parse_bodies : "Parse function bodies. When false, the parser records where each body starts."
+   @param defer_body_errors : "Keep a syntax error in a function body on the tree, for a shared `.c3` file."
    @return "The tree. Free it with destroy_syntax_tree." *>
 fn SyntaxTree parse_source(
     Allocator allocator,
@@ -29,6 +31,7 @@ fn SyntaxTree parse_source(
     SourceId source,
     DiagnosticList* diagnostics,
     bool parse_bodies,
+    bool defer_body_errors = false,
 ) {
     SyntaxTree tree;
     TokenList tokens = lex_source(allocator: allocator, sources: sources, source: source, diagnostics: diagnostics);
@@ -37,7 +40,8 @@ fn SyntaxTree parse_source(
         .tree         = &tree,
         .tokens       = tree.tokens.tokens.array_view(),
         .diagnostics  = diagnostics,
-        .parse_bodies = parse_bodies,
+        .parse_bodies      = parse_bodies,
+        .defer_body_errors = defer_body_errors,
     };
     parser.scratch.init(allocator);
     defer parser.scratch.free();
@@ -1756,20 +1760,66 @@ fn void? Parser.parse_function(&self) {
     }
     decl.flags.has_body = true;
     decl.body_first = (TokenIndex)self.pos;
+    decl.flags.short_body = self.at(IMPLIES);
+    if (!self.parse_bodies) {
+        self.skip_body(decl.flags.short_body)!;
+    } else if (self.defer_body_errors) {
+        self.parse_shared_body(&decl)!;
+    } else {
+        self.parse_body(&decl)!;
+    }
+    self.push_decl(decl);
+}
+
+<* `{ ... }` or `=> value;`. *>
+fn void? Parser.parse_body(&self, Decl* decl) {
     if (self.accept(IMPLIES)) {
-        decl.flags.short_body = true;
-        if (self.parse_bodies) {
-            decl.value = self.parse_expr()!;
-            self.expect(SEMICOLON, "';' after the function body")!;
-        } else {
-            self.skip_declaration();
-        }
-    } else if (self.parse_bodies) {
+        decl.value = self.parse_expr()!;
+        self.expect(SEMICOLON, "';' after the function body")!;
+    } else {
         decl.body = self.parse_block()!;
+    }
+}
+
+fn void? Parser.skip_body(&self, bool short_body) {
+    if (short_body) {
+        self.advance();
+        self.skip_declaration();
     } else {
         self.skip_group()!;
     }
-    self.push_decl(decl);
+}
+
+<* A body in a shared `.c3` file. A syntax error in it does not stop the file: the parser keeps the first error
+   in `SyntaxTree.body_errors` and skips the body. The checker reports the error when a shader calls the
+   function, so a host function that a shader does not call can use any C3 feature. *>
+fn void? Parser.parse_shared_body(&self, Decl* decl) {
+    uint first = self.pos;
+    sz scratch_mark = self.scratch.len();
+    DiagnosticList* outer = self.diagnostics;
+    DiagnosticList errors = c3slc::create_diagnostic_list(outer.allocator);
+    defer c3slc::destroy_diagnostic_list(&errors);
+    self.diagnostics = &errors;
+    fault failure = @catch(self.parse_body(decl));
+    self.diagnostics = outer;
+    if (!failure && errors.error_count == 0) return;
+    self.scratch.size = scratch_mark;
+    self.pos = first;
+    decl.body = NO_STMT;
+    decl.value = NO_EXPR;
+    decl.flags.body_error = true;
+    decl.body_error = (uint)self.tree.body_errors.len();
+    foreach (item : errors.items) {
+        if (item.severity != ERROR) continue;
+        self.tree.body_errors.push({ .severity = ERROR, .span = item.span,
+            .message = item.message.copy(self.tree.allocator) });
+        break;
+    }
+    if (self.tree.body_errors.len() == decl.body_error) {
+        self.tree.body_errors.push({ .severity = ERROR, .span = self.tree.span((TokenIndex)first),
+            .message = "this body is not valid c3sl".copy(self.tree.allocator) });
+    }
+    self.skip_body(decl.flags.short_body)!;
 }
 
 fn void Parser.skip_function_body(&self) {

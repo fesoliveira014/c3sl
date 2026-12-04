@@ -97,19 +97,20 @@ fn void? find_imports(Compilation* compilation, String[] search_dirs) {
 }
 
 <* Parse every file of the compilation. `compilation.trees` gets one tree for each file, in the same order.
-   The parser reads function bodies only in `.c3sl` files. A body in a `.c3` file is parsed when a shader
-   calls the function.
+   The parser reads function bodies in `.c3sl` files and in shared `.c3` files. A syntax error in a body of a
+   `.c3` file is an error only when a shader calls the function.
    @param [&inout] compilation : "A compilation after find_modules."
    @return "Nothing; SOURCE_ERRORS when a file has syntax errors." *>
 fn void? parse_modules(Compilation* compilation) {
     foreach (source : compilation.files) {
         String path = source_file(&compilation.sources, source).path;
         compilation.trees.push(syntax::parse_source(
-            allocator:    compilation.allocator,
-            sources:      &compilation.sources,
-            source:       source,
-            diagnostics:  &compilation.diagnostics,
-            parse_bodies: path.ends_with(".c3sl"),
+            allocator:         compilation.allocator,
+            sources:           &compilation.sources,
+            source:            source,
+            diagnostics:       &compilation.diagnostics,
+            parse_bodies:      path.ends_with(".c3sl") || path.ends_with(".c3"),
+            defer_body_errors: path.ends_with(".c3"),
         ));
     }
     if (compilation.diagnostics.error_count > 0) return SOURCE_ERRORS~;
