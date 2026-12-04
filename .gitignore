@@ -1,5 +1,6 @@
 # c3c build output
 build/
+obj/
 
 # Compiled SPIR-V
 *.spv
