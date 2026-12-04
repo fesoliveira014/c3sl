@@ -244,8 +244,11 @@ flowchart TD
    attributes. It then checks each entry point against its stage, computes the
    C3 layout of every type that reaches GPU memory, validates that layout, and
    collects the Vulkan features that each entry point needs. A use of a
-   host-only symbol is an error here. `c3slc --check` runs the stages up to
-   this one and writes no file.
+   host-only symbol is an error here. The checker keeps the facts of each
+   expression in one table for each file. An instance of a generic function
+   has its own table, because each instance gives the same expressions other
+   types; the lowering stage reads that table for that instance.
+   `c3slc --check` runs the stages up to this one and writes no file.
 4. **Lower to c3sl IR.** The c3sl IR is the intermediate form of the
    compiler. It is typed and structured: a function body is a tree of blocks,
    `if` regions, loop regions, and `switch` regions. There is no jump to a
@@ -678,7 +681,7 @@ counts an item as open when the language definition marks it "planned" or
 |---|---|---|
 | 1 | Statements: `switch` with `nextcase` to the following case, `foreach` over a fixed array or a vector, and `defer`. `foreach` over the output slice of a mesh shader comes with the mesh stages. | Done |
 | 2 | Methods: `self` and `&self`, static calls, and a call on an element in GPU memory that changes it in place. | Done |
-| 3 | Generic functions. | Open |
+| 3 | Generic functions. | Done |
 | 4 | Compile time: `$if`, `$assert`, `$feat(...)`, and constant initializer lists. `sprites.c3sl` needs the constant lists. | Open |
 | 5 | Shared functions in `.c3` files, with `tlocal` variables. A write to a bitstruct field. | Open |
 | 6 | The rest of the `std::math` subset, such as `select`. | Open |
@@ -788,8 +791,9 @@ when it has code.
   variables, atomic operations, and barriers, `pointer_bodies.txt` the
   cases for local pointers, `layout_bodies.txt` the cases for `@Std430`,
   `matrix_bodies.txt` the cases for the matrix types,
-  `statement_bodies.txt` the cases for `switch`, `foreach`, and `defer`, and
-  `method_bodies.txt` the cases for methods.
+  `statement_bodies.txt` the cases for `switch`, `foreach`, and `defer`,
+  `method_bodies.txt` the cases for methods, and `generic_bodies.txt` the
+  cases for generic functions.
   The cases are compute bodies, so a vertex or fragment feature has its test
   shader in `test/shaders`, such as `quad.c3sl`.
 - **Shared memory.** A test shader with a workgroup variable, an atomic

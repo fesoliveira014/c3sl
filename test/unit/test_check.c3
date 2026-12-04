@@ -337,6 +337,18 @@ fn void test_method_errors() @test {
     expect_check_error(FOO +++ OPEN +++ "Foo a; Foo* p = &a; p.length(); }", "call it on '*p'", "length(");
 }
 
+fn void test_generic_errors() @test {
+    const String TWICE = "fn Type twice(Type a) <Type> => a + a;\n";
+    const String OPEN = "fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) "
+        +++ "@Compute @LocalSize(1, 1, 1) {\n";
+    expect_check_error(TWICE +++ OPEN +++ "uint x = twice(id.x); }", "write its arguments", "twice(id");
+    expect_check_error(TWICE +++ OPEN +++ "uint x = twice{uint, int}(id.x); }", "takes 1 generic", "twice{uint, int}");
+    expect_check_error(TWICE +++ OPEN +++ "uint x = twice{3}(id.x); }", "only types", "3}");
+    expect_check_error(
+        TWICE +++ "fn Type scale(Type a, float k) <Type> => a * k;\n" +++ OPEN +++ "uint x = twice{uint}(id.x); }",
+        "cannot implicitly be converted", "a * k");
+}
+
 fn void test_matrix_layout() @test {
     const String TEXT = "import std::math;\nstruct Rec { float a; Matrix3f m; float b; }\n";
     Compilation compilation = check_text(CHECK_PREFIX +++ TEXT);

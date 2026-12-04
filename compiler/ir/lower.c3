@@ -98,7 +98,7 @@ fn Module lower_program(Checker* checker, Allocator allocator) {
         lowerer.continue_marks.tinit();
         foreach (&info : checker.functions) {
             uint mapped = 0;
-            if (info.checked && !lowerer.has_pointer_params(info)) {
+            if (info.checked && !lowerer.has_pointer_params(info) && (!info.generic_instance || info.called)) {
                 Symbol symbol = checker.symbols[info.symbol];
                 String name = function_name(checker, info);
                 mapped = program.add_function(name, checker.modules[symbol.module_id].name, info.result) + 1;
@@ -117,11 +117,13 @@ fn Module lower_program(Checker* checker, Allocator allocator) {
     return program;
 }
 
-<* The name of a function in the IR: `Owner.name` for a method. *>
+<* The name of a function in the IR: `Owner.name` for a method, and `name{Type, ...}` for an instance of a
+   generic function. *>
 fn String function_name(Checker* checker, FunctionInfo* info) {
     Symbol symbol = checker.symbols[info.symbol];
     SyntaxTree* tree = checker.tree(info.decl.file);
     Decl* decl = tree.decl(info.decl.decl);
+    if (decl.owner == syntax::NO_TYPE && info.instance != check::POISON_TYPE) return checker.types.name(info.instance);
     if (decl.owner == syntax::NO_TYPE) return symbol.name;
     return checker.own(string::tformat("%s.%s", tree.text(tree.type(decl.owner).token), symbol.name));
 }
@@ -145,6 +147,8 @@ fn bool Lowerer.has_pointer_params(&self, FunctionInfo* info) {
 
 <* Lower a function. `forms_start` is the index in `forms` of the form of its first pointer parameter. *>
 fn void Lowerer.lower_function(&self, uint function, uint target, uint forms_start) {
+    FactsRedirect saved = self.checker.use_facts(function);
+    defer self.checker.restore_facts(saved);
     self.info = self.checker.functions[function];
     self.function = target;
     self.file = self.info.decl.file;
@@ -358,7 +362,7 @@ fn void Lowerer.lower_in(&self, BlockId block, StmtId id) {
 }
 
 fn void Lowerer.lower_local(&self, StmtId id, Stmt stmt) {
-    uint first = self.checker.files[self.file].stmt_locals[(sz)id] - self.info.locals_start;
+    uint first = self.checker.file_facts(self.file).stmt_locals[(sz)id] - self.info.locals_start;
     uint count = 1 + stmt.steps.count;
     for (uint i = 0; i < count; i++) {
         SlotId slot = (SlotId)(first + i);
@@ -806,7 +810,9 @@ fn ValueId Lowerer.lower_function_call(&self, Expr expr, ExprFacts facts) {
         ParamInfo param = self.checker.params[(sz)(callee.params_start + i)];
         uint saved = self.file;
         self.file = callee.decl.file;
+        FactsRedirect saved_facts = self.checker.use_facts(facts.function);
         values.set(i, (uint)self.lower_expr(param.default_value));
+        self.checker.restore_facts(saved_facts);
         self.file = saved;
     }
     if (!self.has_pointer_params(&callee)) {
@@ -1432,7 +1438,7 @@ fn ValueId Lowerer.lower_matrix_part(&self, MathFunction function, TypeId type, 
 fn void Lowerer.lower_foreach(&self, StmtId id, Stmt stmt) {
     SyntaxTree* tree = self.tree();
     bool reverse = tree.text(stmt.token) == "foreach_r";
-    uint first = self.checker.files[self.file].stmt_locals[(sz)id] - self.info.locals_start;
+    uint first = self.checker.file_facts(self.file).stmt_locals[(sz)id] - self.info.locals_start;
     SlotId index_slot = (SlotId)first;
     SlotId value_slot = (SlotId)(first + 1);
     TypeId index_type = self.current().slots[(sz)index_slot].type;

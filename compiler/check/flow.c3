@@ -206,7 +206,7 @@ fn void Checker.check_foreach(&self, Context context, StmtId id, Stmt stmt) {
         is_param: false,
         constant: 0,
     );
-    *self.files.get_ref(context.file).stmt_locals.get_ref((sz)id) = first;
+    *self.file_facts(context.file).stmt_locals.get_ref((sz)id) = first;
     self.check_loop_body(context, stmt.body);
     self.current.names.size = mark;
 }

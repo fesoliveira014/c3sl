@@ -1,0 +1,19 @@
+# Generic functions (language, section 10). Text before "@@" goes before the entry point.
+fn Type twice(Type a) <Type> => a + a; @@ f = twice{float}(f);
+fn Type twice(Type a) <Type> => a + a; @@ f = twice{float}(f); u = twice{uint}(u); fv = twice{float[<4>]}(fv);
+fn Type twice(Type a) <Type> => a + a; @@ f = twice(f);
+fn Type twice(Type a) <Type> => a + a; @@ f = twice{float, int}(f);
+fn Type twice(Type a) <Type> => a + a; @@ f = twice{3}(f);
+fn Type twice(Type a) <Type> => a + a; @@ b = twice{bool}(b);
+fn Type twice(Type a) <Type> => a + a; fn Type scale(Type a, float k) <Type> => a * k; @@ f = twice{float}(f);
+fn Type twice(Type a) <Type> => a + a; fn Type scale(Type a, float k) <Type> => a * k; @@ u = twice{uint}(u);
+fn Type twice(Type a) <Type> => a + a; fn Other scale(Other a, float k) <Other> => a * k; @@ u = twice{uint}(u);
+fn Type zero() <Type> { Type z; return z; } @@ f = zero{float}();
+fn void bump(Type* a) <Type> { *a += 1; } @@ bump{float}(&f); bump{uint}(&u);
+fn Type pick(Type a, Type b = 2) <Type> => a > b ? a : b; @@ f = pick{float}(f); i = pick{int}(i, b: 4);
+fn Out cast_to(In a) <In, Out> => (Out)a; @@ f = cast_to{uint, float}(u);
+fn Type twice(Type a) <Type> => a + a; fn Type four(Type a) <Type> => twice{Type}(twice{Type}(a)); @@ f = four{float}(f);
+fn Type first(Type[4] a) <Type> => a[0]; @@ float[4] arr; f = first{float}(arr);
+struct Foo { float x; } fn Type get_x(Type a) <Type> => a; @@ Foo foo; foo = get_x{Foo}(foo);
+fn Type twice(Type a) <Type> => a + a; @@ f = twice{NoSuchType}(f);
+f = nothing{float}(f);

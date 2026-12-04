@@ -56,7 +56,7 @@ struct FileFacts {
     List{uint} stmt_locals;
 }
 
-fn ExprFacts* Checker.facts(&self, uint file, ExprId id) => self.files.get_ref(file).exprs.get_ref((sz)id);
+fn ExprFacts* Checker.facts(&self, uint file, ExprId id) => self.file_facts(file).exprs.get_ref((sz)id);
 
 <* The position of the first token of an expression. *>
 fn SourceSpan Checker.expr_span(&self, uint file, ExprId id) {
@@ -1573,10 +1573,7 @@ fn TypeId Checker.check_call(&self, Context context, ExprId id, Expr expr) {
                 callee:  callee,
             );
         case NAME:
-            if (callee.list.count > 0) {
-                self.error(span, "generic functions are planned for phase 3");
-                return POISON_TYPE;
-            }
+            if (callee.list.count > 0) return self.check_generic_call(context, id, callee, args, span);
             AtomicKind atomic;
             switch (self.atomic_named(context, callee.name, &atomic)) {
                 case FOUND:
@@ -1631,55 +1628,124 @@ fn TypeId Checker.check_call(&self, Context context, ExprId id, Expr expr) {
                 self.error(span, "'%s' is not a function", name);
                 return POISON_TYPE;
             }
-            uint function = self.function_of(symbol, POISON_TYPE);
-            FunctionInfo info = self.functions[function];
-            if (info.stage != NONE) {
-                self.error(span, "'%s' is an entry point; an entry point cannot be called", name);
+            if (decl.generic_params.count > 0) {
+                self.error(span, "'%s' is a generic function: write its arguments, as in '%s{...}'", name, name);
+                foreach (arg : args) self.check_expr(context, self.arg_value(context.file, (ExprId)arg));
                 return POISON_TYPE;
             }
-            if (!decl.flags.has_body && !info.is_builtin) {
-                self.error(span, "'%s' has no body that c3sl can compile; it is host-only", name);
-                return POISON_TYPE;
-            }
-            if (info.is_builtin && (name == "workgroup_barrier" || name == "memory_barrier")) {
-                return self.check_barrier(
-                    context:  context,
-                    id:       id,
-                    function: function,
-                    args:     args,
-                    span:     span,
-                );
-            }
-            if (info.is_builtin && name == "discard") {
-                if (args.len != 0) {
-                    self.error(span, "'discard' takes no arguments");
-                    return POISON_TYPE;
-                }
-                self.facts(context.file, id).operation = DISCARD;
-                self.note_fragment_use("discard");
-                return VOID_TYPE;
-            }
-            if (info.is_builtin) {
-                self.error(span, "the built-in '%s' is not supported yet", name);
-                return POISON_TYPE;
-            }
-            bool args_valid = self.check_args(
-                context:     context,
-                call:        id,
-                function:    function,
-                args:        args,
-                first_param: 0,
+            return self.check_function_call(
+                context:  context,
+                id:       id,
+                symbol:   symbol,
+                instance: POISON_TYPE,
+                args:     args,
+                span:     span,
             );
-            if (!args_valid) return POISON_TYPE;
-            ExprFacts* facts = self.facts(context.file, id);
-            facts.operation = CALL;
-            facts.function = function;
-            self.add_call(function);
-            return info.result;
         default:
             self.error(span, "only a function or a method can be called");
             return POISON_TYPE;
     }
+}
+
+<* A call of a generic function with its arguments, `name{Type, ...}(...)` (language, section 10). c3sl
+   supports types as the arguments. *>
+fn TypeId Checker.check_generic_call(&self, Context context, ExprId id, Expr callee, uint[] args, SourceSpan span) {
+    SyntaxTree* tree = self.tree(context.file);
+    uint symbol = self.lookup(context, callee.name, true);
+    if (symbol == NO_SYMBOL) return POISON_TYPE;
+    Decl* decl = self.decl_of(self.symbols[symbol].decl);
+    String name = self.symbols[symbol].name;
+    uint[] generic_args = tree.ids(callee.list);
+    if (decl.kind != FUNCTION || decl.generic_params.count == 0) {
+        self.error(span, "'%s' is not a generic function", name);
+        return POISON_TYPE;
+    }
+    if (decl.generic_params.count != generic_args.len) {
+        self.error(span, "'%s' takes %d generic arguments, not %d", name, decl.generic_params.count, generic_args.len);
+        return POISON_TYPE;
+    }
+    TypeId[8] types;
+    if (generic_args.len > types.len) {
+        self.error(span, "c3sl supports at most %d generic arguments", types.len);
+        return POISON_TYPE;
+    }
+    foreach (index, arg : generic_args) {
+        Expr* expr = tree.expr((ExprId)arg);
+        if (expr.kind != TYPE) {
+            self.error(self.expr_span(context.file, (ExprId)arg), "c3sl supports only types as generic arguments");
+            return POISON_TYPE;
+        }
+        types[index] = self.resolve_type(context, expr.type);
+        if (types[index] == POISON_TYPE) return POISON_TYPE;
+    }
+    return self.check_function_call(
+        context:  context,
+        id:       id,
+        symbol:   symbol,
+        instance: self.function_instance(symbol, types[:generic_args.len]),
+        args:     args,
+        span:     span,
+    );
+}
+
+<* A call of a function with a body, or of a built-in function of the support library. `instance` holds the
+   arguments of a generic function, or is POISON_TYPE. *>
+fn TypeId Checker.check_function_call(
+    &self,
+    Context context,
+    ExprId id,
+    uint symbol,
+    TypeId instance,
+    uint[] args,
+    SourceSpan span
+) {
+    Decl* decl = self.decl_of(self.symbols[symbol].decl);
+    String name = self.symbols[symbol].name;
+    uint function = self.function_of(symbol, instance);
+    FunctionInfo info = self.functions[function];
+    if (info.stage != NONE) {
+        self.error(span, "'%s' is an entry point; an entry point cannot be called", name);
+        return POISON_TYPE;
+    }
+    if (!decl.flags.has_body && !info.is_builtin) {
+        self.error(span, "'%s' has no body that c3sl can compile; it is host-only", name);
+        return POISON_TYPE;
+    }
+    if (info.is_builtin && (name == "workgroup_barrier" || name == "memory_barrier")) {
+        return self.check_barrier(
+            context:  context,
+            id:       id,
+            function: function,
+            args:     args,
+            span:     span,
+        );
+    }
+    if (info.is_builtin && name == "discard") {
+        if (args.len != 0) {
+            self.error(span, "'discard' takes no arguments");
+            return POISON_TYPE;
+        }
+        self.facts(context.file, id).operation = DISCARD;
+        self.note_fragment_use("discard");
+        return VOID_TYPE;
+    }
+    if (info.is_builtin) {
+        self.error(span, "the built-in '%s' is not supported yet", name);
+        return POISON_TYPE;
+    }
+    bool args_valid = self.check_args(
+        context:     context,
+        call:        id,
+        function:    function,
+        args:        args,
+        first_param: 0,
+    );
+    if (!args_valid) return POISON_TYPE;
+    ExprFacts* facts = self.facts(context.file, id);
+    facts.operation = CALL;
+    facts.function = function;
+    self.add_call(function);
+    return info.result;
 }
 
 <* The symbol of the method `name` of `type`. A generic type has its methods under the name of its
@@ -1953,6 +2019,8 @@ fn bool Checker.check_default(&self, uint function, uint param_index) {
     FunctionInfo info = self.functions[function];
     ParamInfo param = self.params[(sz)(info.params_start + param_index)];
     Context context = self.decl_context(info.decl, info.instance);
+    FactsRedirect saved = self.use_facts(function);
+    defer self.restore_facts(saved);
     if (catch self.check_constant(context, param.default_value, param.type)) return false;
     return self.convert(context, param.default_value, param.type);
 }

@@ -4,6 +4,7 @@ import c3slc, c3slc::syntax @public;
 
 typedef TypeId = uint;
 
+<* The kinds of type. GENERIC_ARGS holds the arguments of an instance of a generic function; no value has it. *>
 enum TypeKind {
     POISON,
     VOID,
@@ -20,6 +21,7 @@ enum TypeKind {
     BITSTRUCT,
     RESOURCE,
     MATRIX,
+    GENERIC_ARGS,
 }
 
 <* The kind of a RESOURCE type of the support library (language, section 4.6). *>

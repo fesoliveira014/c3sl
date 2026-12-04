@@ -4,6 +4,7 @@ import c3slc, c3slc::syntax @public;
 
 const uint NO_SYMBOL = uint::max;
 const uint MAX_ATTRIBUTE_DEPTH = 8;
+const uint NO_FACTS_REDIRECT = uint::max;
 
 enum ResolveState {
     NOT_STARTED,
@@ -91,6 +92,15 @@ struct Checker {
     List{uint} calls;
     List{String} owned;
     FunctionState current;
+    uint facts_from;
+    uint facts_to;
+}
+
+<* Where `Checker.facts` reads the facts of one file: an instance of a generic function has its own facts
+   table, after the tables of the files. *>
+struct FactsRedirect {
+    uint from;
+    uint to;
 }
 
 fn void init_checker(
@@ -105,6 +115,7 @@ fn void init_checker(
         .sources     = sources,
         .diagnostics = diagnostics,
         .trees       = trees,
+        .facts_from  = NO_FACTS_REDIRECT,
     };
     init_type_table(&checker.types, allocator);
     checker.modules.init(allocator);
@@ -559,6 +570,89 @@ fn TypeId Checker.symbol_type(&self, uint index, TypeId[] args, SourceSpan span)
     return POISON_TYPE;
 }
 
+<* Read the facts of the file of `function` from its own table, and return the redirect before it. *>
+fn FactsRedirect Checker.use_facts(&self, uint function) {
+    FactsRedirect saved = { self.facts_from, self.facts_to };
+    FunctionInfo* info = self.functions.get_ref(function);
+    self.facts_from = info.decl.file;
+    self.facts_to = info.facts_file;
+    return saved;
+}
+
+fn void Checker.restore_facts(&self, FactsRedirect saved) {
+    self.facts_from = saved.from;
+    self.facts_to = saved.to;
+}
+
+<* The facts table of `file`, or of the generic instance that the checker or the lowering is in. *>
+fn FileFacts* Checker.file_facts(&self, uint file) {
+    return self.files.get_ref(file == self.facts_from ? self.facts_to : file);
+}
+
+<* A new facts table for the declarations of `file`. *>
+fn uint Checker.add_facts(&self, uint file) {
+    FileFacts facts;
+    facts.exprs.init(self.allocator);
+    facts.stmt_locals.init(self.allocator);
+    for (sz i = 0; i < self.trees[file].exprs.len(); i++) facts.exprs.push({});
+    for (sz i = 0; i < self.trees[file].stmts.len(); i++) facts.stmt_locals.push(0);
+    self.files.push(facts);
+    return (uint)self.files.len() - 1;
+}
+
+<* The name of an instance: `name{arg, ...}`. *>
+fn String Checker.instance_name(&self, uint symbol, TypeId[] args) {
+    DString text;
+    text.tinit();
+    text.appendf("%s{", self.symbols[symbol].name);
+    foreach (i, arg : args) text.appendf(i > 0 ? ", %s" : "%s", self.types.name(arg));
+    text.append("}");
+    return self.types.own(text.str_view());
+}
+
+<* The arguments of an instance of the generic function `symbol`, one entry for each list of arguments. *>
+fn TypeId Checker.function_instance(&self, uint symbol, TypeId[] args) {
+    DeclRef ref = self.symbols[symbol].decl;
+    foreach (index, &info : self.types.types) {
+        if (info.kind != GENERIC_ARGS || info.decl.file != ref.file || info.decl.decl != ref.decl) continue;
+        if (self.types.args.array_view()[info.args_start:info.args_count] == args) return (TypeId)index;
+    }
+    uint args_start = (uint)self.types.args.len();
+    foreach (arg : args) self.types.args.push(arg);
+    TypeId instance = self.types.add({
+        .kind       = GENERIC_ARGS,
+        .name       = self.instance_name(symbol, args),
+        .decl       = ref,
+        .args_start = args_start,
+        .args_count = (uint)args.len,
+    });
+    self.instantiate_group(symbol, args);
+    return instance;
+}
+
+<* C3 instantiates together the generic functions of a module that have the same generic parameters, so each
+   of them must be valid for `args`. Their bodies are checked; only the instances that a shader calls are
+   compiled. *>
+fn void Checker.instantiate_group(&self, uint symbol, TypeId[] args) {
+    Symbol first = self.symbols[symbol];
+    SyntaxTree* tree = self.tree(first.decl.file);
+    uint[] params = tree.ids(tree.decl(first.decl.decl).generic_params);
+    for (sz index = 0; index < self.symbols.len(); index++) {
+        Symbol other = self.symbols[index];
+        if ((uint)index == symbol || other.module_id != first.module_id) continue;
+        Decl* decl = self.decl_of(other.decl);
+        if (decl.kind != FUNCTION || decl.owner != syntax::NO_TYPE || !decl.flags.has_body) continue;
+        SyntaxTree* other_tree = self.tree(other.decl.file);
+        uint[] other_params = other_tree.ids(decl.generic_params);
+        if (other_params.len != params.len) continue;
+        bool same = true;
+        foreach (i, param : params) {
+            if (tree.text((TokenIndex)param) != other_tree.text((TokenIndex)other_params[i])) same = false;
+        }
+        if (same) self.function_of((uint)index, self.function_instance((uint)index, args));
+    }
+}
+
 <* The instance of a generic declaration for `args`. Each instance is made one time. *>
 fn TypeId Checker.instance(&self, uint symbol, TypeId[] args) {
     DeclRef ref = self.symbols[symbol].decl;
@@ -572,15 +666,7 @@ fn TypeId Checker.instance(&self, uint symbol, TypeId[] args) {
 fn TypeId Checker.make_type(&self, uint index, TypeId generic, TypeId[] args = {}) {
     Symbol symbol = self.symbols[index];
     Decl* decl = self.decl_of(symbol.decl);
-    String name = symbol.name;
-    if (args.len > 0) {
-        DString text;
-        text.tinit();
-        text.appendf("%s{", symbol.name);
-        foreach (i, arg : args) text.appendf(i > 0 ? ", %s" : "%s", self.types.name(arg));
-        text.append("}");
-        name = self.types.own(text.str_view());
-    }
+    String name = args.len > 0 ? self.instance_name(index, args) : symbol.name;
     uint args_start = (uint)self.types.args.len();
     foreach (arg : args) self.types.args.push(arg);
     TypeKind kind;

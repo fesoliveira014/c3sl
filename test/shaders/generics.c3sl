@@ -1,0 +1,36 @@
+module shader_test::generics;
+import c3sl, shader_test::doubler;
+
+fn Type twice(Type value) <Type> => value + value;
+
+fn Vector mix_by(Vector a, Vector b, float t) <Vector> => a + (b - a) * t;
+
+fn void add_to(Type* target, Type amount) <Type> {
+    *target += amount;
+}
+
+fn Number largest(Number[4] values, Number floor = 0) <Number> {
+    Number result = floor;
+    foreach (value : values) {
+        if (value > result) result = value;
+    }
+    return result;
+}
+
+fn Out convert_twice(In value) <In, Out> => (Out)twice{In}(value);
+
+fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {
+    DoublerRoot root = push.root.load();
+    if (id.x >= root.count) return;
+    float input = root.input[id.x];
+    float total = twice{float}(input);
+    uint count = twice{uint}(id.x);
+    float[<3>] blend = mix_by{float[<3>]}({ 0.0f, 0.0f, 0.0f }, { 1.0f, 2.0f, 3.0f }, 0.5f);
+    add_to{float}(&total, blend.y);
+    add_to{uint}(&count, 2);
+    int[4] values = { 3, -1, 7, 2 };
+    total += (float)largest{int}(values);
+    total += largest{float}({ 0.5f, 1.5f, -2.0f, 0.0f }, floor: 1.0f);
+    total += convert_twice{uint, float}(count);
+    root.output[id.x] = total;
+}

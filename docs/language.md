@@ -1067,9 +1067,18 @@ does not declare the acceleration structure binding.
   method is `Owner.name`. `test/shaders/methods.c3sl` uses each form, and
   `test/data/conformance/method_bodies.txt` holds the cases that `c3slc` and
   `c3c` must agree on.
-- **Generics** (phase 3 for functions): `fn Type lerp3(Type a, Type b, float t) <Type>`.
-  Generic structs and aliases are in phase 1, because `GpuPtr` and the push
-  structs need them.
+- **Generics** (functions done in phase 3):
+  `fn Type lerp3(Type a, Type b, float t) <Type>`. As in C3, a call names the
+  arguments: `lerp3{float[<3>]}(a, b, 0.5f)`. The arguments are types; a
+  constant argument such as `<Type, N>` comes later. As in C3, the generic
+  functions of a module that have the same generic parameters are
+  instantiated together. So `c3slc` checks each of them for each list of
+  arguments, and compiles only the instances that a shader calls. Each
+  instance is one SPIR-V function, named `lerp3{float[<3>]}`. A generic
+  method comes later. Generic structs and aliases are in phase 1, because
+  `GpuPtr` and the push structs need them. `test/shaders/generics.c3sl` uses
+  each form, and `test/data/conformance/generic_bodies.txt` holds the cases
+  that `c3slc` and `c3c` must agree on.
 - **Macros** are not in the first versions.
 - **Contracts** (`<* @require ... *>`) are parsed. They are not checked at run
   time, because a shader cannot stop with an error.

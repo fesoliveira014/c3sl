@@ -76,6 +76,9 @@ struct FunctionInfo {
     uint[3] local_size;
     bool is_builtin;
     bool checked;
+    bool generic_instance;
+    bool called;
+    uint facts_file;
     uint calls_start;
     uint calls_count;
     uint io_start;
@@ -116,12 +119,15 @@ fn uint Checker.function_of(&self, uint symbol, TypeId instance) {
     SyntaxTree* tree = self.tree(ref.file);
     Decl decl = *tree.decl(ref.decl);
     Context context = self.decl_context(ref, instance);
-    TypeId owner = instance;
+    TypeId owner = decl.owner != syntax::NO_TYPE ? instance : POISON_TYPE;
     if (decl.owner != syntax::NO_TYPE && owner == POISON_TYPE) owner = self.resolve_type(context, decl.owner);
+    bool generic = decl.generic_params.count > 0 && instance != POISON_TYPE;
     FunctionInfo info = {
         .symbol       = symbol,
         .decl         = ref,
         .instance     = instance,
+        .facts_file   = generic ? self.add_facts(ref.file) : ref.file,
+        .generic_instance = generic,
         .result       = self.resolve_type(context, decl.type),
         .params_start = (uint)self.params.len(),
         .is_builtin   = !decl.flags.has_body && self.is_c3sl_symbol(symbol),
@@ -206,6 +212,10 @@ fn void Checker.check_program(&self) {
             self.check_declaration(symbol);
         }
     }
+    for (sz function = 0; function < self.functions.len(); function++) {
+        FunctionInfo* info = self.functions.get_ref(function);
+        if (info.facts_file >= self.trees.len && !info.checked) self.check_body((uint)function);
+    }
     self.check_recursion();
     self.check_stage_uses();
 }
@@ -227,11 +237,11 @@ fn void Checker.check_declaration(&self, uint symbol) {
         case CONST:
             self.symbol_constant(symbol);
         case FUNCTION:
-            if (decl.owner != syntax::NO_TYPE && !self.check_method_decl(symbol)) return;
             if (decl.generic_params.count > 0) {
-                self.error(span, "generic functions are planned for phase 3");
+                if (decl.owner != syntax::NO_TYPE) self.error(span, "generic methods are not supported yet");
                 return;
             }
+            if (decl.owner != syntax::NO_TYPE && !self.check_method_decl(symbol)) return;
             uint function = self.function_of(symbol, POISON_TYPE);
             if (decl.flags.has_body) self.check_body(function);
             Stage stage = self.functions[function].stage;
@@ -260,6 +270,8 @@ fn void Checker.check_body(&self, uint function) {
     info.calls_start = (uint)self.calls.len();
     Decl decl = *self.decl_of(info.decl);
     Context context = self.decl_context(info.decl, info.instance);
+    FactsRedirect saved = self.use_facts(function);
+    defer self.restore_facts(saved);
     self.current.active = true;
     self.current.function = function;
     self.current.result = info.result;
@@ -327,6 +339,7 @@ fn uint Checker.add_local(
 }
 
 fn void Checker.add_call(&self, uint function) {
+    self.functions.get_ref(function).called = true;
     if (self.current.active) self.calls.push(function);
 }
 
@@ -471,7 +484,7 @@ fn void Checker.check_local(&self, Context context, StmtId id, Stmt stmt) {
             constant: 0,
         );
     }
-    *self.files.get_ref(context.file).stmt_locals.get_ref((sz)id) = first;
+    *self.file_facts(context.file).stmt_locals.get_ref((sz)id) = first;
 }
 
 fn void Checker.check_return(&self, Context context, Stmt stmt, SourceSpan span) {
