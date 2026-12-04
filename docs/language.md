@@ -958,8 +958,11 @@ of `glslc` for the same GLSL code, and `spirv-val` accepts them for Vulkan
   texture and a storage image, with the `ImageQuery` capability. `fetch` on
   a multisampled texture uses the `Sample` image operand.
 
-`gpu.c3l` ships its conventions as a c3sl module. This sketch passes the C3
-type checker:
+`gpu.c3l` ships its conventions as a c3sl module. On the migration branch
+the module is `gpu/shader/heap.c3sl`. Its functions have the names and the
+meaning of `include/shaders/descriptor_heap.glsl`: for example, `sample_2d`
+samples at level 0, so any stage can call it, and `sample_2d_implicit` is
+for the fragment stage. This sketch passes the C3 type checker:
 
 ```c3
 // gpu/shader/heap.c3sl, shipped by gpu.c3l
@@ -986,7 +989,7 @@ struct GraphicsPush <VertexRoot, FragmentRoot> {
 
 fn float[<4>] sample_2d(TextureIndex texture, SamplerIndex sampler, float[<2>] uv)
 {
-    return texture_heap[texture.value - 1].sample(sampler_heap[sampler.value - 1], uv);
+    return texture_heap[texture.value - 1].sample_lod(sampler_heap[sampler.value - 1], uv, 0.0f);
 }
 
 fn void store_storage(TextureIndex texture, int[<2>] coord, float[<4>] value)

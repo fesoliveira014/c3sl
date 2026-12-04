@@ -778,8 +778,8 @@ Phase 2 has these steps. Each step ends with a commit.
 |---|---|---|
 | 1 | Vertex and fragment entry points: built-in values, `@Location` values, interface structs, interpolation, `discard()`, the derivatives, several entry points in one file. | Done |
 | 2 | Resources: `@Binding` variables, the texture and sampler types and their methods, resource arrays with non-uniform indexing. | Done |
-| 3 | The matrix types and the `std::math` subset that the test shaders use. | |
-| 4 | The `gpu::shader` module on the migration branch: the graphics push header and the heap helpers. | |
+| 3 | The matrix types and the `std::math` subset that the test shaders use. | The `std::math` subset is done. The matrix types are not. |
+| 4 | The `gpu::shader` module on the migration branch: the graphics push header and the heap helpers. | Done: `gpu/shader/heap.c3sl`. `spirv-val` accepts each function, and the file passes the C3 type checker. |
 | 5 | The `gpu.c3l` graphics test shaders in c3sl on the migration branch, run on the GPU. | |
 
 ## 14. Decisions
