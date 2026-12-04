@@ -574,10 +574,11 @@ struct EntryReflection {
   Vulkan SDK 1.4.357.
 - `layout_hash` identifies the layout of the shared structs that the entry
   point uses in GPU memory: the structs that get a layout check (below). It
-  is the 64-bit FNV-1a hash of a text with one line for each struct, in the
-  order of their full names. A line has the full name of the struct and its
-  size, then the offset, the type, and the name of each member. A struct of
-  a shader file is not in the text, because the host cannot see it.
+  is the 64-bit FNV-1a hash of a text with one block for each struct, in the
+  order of their full names. A block has a line with the full name of the
+  struct and its size, then a line for each member with its offset, its
+  type, and its name. A struct of a shader file is not in the text, because
+  the host cannot see it.
 
 The capabilities that the SPIR-V declares, such as `Int64Atomics`, are not
 in the record. `gpu.c3l` reads them from the SPIR-V (section 10).
@@ -810,8 +811,8 @@ takes them through that review. Section 10.1 has the details.
 The published `gpu.c3l` does not enable `shaderZeroInitializeWorkgroupMemory`
 or the two 64-bit atomics features, and it does not read the subgroup
 properties. I checked its device code on 2026-12-02. On the migration
-branch, every row is done except the optional row and phase 5 (section
-10.1, step 4 of the plan to parity).
+branch, every row is done except the optional row (section 10.1, steps 4
+and 5 of the plan to parity).
 
 Shader loading does not change. `gpu.c3l` already takes separate bytes for
 each shader field, so one SPIR-V file for each entry point fits the present
@@ -895,7 +896,7 @@ Until then:
 | 2 | A design for each deferred item of language section 17. | Done. Language sections 17.1 to 17.6. Each SPIR-V form passes `spirv-val`, and each C3 form compiles with `c3c`. Two findings changed the plan of an item: an image atomic needs an image variable with an explicit format, and the barrier check gives a warning, not an error. |
 | 3 | The remaining GLSL test shaders of `gpu.c3l` in c3sl: 35 compute shaders in `test/shaders`. | Done. 32 are c3sl. Three reflection fixtures are SPIR-V assembly, as seven fixtures were already, because they test push blocks or bindings that c3sl does not write: a buffer reference in the push block (`root_ref`), a struct in the push block (`root_nested`; `c3slc` writes the members of a nested push struct as members of the block), and a combined image sampler (`bad_binding`). The shared types moved from `test/abi` to `test/shaders/*.c3i`, so the test ABI schemas are gone. `gpu::shader` has `fetch`, `fetch_ms`, and `fetch_ms_uint`, which replace `multisample_heap.glsl`. |
 | 4 | The rows of the table in section 10 that are not done, and the retirement of the `.abi` files and of the generator part of `gpu_shaders`. | Done. The device enables `scalarBlockLayout`, `shaderBufferInt64Atomics`, and `shaderSharedInt64Atomics` when the adapter has them, and reports them and the subgroup properties in `DeviceCaps`. `ShaderDesc.needs_scalar_block_layout` takes the binding constant. Pipeline creation fails with `UNSUPPORTED_FEATURE` for a missing subgroup group or stage, and for a 64-bit atomic on memory without its feature. The atomic check follows the pointer operand of each atomic instruction to its storage class (`VUID-RuntimeSpirv-None-06278` and `-06279`). The vector names and `Mat4f` are aliases of the support library types, but a file that imports both libraries keeps the module prefix (section 3.3). The `.abi` files and the schema part of `gpu_shaders` are gone. Each `.abi` form has a C3 form, which the shader ABI page of `gpu.c3l` lists. The generated files are hand-written now, and the GLSL headers stay for GLSL shaders. The optional row, `GpuPtr{Type}` in public records, is not done: it changes public records, and no shader needs it. |
-| 5 | Phase 5: the run-time compile in `gpu.c3l`. | Open |
+| 5 | Phase 5: the run-time compile in `gpu.c3l`. | Done. `c3slc` writes the reflection data in the binding, and `c3slc::compile_shaders` compiles in memory (sections 8 and 9). `ShaderDesc.reflection` takes the reflection data; for 25 test shaders of every stage it agrees with the SPIR-V that SPIRV-Reflect reads. The `push_size` of each one is the size of the push block that SPIRV-Reflect reports. The example `shader_reload` of `gpu.c3l` reloads a shader without a restart: a new function body runs, a syntax error keeps the old pipeline and prints the diagnostic, and a changed shared struct gives `LAYOUT_CHANGED`. The run-time compile gives the same SPIR-V bytes as the build. |
 | 6 | The review: rebase on the `gpu.c3l` main branch, change the old commit messages, and open the pull request. | Open |
 
 **State of the branch after phase 1 (2026-12-03).** The branch has one
