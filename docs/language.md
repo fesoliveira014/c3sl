@@ -1978,27 +1978,283 @@ The first draft had four open questions. This is their state on 2026-12-02:
 | Question | State |
 |---|---|
 | `bool` in GPU memory | Decided: not allowed (section 4.1). |
-| Read-only pointers (`ConstPtr{Type}`) | Decided: deferred. A read-only pointer changes no behavior in Vulkan. |
+| Read-only pointers (`ConstPtr{Type}`) | Decided: deferred. A read-only pointer changes no behavior in Vulkan. The design is in section 17.1. |
 | Mutable module variables | Decided: they are in the language, with the syntax of sections 16.1 and 16.2. |
 | Atomics, barriers, and workgroup-shared memory | Decided: the design in section 16. |
 
-Deferred items, with no design yet:
+Six items are deferred. Each one has a design since 2026-12-04 (step 2 of
+the plan to parity, architecture section 10.1), and `c3slc` implements none
+of them yet. The designs are in sections 17.1 to 17.6.
 
-- Read-only pointers.
-- Atomic operations on `float` values, which need the extension
-  `VK_EXT_shader_atomic_float`, and on the texels of a storage image.
-- The wrapper type `Atomic{Type}` of `std::atomic`.
-- A compile-time check that every invocation of a workgroup reaches each
-  `workgroup_barrier` call.
-- A barrier for one subgroup, and the subgroup rotate operations.
-- Shaders for devices without the `shaderInt64` feature. A `GpuPtr` is a
-  64-bit integer, so every c3sl shader declares the `Int64` capability.
-  Vulkan 1.3 does not require `shaderInt64`. `gpu.c3l` requires it, so this
-  limits only other users. A 32-bit form looks possible: `spirv-val` accepts
-  a module without `Int64` that reads an address as two 32-bit halves, makes
-  a pointer with `OpBitcast`, and selects an element with
-  `OpPtrAccessChain`. Three parts have no design yet: arithmetic on a
-  `GpuAddress` (`ptr.address + 4`), which needs a 64-bit addition made from
-  32-bit operations (`OpIAddCarry`); `long` and `ulong` values in other
-  shader code; and how a build asks for this form (section 14). If the form
-  is not possible, section 14 must say that c3sl needs `shaderInt64`.
+These checks were made for the designs:
+
+- The C3 declarations and calls compile with `c3c` 0.8.6 in a test module
+  that declares the new library functions. The calls of `std::atomic` also
+  run on the host.
+- Each SPIR-V form was assembled with `spirv-as` and accepted by
+  `spirv-val --target-env vulkan1.3`, unless the text says that `spirv-val`
+  rejects it.
+- The Vulkan features and extensions come from `vk.xml` and
+  `validusage.json` of the Vulkan SDK 1.4.357. The quoted rules come from
+  the SPIR-V specification, the `SPV_KHR_subgroup_rotate` specification, and
+  the Vulkan reference pages.
+
+### 17.1 Read-only pointers
+
+The support library adds a read-only form of `GpuPtr`:
+
+```c3
+struct GpuConstPtr <Pointee> {
+    GpuAddress address;
+}
+
+fn Pointee     GpuConstPtr.load(self) @feat(C3SL);
+fn Pointee     GpuConstPtr.get(self, uint index) @operator([]) @feat(C3SL);
+fn GpuConstPtr GpuConstPtr.offset(self, uint index) @feat(C3SL);
+fn GpuConstPtr{Pointee} GpuPtr.to_const(self) @feat(C3SL);
+```
+
+- `GpuConstPtr` has the layout of `GpuPtr`: one `GpuAddress`. The host fills
+  it as it fills a `GpuPtr`.
+- It has no `store`, no `[]=` operator, and no `&[]` operator. So `c3c`
+  itself refuses a write. `p[0] = item` gives "Assigning to a subscript of
+  'GpuConstPtr{Item}' is not possible", `p[0].a = 1.0f` gives "An
+  assignable expression, like a variable, was expected here", and `&p[0]`
+  gives an error about the missing `&[]` operator. `c3slc` reports the same
+  errors.
+- A read of one member, as in `p[i].a`, reads that member only. `c3slc`
+  makes an access chain to the member and does not load the whole element.
+- The pointer is shallow. A `GpuPtr` member that is read through a
+  `GpuConstPtr` is a normal `GpuPtr`.
+- **SPIR-V.** When the target is a struct, `c3slc` writes a second struct
+  type with the same members and offsets, and decorates each member
+  `NonWritable`. The pointer type points to that struct. `glslang` writes the
+  same decoration for a `readonly` buffer reference. `NonWritable` decorates
+  struct members and variables, so a pointer to a scalar or a vector has no
+  decoration. `spirv-val` accepts the decoration on a struct that is not a
+  block. It also accepts a store through such a member, so the decoration
+  only informs the driver, and the C3 checks above give the guarantee.
+
+Decision 10 of the architecture stays as it is: the behavior in Vulkan does
+not change. The name `GpuConstPtr` replaces `ConstPtr{Type}` so that it
+matches `GpuPtr`.
+
+### 17.2 Atomic operations on `float` values and on texels
+
+**`float` values.** The functions of section 16.3 accept a `float` place:
+
+| Call | SPIR-V | Capability and extension | Vulkan features |
+|---|---|---|---|
+| `atomic::fetch_add`, `atomic::fetch_sub` | `OpAtomicFAddEXT`; `fetch_sub` adds the negated value | `AtomicFloat32AddEXT`, `SPV_EXT_shader_atomic_float_add` | `shaderBufferFloat32AtomicAdd`, `shaderSharedFloat32AtomicAdd`, `shaderImageFloat32AtomicAdd` (`VK_EXT_shader_atomic_float`) |
+| `atomic::fetch_min`, `atomic::fetch_max` | `OpAtomicFMinEXT`, `OpAtomicFMaxEXT` | `AtomicFloat32MinMaxEXT`, `SPV_EXT_shader_atomic_float_min_max` | `shaderBufferFloat32AtomicMinMax`, `shaderSharedFloat32AtomicMinMax`, `shaderImageFloat32AtomicMinMax` (`VK_EXT_shader_atomic_float2`) |
+| `c3sl::atomic_exchange`, `@atomic_load`, `@atomic_store` | `OpAtomicExchange`, `OpAtomicLoad`, `OpAtomicStore` | None | `shaderBufferFloat32Atomics`, `shaderSharedFloat32Atomics`, `shaderImageFloat32Atomics` (`VK_EXT_shader_atomic_float`) |
+
+- The feature for the kind of memory applies: `Buffer` for GPU memory and
+  buffer bindings, `Shared` for workgroup variables and the task payload,
+  `Image` for texels. The Vulkan reference page says that the `Shared`
+  features cover "shared and payload memory".
+- `spirv-val` rejects `OpAtomicFAddEXT` without its capability. `c3slc`
+  declares the capability and the extension, and lists the feature
+  (section 14).
+- `mem::compare_exchange` on a `float` is an error. The SPIR-V
+  specification says of `OpAtomicCompareExchange`: "Result Type must be an
+  integer type scalar."
+- `fetch_and`, `fetch_or`, and `fetch_xor` on a `float` are errors, as in
+  C3.
+
+**Texels.** The image types get atomic methods. These are the methods of
+`Image2d`; `Image3d` has the same methods with an `int[<3>]` coordinate:
+
+```c3
+fn Texel Image2d.atomic_add(self, int[<2>] coord, Texel value) @feat(C3SL);
+fn Texel Image2d.atomic_max(self, int[<2>] coord, Texel value) @feat(C3SL);
+fn Texel Image2d.atomic_exchange(self, int[<2>] coord, Texel value) @feat(C3SL);
+fn Texel Image2d.atomic_compare_exchange(self, int[<2>] coord, Texel compare, Texel value) @feat(C3SL);
+```
+
+- The full list is `atomic_add`, `atomic_sub`, `atomic_min`, `atomic_max`,
+  `atomic_and`, `atomic_or`, `atomic_xor`, `atomic_exchange`, and
+  `atomic_compare_exchange`. Each returns the old texel.
+- `Texel` is `uint`, `int`, or `float`. A `float` image has `atomic_add`,
+  `atomic_sub`, `atomic_min`, `atomic_max`, and `atomic_exchange`, with the
+  features of the table above.
+- **SPIR-V.** `OpImageTexelPointer` gives a pointer to the texel, and the
+  atomic instruction takes that pointer. `spirv-val` rejects this on an image
+  with the format `Unknown`, which c3sl images have (section 9):
+  "[VUID-StandaloneSpirv-OpImageTexelPointer-04658] Expected the Image
+  Format in Image to be R64i, R64ui, R32f, R32i, or R32ui". So `c3slc`
+  declares a second image heap variable with the same set and binding and
+  the format `R32ui`, `R32i`, or `R32f` from the texel type. Both variables
+  get the `Aliased` decoration. The Vulkan specification allows this: "If
+  multiple shader variables are declared with the same set and binding
+  values, and with the same underlying descriptor type, they can all be
+  statically used within the same shader. However, accesses are not
+  automatically synchronized, and Aliased decorations should be used"
+  (chapter "Shader Interfaces").
+- The image format must support atomic operations
+  (`VK_FORMAT_FEATURE_STORAGE_IMAGE_ATOMIC_BIT`). That is a rule for the
+  host code, not for `c3slc`.
+
+### 17.3 The wrapper type `Atomic{Type}`
+
+`Atomic{Type}` of `std::atomic` becomes legal in GPU memory, in a
+`@Workgroup` variable, and in the task payload:
+
+```c3
+struct Counters {
+    Atomic{uint}  visible;
+    Atomic{float} weight;
+    uint          plain;
+}
+
+uint slot = counters.visible.add(1u);
+float sum = counters.weight.add(0.5f);
+uint expected = 3u;
+bool swapped = counters.visible.compare_exchange(&expected, 4u);
+```
+
+- C3 declares `Atomic{Type}` as a struct with one member `data` of type
+  `Type`. So its layout is the layout of `Type`. In the struct above,
+  `c3c` gives the size 12 and the offset 4 for `weight`. The host needs no
+  change to fill the struct.
+- `Type` is `int`, `uint`, `long`, `ulong`, or `float`. `long` and `ulong`
+  need the 64-bit atomics features of section 16.3, and `float` needs the
+  features of section 17.2.
+- The methods `load`, `store`, `add`, `sub`, `min`, `max`, `and`, `or`, and
+  `xor` give the instructions of sections 16.3 and 17.2. `and`, `or`, and
+  `xor` are not available on `float`, as in C3.
+- `compare_exchange(&expected, desired)` has the meaning of C3. It returns
+  `true` and stores `desired` when the value is equal to `expected`.
+  Otherwise it stores the value in `expected` and returns `false`. `c3slc`
+  writes `OpAtomicCompareExchange`, an equality test of the old value, and a
+  store to `expected` when the test fails. It is an error on `float`
+  (section 17.2).
+- `mul`, `div`, `shl`, `shr`, `set`, and `clear` are errors. C3 builds them
+  from a compare-exchange loop, as the functions that section 16.3 refuses.
+- The ordering arguments have no effect, as in section 16.3.
+- A read or a write of the member `data` is a plain access, with the rule of
+  section 16.3.
+- `c3slc` knows the type by its path `std::atomic::types::Atomic`, as it
+  knows the matrix types of `std::math`. It does not read the bodies of the
+  C3 macros.
+
+### 17.4 A check that every invocation reaches a workgroup barrier
+
+The SPIR-V specification says of `OpControlBarrier`: "When Execution is
+Workgroup or larger, behavior is undefined unless all invocations within
+Execution execute the same dynamic instance of this instruction." `c3slc`
+checks this rule for `workgroup_barrier` with a uniformity analysis on the
+c3sl IR.
+
+A value is **varying** when it can be different in two invocations of one
+workgroup:
+
+- the built-in values `@GlobalInvocationId`, `@LocalInvocationId`,
+  `@LocalInvocationIndex`, `@SubgroupInvocationId`, and `@SubgroupId`;
+- the result of an atomic operation;
+- the result of a subgroup operation, because it is the same in one
+  subgroup at most;
+- a value read through a varying address;
+- a value computed from a varying value;
+- a local variable after a store of a varying value, or after a store in a
+  block that a varying condition controls;
+- a parameter, when an argument for it is varying at one call or more.
+
+All other values are **uniform**: constants, the push data, `@WorkgroupId`,
+`@NumWorkgroups`, and a value read through a uniform address. A read
+through a uniform address is uniform even when other invocations write that
+memory, which is the usual pattern after a barrier. So the check can miss a
+case, but it does not report one because of that read.
+
+A `workgroup_barrier` call fails the check when a varying condition controls
+whether the call runs: an `if`, a `switch`, or a loop condition, or a
+`break`, `continue`, or `return` before the call under a varying condition.
+A call of a function that reaches a `workgroup_barrier` call counts as a
+barrier.
+
+The result is a **warning** at the barrier call, with a note at the varying
+condition. It is not an error, because the analysis does not know facts that
+the author knows. For example, `if (id.x < 64)` is true in every invocation
+of a workgroup of 64 invocations. The check does not apply to
+`subgroup_barrier` (section 17.5): the SPIR-V rule is for the workgroup
+scope or larger.
+
+### 17.5 The subgroup barrier and the subgroup rotate operations
+
+```c3
+fn void subgroup_barrier(BarrierMemory memory = WORKGROUP) @feat(C3SL);
+macro subgroup_rotate(value, uint delta) @feat(C3SL) => value;
+macro subgroup_clustered_rotate(value, uint delta, uint cluster_size) @feat(C3SL) => value;
+```
+
+**`subgroup_barrier`** gives `OpControlBarrier` with the subgroup scope for
+the execution and the memory, and the semantics of `workgroup_barrier`
+(section 16.4). `glslang` writes the same instruction for
+`subgroupBarrier()`.
+
+- It is legal in every stage. `spirv-val` accepts it in the compute,
+  vertex, and fragment stages. The stage must be in the
+  `subgroupSupportedStages` property, so it belongs to the `basic` group of
+  section 16.6 (VUID-RuntimeSpirv-None-06343).
+- It has no reach check (section 17.4).
+
+**`subgroup_rotate(value, delta)`** gives `OpGroupNonUniformRotateKHR` with
+the subgroup scope. The `SPV_KHR_subgroup_rotate` specification defines the
+result: the `value` of the invocation `((id + delta) & (size - 1)) + (id &
+~(size - 1))`, where `id` is the subgroup invocation id, and `size` is the
+cluster size, or the subgroup size without a cluster. `delta` must be
+dynamically uniform.
+
+- `value` has the types of the other subgroup operations (section 16.6).
+- The module declares the capability `GroupNonUniformRotateKHR` and the
+  extension `SPV_KHR_subgroup_rotate`. Vulkan 1.3 needs the device extension
+  `VK_KHR_shader_subgroup_rotate` and the feature `shaderSubgroupRotate`. In
+  Vulkan 1.4 the feature is in `VkPhysicalDeviceVulkan14Features`.
+- `subgroup_clustered_rotate` also needs `shaderSubgroupRotateClustered`
+  (VUID-RuntimeSpirv-shaderSubgroupRotateClustered-09566). `cluster_size`
+  is a constant power of two, as for the clustered operations of section
+  16.6. `spirv-val` rejects a cluster size that is not a constant: "ClusterSize
+  must come from a constant instruction."
+- These are device features, so they use the feature list of section 14.
+
+### 17.6 Shaders for devices without `shaderInt64`
+
+A `GpuPtr` holds a 64-bit address, so every c3sl shader declares the
+`Int64` capability. Vulkan 1.3 does not require `shaderInt64`. `gpu.c3l`
+requires it, so this design is for other users.
+
+**The request.** A build removes the feature from its list (section 14)
+with the option `--without shaderInt64`. In that build `c3slc` writes the
+32-bit form below. It never selects the form by itself.
+
+**The 32-bit form:**
+
+- A `GpuAddress` is a `uint[<2>]` in SPIR-V: the low half, then the high
+  half, as in memory. A struct member of type `GpuAddress` or `GpuPtr` keeps
+  its offset from the C3 layout, and the SPIR-V member type is the vector.
+- `OpBitcast` makes a pointer from the vector. The SPIR-V specification
+  allows it from version 1.5: "If either Result Type or Operand is a
+  pointer, the other must be a pointer, an integer scalar, or an integer
+  vector."
+- `address + n` and `address - n`, where `n` is a constant or a 32-bit
+  value, use `OpIAddCarry` or `OpISubBorrow` on the low half, and add or
+  subtract the carry on the high half.
+- `==` and `!=` between two addresses compare both halves. A test against
+  zero is the common case.
+- `p[i]` and `p.offset(i)` use `OpPtrAccessChain`, as before, and need no
+  64-bit arithmetic.
+- Any other `long` or `ulong` value is an error that names `shaderInt64`: a
+  variable, an arithmetic operation other than the ones above, a conversion,
+  and a 64-bit atomic operation.
+- The SPIR-V module does not declare `Int64`, and the feature list of the
+  entry points does not have `shaderInt64`.
+
+`spirv-val` accepts a module without `Int64` that reads an address as a
+`uint[<2>]` member of a push constant block, adds 4 with `OpIAddCarry`,
+makes a pointer with `OpBitcast`, and reads a `float` through
+`OpAccessChain`. It accepts the module with and without
+`--scalar-block-layout`.
+
+**Tests.** The conformance script runs the cases that use `GpuPtr` a second
+time with `--without shaderInt64`. Each result passes `spirv-val` and has no
+`Int64` capability, or is an error that names `shaderInt64`.

@@ -374,7 +374,7 @@ feature, so this costs nothing. A `GpuPtr` is a 64-bit integer, so most
 modules also declare the `Int64` capability. Vulkan 1.3 does not require
 `shaderInt64`, but `gpu.c3l` refuses a device without it
 (`gpu/internal/vk/device.c3`). A form for devices without `shaderInt64` is
-a deferred item (language definition, section 17).
+a deferred item with a design (language definition, section 17.6).
 
 ### Module variables and local pointers
 
@@ -797,7 +797,7 @@ Until then:
 | Step | Content | State |
 |---|---|---|
 | 1 | The gaps of phase 4: the subgroup built-in values in the ray tracing stages, the object-to-world and world-to-object matrices, and a payload pointer that a helper passes to `trace_ray`. | Done. The subgroup values were not a gap: `@SubgroupSize` and `@SubgroupInvocationId` already worked in every stage, and `spirv-val` rejects `@SubgroupId` and `@NumSubgroups` in the ray tracing stages, as `c3slc` does. The matrices are a `Mat4f` (language, sections 8.5 and 8.6). `c3slc` follows a payload pointer through the pointer parameters of the calls. |
-| 2 | A design for each deferred item of language section 17. | Open |
+| 2 | A design for each deferred item of language section 17. | Done. Language sections 17.1 to 17.6. Each SPIR-V form passes `spirv-val`, and each C3 form compiles with `c3c`. Two findings changed the plan of an item: an image atomic needs an image variable with an explicit format, and the barrier check gives a warning, not an error. |
 | 3 | The remaining GLSL test shaders of `gpu.c3l` in c3sl: 34 compute shaders in `test/shaders`. | Open |
 | 4 | The rows of the table in section 10 that are not done, and the retirement of the `.abi` files and of the generator part of `gpu_shaders`. | Open |
 | 5 | Phase 5: the run-time compile in `gpu.c3l`. | Open |
