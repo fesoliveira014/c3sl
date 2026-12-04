@@ -694,10 +694,10 @@ needs the shared `.c3i` source files at run time.
 
 ## 10. Changes in `gpu.c3l`
 
-These changes are the migration of `gpu.c3l` to c3sl. The published
-`gpu.c3l` takes them when c3sl has parity with the current `.abi` schema
-(decision 13). Before that, a local branch of `gpu.c3l` makes them for the
-tests. Section 10.1 has the details.
+These changes are the migration of `gpu.c3l` to c3sl. The branch
+`feat/c3sl-migration` of `gpu.c3l` makes them. When c3sl has parity
+(decision 13), the branch goes up for review, and the published `gpu.c3l`
+takes them through that review. Section 10.1 has the details.
 
 | Change | Needed for |
 |---|---|
@@ -712,7 +712,7 @@ tests. Section 10.1 has the details.
 | Enable `shaderBufferInt64Atomics` and `shaderSharedInt64Atomics` when the adapter has them, and report them in `DeviceCaps`. | Atomic operations on `long` and `ulong` |
 | Compare the subgroup capabilities of a shader with the operation groups and the stages that the device reports in `VkPhysicalDeviceSubgroupProperties`. Pipeline creation fails with `UNSUPPORTED_FEATURE` when one is missing. | Subgroup operations |
 | Optional: use `GpuPtr{Type}` in public records where a typed address helps. | Convenience |
-| Optional, later: read the reflection data from `c3slc`, and add the run-time compile utility. | Later phases |
+| Read the reflection data from `c3slc`, and add the run-time compile utility (phase 5). | Parity: the consumers of `gpu.c3l` need it |
 
 `gpu.c3l` does not enable `shaderZeroInitializeWorkgroupMemory` or the two
 64-bit atomics features today, and it does not read the subgroup properties.
@@ -760,21 +760,26 @@ has `VK_EXT_mesh_shader`, `VK_KHR_ray_query`, and
 | 2 | Ray queries: the `RayQuery` type and its methods, and the acceleration structure heap in `gpu::shader`. `ray_query_triangle`, `ray_query_aabb`, `ray_query_include`, and the three `bad_ray_query_*` shaders become c3sl. | Done. The triangle and AABB query tests and the heap reflection test of `gpu.c3l` run the c3sl shaders on lavapipe. The object-to-world and world-to-object matrices of an intersection are not done: c3sl has no 4 by 3 matrix type (language, section 8.6). |
 | 3 | The six ray tracing stages: their built-in values, the payload, the hit attribute, the callable data, `trace_ray`, `report_hit`, `ignore_intersection`, `terminate_ray`, and `execute_callable`. `ray_stage.*`, `ray_bad_root.rgen`, the `ray_trace_functional*` shaders, and `ray_trace_indirect.comp` become c3sl. | Done. The ray tracing pipeline test, the functional trace test, and the reflection tests of `gpu.c3l` run the c3sl shaders. A payload is a local variable or the incoming payload; a function cannot pass a payload pointer that it received to `trace_ray` (language, section 8.5). |
 
-`gpu.c3l` takes the migration when c3sl has parity with the current `.abi`
-schema. Parity means that each declaration form of the schema (`const`,
-`type Name : scalar`, `struct`, `root`, `push`, `push compute`,
-`push graphics`, and `extern struct`) and each field type has a c3sl form
-with the same layout, and that `c3slc` compiles the shaders that use them.
-Then the `.abi` files and the generator part of `gpu_shaders` can retire.
-The graphics push header and the texture indices come in phase 2, so parity
-comes after phase 2 at the earliest.
+`gpu.c3l` takes the migration when c3sl has parity. Parity has three parts:
+
+- Each declaration form of the `.abi` schema (`const`, `type Name : scalar`,
+  `struct`, `root`, `push`, `push compute`, `push graphics`, and
+  `extern struct`) and each field type has a c3sl form with the same layout,
+  and `c3slc` compiles the shaders that use them. Then the `.abi` files and
+  the generator part of `gpu_shaders` can retire.
+- No test shader or example of `gpu.c3l` is GLSL.
+- The run-time compile of phase 5 works in `gpu.c3l`, because its consumers
+  need it.
 
 Until then:
 
 - The published `gpu.c3l` does not change.
-- A local branch of `gpu.c3l`, `c3sl-migration`, does the migration step by
-  step. It is not pushed. It makes a change of the table above when a c3sl
-  phase needs it. The `gpu::shader` module is on this branch.
+- The branch `feat/c3sl-migration` of `gpu.c3l` does the migration step by
+  step. It is not pushed before parity. It makes a change of the table above
+  when a c3sl step needs it. The `gpu::shader` module is on this branch. The
+  branch started as the local branch `c3sl-migration`; its first commits
+  still say that they are not for publication, and their messages change
+  before the review.
 - The branch has its own worktree, so the main checkout does not change.
   The worktree folder has the name `gpu.c3l` in a separate parent folder,
   for example `c3sl-migration/gpu.c3l` beside the main checkout. `c3c` finds
@@ -784,7 +789,19 @@ Until then:
   are the real application test of c3sl.
 - The c3sl repository does not depend on the branch. Its unit tests, the
   layout test, and the `spirv-val` checks need no GPU and no `gpu.c3l`.
-- At parity, the branch becomes the migration of `gpu.c3l`.
+- At parity, the branch goes up for review as a pull request of `gpu.c3l`,
+  and the migration finishes there.
+
+**Plan to parity (2026-12-04).** Each step ends with a commit.
+
+| Step | Content | State |
+|---|---|---|
+| 1 | The gaps of phase 4: the subgroup built-in values in the ray tracing stages, the object-to-world and world-to-object matrices, and a payload pointer that a helper passes to `trace_ray`. | Open |
+| 2 | A design for each deferred item of language section 17. | Open |
+| 3 | The remaining GLSL test shaders of `gpu.c3l` in c3sl: 34 compute shaders in `test/shaders`. | Open |
+| 4 | The rows of the table in section 10 that are not done, and the retirement of the `.abi` files and of the generator part of `gpu_shaders`. | Open |
+| 5 | Phase 5: the run-time compile in `gpu.c3l`. | Open |
+| 6 | The review: rebase on the `gpu.c3l` main branch, change the old commit messages, and open the pull request. | Open |
 
 **State of the branch after phase 1 (2026-12-03).** The branch has one
 commit on top of `gpu.c3l` `dbb43613`:
@@ -889,8 +906,10 @@ when it has code.
 | 6. Shokado backend | Only when Shokado has physical pointers and push constants. | A c3sl shader runs on a second graphics API. |
 
 The published `gpu.c3l` takes the migration (section 10) when c3sl has
-parity with the current `.abi` schema. Before that, a local branch of
-`gpu.c3l` takes each change when a phase needs it (section 10.1).
+parity (section 10.1). Phase 5 is part of parity. Before that, the branch
+`feat/c3sl-migration` of `gpu.c3l` takes each change when a step needs it.
+Phase 6 stays deferred until Shokado has physical pointers and push
+constants.
 
 Phase 2 has these steps. Each step ends with a commit. All steps are done,
 so phase 2 is done.
@@ -919,7 +938,7 @@ so phase 2 is done.
 | 10 | Read-only pointers | Deferred. A `ConstPtr{Type}` changes no behavior in Vulkan. | Confirmed |
 | 11 | Mutable module variables | They are in the language. The declaration always names one of two kinds: `tlocal` for one invocation, `@Workgroup` for one workgroup. A mutable global variable with neither is an error. A workgroup variable starts at zero unless it has `@noinit`. | Confirmed |
 | 12 | Atomics, barriers, and workgroup memory | The atomic operations of the C3 standard library, with a local pointer as the target. `&ptr[i].member` is legal and gives a local pointer into GPU memory. Two barrier functions. Subgroup operations with the GLSL names. Section 16 of the language definition has the design. | Confirmed |
-| 13 | `gpu.c3l` during development | c3sl is self-contained. The published `gpu.c3l` takes the migration (section 10) when c3sl has parity with the current `.abi` schema. Before that, a local migration branch of `gpu.c3l` is the test bench and the real application test (section 10.1). | Confirmed on 2026-12-03 |
+| 13 | `gpu.c3l` during development | c3sl is self-contained. The branch `feat/c3sl-migration` of `gpu.c3l` is the test bench and the real application test. It goes up for review when c3sl has parity: the `.abi` forms, no GLSL test shader, and the run-time compile of phase 5 (section 10.1). The published `gpu.c3l` takes the migration through that review. | Confirmed on 2026-12-03. Changed on 2026-12-04: the branch goes up for review at parity, and phase 5 is part of parity. |
 
 The confirmations of decisions 1 to 12 are from 2026-12-02.
 

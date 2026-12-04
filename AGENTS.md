@@ -25,8 +25,10 @@ shared `.c3` functions, the `std::math` subset, subgroup operations, and
 source lines (`-g`). Phase 4, the mesh and ray tracing stages, is done:
 the task and mesh stages, ray queries, and the six ray tracing stages. The
 `gpu.c3l` mesh, ray query, and ray tracing tests run from c3sl on the
-migration branch (architecture, section 10.1). Phase 5, the run-time
-compile, is next.
+migration branch (architecture, section 10.1). The work now goes to parity
+with `gpu.c3l`: the gaps of phase 4, designs for the deferred items, the
+remaining GLSL test shaders, the `.abi` retirement, and phase 5, the
+run-time compile (architecture, section 10.1). Phase 6 stays deferred.
 These documents are the source of truth:
 
 - [docs/architecture.md](docs/architecture.md): the parts of the system, the
@@ -65,10 +67,10 @@ These documents are the source of truth:
   boundary between the front end and code generation.
 - **One SPIR-V file for each entry point**, and one generated C3 binding file
   for each shader module.
-- **c3sl is self-contained.** The published `gpu.c3l` takes the migration to
-  c3sl only when c3sl has parity with its current `.abi` schema. Until then, a
-  local, unpushed branch `c3sl-migration` of `gpu.c3l` does the migration and
-  is the test bench (architecture section 10.1).
+- **c3sl is self-contained.** The branch `feat/c3sl-migration` of `gpu.c3l`
+  does the migration and is the test bench. It is not pushed before parity:
+  the `.abi` forms, no GLSL test shader, and the run-time compile of phase 5.
+  At parity it goes up for review (architecture section 10.1).
 
 ## C3 style
 
