@@ -665,6 +665,21 @@ have the sizes of `INLINE_ROOT_OFFSET_COMPUTE` and
 
 ### 10.1 The migration branch
 
+Phase 3 has these steps. Each step ends with a commit. The exit condition
+counts an item as open when the language definition marks it "planned" or
+"phase 3". An item marked "later" stays deferred.
+
+| Step | Content | State |
+|---|---|---|
+| 1 | Statements: `switch` with `nextcase` to the following case, `foreach` over a fixed array, a vector, or a slice, and `defer`. | Open |
+| 2 | Methods: `self` and `&self`, static calls, and a call on an element in GPU memory that changes it in place. | Open |
+| 3 | Generic functions. | Open |
+| 4 | Compile time: `$if`, `$assert`, `$feat(...)`, and constant initializer lists. `sprites.c3sl` needs the constant lists. | Open |
+| 5 | Shared functions in `.c3` files, with `tlocal` variables. A write to a bitstruct field. | Open |
+| 6 | The rest of the `std::math` subset, such as `select`. | Open |
+| 7 | Subgroup operations, and the subgroup groups that each entry point needs, in the binding. `particles.c3sl` needs them. | Open |
+| 8 | Source line information in the SPIR-V. | Open |
+
 `gpu.c3l` takes the migration when c3sl has parity with the current `.abi`
 schema. Parity means that each declaration form of the schema (`const`,
 `type Name : scalar`, `struct`, `root`, `push`, `push compute`,
