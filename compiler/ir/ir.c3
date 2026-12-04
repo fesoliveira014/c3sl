@@ -42,6 +42,8 @@ enum Op {
     GPU_ATOMIC,
     GLOBAL_ATOMIC,
     BARRIER,
+    DISCARD,
+    DERIVATIVE,
     SLOT_POINTER,
     ADD,
     SUB,
@@ -127,12 +129,12 @@ struct Global {
     uint constant;
 }
 
-<* A parameter. With `by_pointer`, the caller passes the memory of one of its slots of the type `type`. *>
+<* A parameter. With `by_pointer`, the caller passes the memory of one of its slots of the type `type`. The
+   inputs of an INTERFACE parameter of an entry point are in `Function.io`. *>
 struct Param {
     String name;
     TypeId type;
     ParamRole role;
-    BuiltinValue builtin;
     bool by_pointer;
 }
 
@@ -144,7 +146,8 @@ struct GpuUse {
 }
 
 <* One function. Index 0 of `insts`, `items`, and `blocks` is unused, so 0 can mean "none". `gpu_uses`
-   lists the types that the function reads or writes in GPU memory, apart from its push block. *>
+   lists the types that the function reads or writes in GPU memory, apart from its push block. `io` lists the
+   inputs and outputs of an entry point. *>
 struct Function {
     String name;
     String module_name;
@@ -153,6 +156,7 @@ struct Function {
     uint[3] local_size;
     BlockId body;
     List{GpuUse} gpu_uses;
+    List{IoVar} io;
     List{Param} params;
     List{Slot} slots;
     List{Inst} insts;
@@ -181,6 +185,7 @@ fn Module create_module(Allocator allocator, TypeTable* types) {
 fn void destroy_module(Module* program) {
     foreach (&function : program.functions) {
         function.gpu_uses.free();
+        function.io.free();
         function.params.free();
         function.slots.free();
         function.insts.free();
@@ -196,6 +201,7 @@ fn void destroy_module(Module* program) {
 fn uint Module.add_function(&self, String name, String module_name, TypeId result) {
     Function function = { .name = name, .module_name = module_name, .result = result };
     function.gpu_uses.init(self.allocator);
+    function.io.init(self.allocator);
     function.params.init(self.allocator);
     function.slots.init(self.allocator);
     function.insts.init(self.allocator);

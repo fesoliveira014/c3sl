@@ -12,16 +12,28 @@ fn void? write_module(Module* program, OutStream out) {
     }
     foreach (&function : program.functions) {
         io::fprintf(out, "fn %s::%s: %s", function.module_name, function.name, program.types.name(function.result))!;
-        if (function.stage != NONE) {
-            io::fprintf(out, " @%s @LocalSize(%d, %d, %d)", function.stage, function.local_size[0],
-                function.local_size[1], function.local_size[2])!;
+        if (function.stage != NONE) io::fprintf(out, " @%s", function.stage)!;
+        if (function.stage == COMPUTE) {
+            io::fprintf(out, " @LocalSize(%d, %d, %d)", function.local_size[0], function.local_size[1],
+                function.local_size[2])!;
         }
         io::fprintn(out, " {")!;
         foreach (index, &param : function.params) {
             io::fprintf(out, "    param %d %s: %s", index, param.name, program.types.name(param.type))!;
             if (param.role == PUSH) io::fprint(out, " @Push")!;
-            if (param.role == BUILTIN) io::fprintf(out, " @%s", param.builtin)!;
             if (param.by_pointer) io::fprint(out, " by pointer")!;
+            io::fprintn(out)!;
+        }
+        foreach (&io : function.io) {
+            io::fprintf(out, "    %s %s: %s", io.output ? "output" : "input", io.name, program.types.name(io.type))!;
+            if (!io.output) io::fprintf(out, " param %d", io.param)!;
+            if (io.member >= 0) io::fprintf(out, " member %d", io.member)!;
+            if (io.builtin != NONE) {
+                io::fprintf(out, " @%s", io.builtin)!;
+            } else {
+                io::fprintf(out, " @Location(%d)", io.location)!;
+            }
+            if (io.interpolation != 0) io::fprintf(out, " interpolation 0x%x", io.interpolation)!;
             io::fprintn(out)!;
         }
         foreach (index, &slot : function.slots) {
@@ -172,6 +184,8 @@ fn void? write_inst(Module* program, Function* function, ValueId id, OutStream o
             io::fprintf(out, " %s global %d", AtomicKind::from_ordinal(inst.b), inst.a)!;
         case BARRIER:
             io::fprintf(out, " %s 0x%x", inst.a == 1 ? "workgroup" : "memory", inst.b)!;
+        case DERIVATIVE:
+            io::fprintf(out, " %s %%%d", inst.b == 0 ? "ddx" : inst.b == 1 ? "ddy" : "fwidth", inst.a)!;
         case GPU_LOAD:
             io::fprintf(out, " %%%d align %d", inst.a, inst.b)!;
         case GPU_STORE:

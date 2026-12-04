@@ -1,0 +1,41 @@
+module shader_test::quad_pass;
+import c3sl, shader_test::quad;
+
+struct Varyings {
+    float[<4>] position @Position;
+    float[<2>] uv       @Location(0);
+    uint       corner   @Location(1) @Flat;
+}
+
+struct GBuffer {
+    float[<4>] albedo @Location(0);
+    float[<4>] normal @Location(1);
+    float      depth  @FragDepth;
+}
+
+fn Varyings vertex(QuadPush push @Push, uint vertex_index @VertexIndex) @Vertex {
+    float[<4>] corner = push.vertex_root.load().corners[vertex_index];
+    return { .position = { corner.x, corner.y, 0.0f, 1.0f }, .uv = corner.zw, .corner = vertex_index };
+}
+
+fn float[<4>] position_only(QuadPush push @Push, uint vertex_index @VertexIndex) @Vertex {
+    float[<4>] corner = push.vertex_root.load().corners[vertex_index];
+    return { corner.x, corner.y, 0.0f, 1.0f };
+}
+
+fn float edge(float value) => c3sl::fwidth(value);
+
+fn float[<4>] fragment_forward(QuadPush push @Push, Varyings input) @Fragment {
+    if (input.uv.x < 0.0f) c3sl::discard();
+    float[<4>] tint = push.fragment_root.load().tint;
+    return tint * edge(input.uv.x) + (float)input.corner;
+}
+
+fn GBuffer fragment_gbuffer(QuadPush push @Push, Varyings input, bool front @FrontFacing) @Fragment {
+    float side = front ? 1.0f : -1.0f;
+    return {
+        .albedo = push.fragment_root.load().tint,
+        .normal = { 0.0f, 0.0f, side, 0.0f },
+        .depth  = input.position.z,
+    };
+}

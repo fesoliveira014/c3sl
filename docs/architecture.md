@@ -304,6 +304,11 @@ decisions, so the SPIR-V writer does not see them:
 - A local pointer is resolved to its target. A function with a pointer
   parameter has one copy for each form of target (see "Module variables and
   local pointers").
+- An entry point lists its inputs and outputs in `Function.io`, one item for
+  each built-in or `@Location` value, with the parameter and the member that
+  it belongs to. `INPUT` reads a parameter, and `return` in an entry point
+  writes the outputs. `c3sl::discard()` is `DISCARD`, and `ddx`, `ddy`, and
+  `fwidth` are `DERIVATIVE`.
 
 `c3slc --dump-ir` writes the IR of each function.
 
@@ -376,8 +381,8 @@ stage is a new row plus its built-in functions.
 
 | Attribute | SPIR-V execution model | Needs |
 |---|---|---|
-| `@Vertex` | `Vertex` | |
-| `@Fragment` | `Fragment` | |
+| `@Vertex` | `Vertex` | `ClipDistance` or `DrawParameters` capability for those built-in values |
+| `@Fragment` | `Fragment` | `SampleRateShading` or `Geometry` capability for some built-in values (language, section 8.2) |
 | `@Compute` | `GLCompute` | |
 | `@Task`, `@Mesh` | `TaskEXT`, `MeshEXT` | `SPV_EXT_mesh_shader` |
 | `@RayGeneration`, `@Miss`, `@ClosestHit`, `@AnyHit`, `@Intersection`, `@Callable` | the six `...KHR` models | `SPV_KHR_ray_tracing` |
@@ -739,6 +744,8 @@ when it has code.
   exist for code generation, `memory_bodies.txt` the cases for module
   variables, atomic operations, and barriers, `pointer_bodies.txt` the
   cases for local pointers, and `layout_bodies.txt` the cases for `@Std430`.
+  The cases are compute bodies, so a vertex or fragment feature has its test
+  shader in `test/shaders`, such as `quad.c3sl`.
 - **Shared memory.** A test shader with a workgroup variable, an atomic
   operation, and a barrier runs with more than one workgroup. The result must
   match the result that the host computes.
@@ -757,6 +764,16 @@ when it has code.
 The published `gpu.c3l` takes the migration (section 10) when c3sl has
 parity with the current `.abi` schema. Before that, a local branch of
 `gpu.c3l` takes each change when a phase needs it (section 10.1).
+
+Phase 2 has these steps. Each step ends with a commit.
+
+| Step | Content | State |
+|---|---|---|
+| 1 | Vertex and fragment entry points: built-in values, `@Location` values, interface structs, interpolation, `discard()`, the derivatives, several entry points in one file. | Done |
+| 2 | Resources: `@Binding` variables, the texture and sampler types and their methods, resource arrays with non-uniform indexing. | |
+| 3 | The matrix types and the `std::math` subset that the test shaders use. | |
+| 4 | The `gpu::shader` module on the migration branch: the graphics push header and the heap helpers. | |
+| 5 | The `gpu.c3l` graphics test shaders in c3sl on the migration branch, run on the GPU. | |
 
 ## 14. Decisions
 

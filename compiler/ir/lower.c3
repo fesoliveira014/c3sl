@@ -133,6 +133,7 @@ fn void Lowerer.lower_function(&self, uint function, uint target, uint forms_sta
     Function* ir = self.current();
     ir.stage = self.info.stage;
     ir.local_size = self.info.local_size;
+    foreach (io : self.checker.io_vars.array_view()[self.info.io_start:self.info.io_count]) ir.io.push(io);
     self.block = ir.body;
     self.terminated = false;
     self.pointers.clear();
@@ -156,7 +157,6 @@ fn void Lowerer.lower_function(&self, uint function, uint target, uint forms_sta
             .name    = param.name,
             .type    = param.type,
             .role    = param.role,
-            .builtin = param.builtin,
         });
         if (param.name.len == 0) continue;
         Op op = self.info.stage == NONE ? Op.PARAM : Op.INPUT;
@@ -609,6 +609,12 @@ fn ValueId Lowerer.lower_call(&self, ExprId id, Expr expr, ExprFacts facts) {
         case BARRIER:
             self.emit({ .op = BARRIER, .type = check::VOID_TYPE, .a = facts.function, .b = facts.index });
             return NO_VALUE;
+        case DISCARD:
+            self.emit({ .op = DISCARD, .type = check::VOID_TYPE });
+            return NO_VALUE;
+        case DERIVATIVE:
+            ValueId value = self.lower_expr(self.checker.arg_value(self.file, (ExprId)args[0]));
+            return self.emit({ .op = DERIVATIVE, .type = facts.type, .a = (uint)value, .b = facts.index });
         default:
             unreachable("the checker accepted a call that the lowering does not know");
     }

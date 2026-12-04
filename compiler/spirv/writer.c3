@@ -52,7 +52,8 @@ struct Writer {
     List{uint} function_type_params;
     List{uint} interface_variables;
     List{uint} function_ids;
-    List{uint} builtin_inputs;
+    List{uint} io_variables;
+    uint entry;
     uint push_variable;
     List{uint} global_variables;
     List{PushMember} push_members;
@@ -76,6 +77,8 @@ fn uint[] write_entry_point(ir::Module* program, uint entry) {
     List{uint} order;
     order.tinit();
     writer.collect_calls(entry, &order);
+    writer.entry = entry;
+    writer.declare_io(program.functions.get_ref((sz)entry));
     foreach (index : order) writer.function_ids.set(index, writer.new_id());
     foreach (index : order) writer.write_function(index, index == entry);
     return writer.assemble(entry);
@@ -95,7 +98,7 @@ fn void Writer.init_lists(&self) {
     self.function_type_params.tinit();
     self.interface_variables.tinit();
     self.function_ids.tinit();
-    self.builtin_inputs.tinit();
+    self.io_variables.tinit();
     self.push_members.tinit();
     self.values.tinit();
     self.slot_variables.tinit();
@@ -104,7 +107,6 @@ fn void Writer.init_lists(&self) {
     self.param_ids.tinit();
     self.loops.tinit();
     foreach (f : self.program.functions) self.function_ids.push(0);
-    for (uint i = 0; i < 8; i++) self.builtin_inputs.push(0);
 }
 
 <* Add `function` and every function that it calls, directly or not, to `order`, each one time. *>
@@ -530,7 +532,10 @@ fn void Writer.write_block(&self, BlockId block) {
             case CONTINUE:
                 self.branch(self.loops[^1].next);
             case RETURN:
-                if (item.value != ir::NO_VALUE) {
+                if (self.function == self.program.functions.get_ref((sz)self.entry)) {
+                    if (item.value != ir::NO_VALUE) self.write_outputs(self.value(item.value));
+                    emit(&self.code, OP_RETURN, {});
+                } else if (item.value != ir::NO_VALUE) {
                     emit(&self.code, OP_RETURN_VALUE, { self.value(item.value) });
                 } else {
                     emit(&self.code, OP_RETURN, {});
@@ -593,6 +598,12 @@ fn void Writer.write_inst(&self, ValueId id) {
             );
         case SLOT_POINTER:
             result = self.slot_variables[(sz)inst.a];
+        case DISCARD:
+            emit(&self.code, OP_TERMINATE_INVOCATION, {});
+            self.label(self.new_id());
+        case DERIVATIVE:
+            ushort op = inst.b == 0 ? OP_DPDX : inst.b == 1 ? OP_DPDY : OP_FWIDTH;
+            result = self.op(op, self.type_id(inst.type), { self.value((ValueId)inst.a) });
         case BARRIER:
             uint semantics = self.uint_constant(inst.b | MEMORY_SEMANTICS_ACQUIRE_RELEASE);
             if (inst.a == 1) {
@@ -939,37 +950,106 @@ fn uint Writer.convert(&self, uint value, TypeId from, TypeId to) {
 
 // --- Entry point inputs ---
 
-fn uint builtin_decoration(BuiltinValue value) {
+<* The SPIR-V built-in of a value. A fragment input `@Position` is the fragment coordinate. *>
+fn uint builtin_decoration(BuiltinValue value, Stage stage) {
     switch (value) {
         case GLOBAL_INVOCATION_ID: return BUILT_IN_GLOBAL_INVOCATION_ID;
         case LOCAL_INVOCATION_ID: return BUILT_IN_LOCAL_INVOCATION_ID;
         case LOCAL_INVOCATION_INDEX: return BUILT_IN_LOCAL_INVOCATION_INDEX;
         case WORK_GROUP_ID: return BUILT_IN_WORKGROUP_ID;
         case NUM_WORK_GROUPS: return BUILT_IN_NUM_WORKGROUPS;
-        default: unreachable("not a built-in value");
+        case POSITION: return stage == FRAGMENT ? BUILT_IN_FRAG_COORD : BUILT_IN_POSITION;
+        case POINT_SIZE: return BUILT_IN_POINT_SIZE;
+        case CLIP_DISTANCE: return BUILT_IN_CLIP_DISTANCE;
+        case VERTEX_INDEX: return BUILT_IN_VERTEX_INDEX;
+        case INSTANCE_INDEX: return BUILT_IN_INSTANCE_INDEX;
+        case DRAW_INDEX: return BUILT_IN_DRAW_INDEX;
+        case FRONT_FACING: return BUILT_IN_FRONT_FACING;
+        case SAMPLE_INDEX: return BUILT_IN_SAMPLE_ID;
+        case PRIMITIVE_ID: return BUILT_IN_PRIMITIVE_ID;
+        case FRAG_DEPTH: return BUILT_IN_FRAG_DEPTH;
+        case SAMPLE_MASK: return BUILT_IN_SAMPLE_MASK;
+        case NONE: unreachable("not a built-in value");
     }
 }
 
-<* The value of parameter `index` of the entry point: a built-in value, or the push block. *>
+<* The capability that a built-in value needs, or 0. *>
+fn uint builtin_capability(BuiltinValue value, Stage stage) {
+    switch (value) {
+        case CLIP_DISTANCE: return CAPABILITY_CLIP_DISTANCE;
+        case DRAW_INDEX: return CAPABILITY_DRAW_PARAMETERS;
+        case SAMPLE_INDEX: return CAPABILITY_SAMPLE_RATE_SHADING;
+        case PRIMITIVE_ID: return stage == FRAGMENT ? CAPABILITY_GEOMETRY : 0;
+        default: return 0;
+    }
+}
+
+<* Declare one Input or Output variable for each interface value of the entry point `f`. In a fragment
+   shader, an integer input is `Flat`; the checker makes sure that a user input says so. *>
+fn void Writer.declare_io(&self, ir::Function* f) {
+    foreach (&io : f.io) {
+        uint storage = io.output ? STORAGE_CLASS_OUTPUT : STORAGE_CLASS_INPUT;
+        uint variable = self.new_id();
+        uint pointer = self.pointer_id(storage, self.type_id(io.type));
+        emit(&self.globals, OP_VARIABLE, { pointer, variable, storage });
+        self.name(variable, io.name);
+        self.interface_variables.push(variable);
+        self.io_variables.push(variable);
+        if (io.builtin != NONE) {
+            uint builtin = builtin_decoration(io.builtin, f.stage);
+            emit(&self.decorations, OP_DECORATE, { variable, DECORATION_BUILT_IN, builtin });
+            uint capability = builtin_capability(io.builtin, f.stage);
+            if (capability != 0) self.add_capability(capability);
+        } else {
+            emit(&self.decorations, OP_DECORATE, { variable, DECORATION_LOCATION, io.location });
+        }
+        bool integer = self.types.kind(self.types.scalar_of(self.types.flat(io.type))) == INTEGER;
+        bool flat = (io.interpolation & check::INTERPOLATION_FLAT) != 0;
+        if (f.stage == FRAGMENT && !io.output && integer) flat = true;
+        if (flat) emit(&self.decorations, OP_DECORATE, { variable, DECORATION_FLAT });
+        if (io.interpolation & check::INTERPOLATION_NO_PERSPECTIVE) {
+            emit(&self.decorations, OP_DECORATE, { variable, DECORATION_NO_PERSPECTIVE });
+        }
+        if (io.interpolation & check::INTERPOLATION_CENTROID) {
+            emit(&self.decorations, OP_DECORATE, { variable, DECORATION_CENTROID });
+        }
+        if (io.interpolation & check::INTERPOLATION_SAMPLE) {
+            emit(&self.decorations, OP_DECORATE, { variable, DECORATION_SAMPLE });
+            self.add_capability(CAPABILITY_SAMPLE_RATE_SHADING);
+        }
+    }
+}
+
+<* The value of parameter `index` of the entry point: the push block, or its interface inputs. A struct
+   parameter with an input for each member is built from them. *>
 fn uint Writer.input(&self, uint index) {
     ir::Param param = self.function.params[(sz)index];
-    if (param.role == BUILTIN) {
-        uint variable = self.builtin_inputs[(sz)param.builtin.ordinal];
-        uint type = self.type_id(param.type);
-        if (variable == 0) {
-            variable = self.new_id();
-            uint pointer = self.pointer_id(STORAGE_CLASS_INPUT, type);
-            emit(&self.globals, OP_VARIABLE, { pointer, variable, STORAGE_CLASS_INPUT });
-            emit(&self.decorations, OP_DECORATE, { variable, DECORATION_BUILT_IN, builtin_decoration(param.builtin) });
-            self.name(variable, param.name);
-            self.interface_variables.push(variable);
-            self.builtin_inputs.set((sz)param.builtin.ordinal, variable);
+    if (param.role == INTERFACE) {
+        List{uint} parts;
+        parts.tinit();
+        foreach (i, &io : self.function.io) {
+            if (io.output || io.param != index) continue;
+            uint value = self.op(OP_LOAD, self.type_id(io.type), { self.io_variables[i] });
+            if (io.member < 0) return value;
+            parts.push(value);
         }
-        return self.op(OP_LOAD, type, { variable });
+        return self.op(OP_COMPOSITE_CONSTRUCT, self.type_id(param.type), parts.array_view());
     }
     if (self.push_variable == 0) self.declare_push_block(param.type, param.name);
     uint leaf = 0;
     return self.push_value(param.type, &leaf);
+}
+
+<* Store the result `value` of the entry point in its outputs. *>
+fn void Writer.write_outputs(&self, uint value) {
+    foreach (i, &io : self.function.io) {
+        if (!io.output) continue;
+        uint part = value;
+        if (io.member >= 0) {
+            part = self.op(OP_COMPOSITE_EXTRACT, self.type_id(io.type), { value, (uint)io.member });
+        }
+        emit(&self.code, OP_STORE, { self.io_variables[i], part });
+    }
 }
 
 <* Collect the leaf members of a push struct, in order: a member that is a struct is replaced by its members
@@ -1038,15 +1118,26 @@ fn uint[] Writer.assemble(&self, uint entry) {
     foreach (capability : self.capabilities) emit(&words, OP_CAPABILITY, { capability });
     emit(&words, OP_MEMORY_MODEL, { ADDRESSING_MODEL_PHYSICAL_STORAGE_BUFFER64, MEMORY_MODEL_GLSL450 });
     uint id = self.function_ids[(sz)entry];
+    uint model = EXECUTION_MODEL_GL_COMPUTE;
+    if (f.stage == VERTEX) model = EXECUTION_MODEL_VERTEX;
+    if (f.stage == FRAGMENT) model = EXECUTION_MODEL_FRAGMENT;
     emit_with_string(
         section: &words,
         op:      OP_ENTRY_POINT,
-        before:  { EXECUTION_MODEL_GL_COMPUTE, id },
+        before:  { model, id },
         text:    f.name,
         after:   self.interface_variables.array_view(),
     );
-    uint[3] size = f.local_size;
-    emit(&words, OP_EXECUTION_MODE, { id, EXECUTION_MODE_LOCAL_SIZE, size[0], size[1], size[2] });
+    if (f.stage == COMPUTE) {
+        uint[3] size = f.local_size;
+        emit(&words, OP_EXECUTION_MODE, { id, EXECUTION_MODE_LOCAL_SIZE, size[0], size[1], size[2] });
+    }
+    if (f.stage == FRAGMENT) {
+        emit(&words, OP_EXECUTION_MODE, { id, EXECUTION_MODE_ORIGIN_UPPER_LEFT });
+        foreach (&io : f.io) {
+            if (io.builtin == FRAG_DEPTH) emit(&words, OP_EXECUTION_MODE, { id, EXECUTION_MODE_DEPTH_REPLACING });
+        }
+    }
     foreach (word : self.names) words.push(word);
     foreach (word : self.decorations) words.push(word);
     foreach (word : self.globals) words.push(word);

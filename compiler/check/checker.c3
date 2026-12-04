@@ -86,6 +86,7 @@ struct Checker {
     List{ParamInfo} params;
     List{LocalInfo} locals;
     List{GlobalInfo} globals;
+    List{IoVar} io_vars;
     List{FunctionInfo} functions;
     List{uint} calls;
     List{String} owned;
@@ -118,6 +119,7 @@ fn void init_checker(
     checker.params.init(allocator);
     checker.locals.init(allocator);
     checker.globals.init(allocator);
+    checker.io_vars.init(allocator);
     checker.functions.init(allocator);
     checker.calls.init(allocator);
     checker.owned.init(allocator);
@@ -151,6 +153,7 @@ fn void destroy_checker(Checker* checker) {
     checker.params.free();
     checker.locals.free();
     checker.globals.free();
+    checker.io_vars.free();
     checker.functions.free();
     checker.calls.free();
     foreach (&text : checker.owned) text.free(checker.allocator);

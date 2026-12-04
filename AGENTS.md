@@ -17,7 +17,8 @@ operations, and barriers. `c3slc` writes the SPIR-V files and the generated
 C3 binding, and it checks the `std430` layout profile and the `@Std430`
 attribute. Phase 1 is done: the `gpu.c3l` getting-started example and a
 workgroup histogram run from c3sl on the migration branch (architecture,
-section 10.1). The next phase is the graphics stages.
+section 10.1). Phase 2, the graphics stages, is in progress. Vertex and
+fragment entry points exist; the steps are in architecture section 13.
 These documents are the source of truth:
 
 - [docs/architecture.md](docs/architecture.md): the parts of the system, the

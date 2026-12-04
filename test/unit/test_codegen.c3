@@ -14,15 +14,15 @@ fn String lower_text(String text) {
     return dump.str_view();
 }
 
-<* Check `text` after CHECK_PREFIX, lower it, and return the SPIR-V of its entry point `compute`, in the
+<* Check `text` after CHECK_PREFIX, lower it, and return the SPIR-V of its entry point `entry`, in the
    temporary allocator. *>
-fn uint[] spirv_text(String text) {
+fn uint[] spirv_text(String text, String entry = "compute") {
     Compilation compilation = check_text(string::tformat("%s%s", CHECK_PREFIX, text));
     defer c3slc::destroy_compilation(&compilation);
     assert_no_check_errors(&compilation);
     c3slc::lower_modules(&compilation);
     foreach (index, &function : compilation.program.functions) {
-        if (function.stage == COMPUTE) return spirv::write_entry_point(&compilation.program, (uint)index);
+        if (function.name == entry) return spirv::write_entry_point(&compilation.program, (uint)index);
     }
     unreachable("no entry point");
 }
@@ -161,4 +161,33 @@ fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compu
     }
     assert(copies == 4, "%d copies of 'bump', not 4:\n%s", copies, dump);
     assert(dump.contains("p: uint[4] by pointer") && dump.contains("p: ulong"), "%s", dump);
+}
+
+fn void test_graphics_interface() @test {
+    const String TEXT = `
+struct Varyings {
+    float[<4>] position @Position;
+    float[<2>] uv       @Location(0);
+    uint       corner   @Location(1) @Flat;
+}
+fn Varyings vertex(uint index @VertexIndex) @Vertex {
+    return { .position = { 0.0f, 0.0f, 0.0f, 1.0f }, .uv = { 0.5f, 0.5f }, .corner = index };
+}
+fn float[<4>] fragment(Varyings input, uint sample @SampleIndex) @Fragment {
+    if (input.uv.x < 0.0f) c3sl::discard();
+    return { c3sl::fwidth(input.uv.x), (float)sample, (float)input.corner, input.position.w };
+}`;
+    String ir = lower_text(TEXT);
+    assert(ir.contains("output position: float[<4>] member 0 @POSITION"), "%s", ir);
+    assert(ir.contains("input corner: uint param 0 member 2 @Location(1) interpolation 0x1"), "%s", ir);
+    assert(ir.contains("output result: float[<4>] @Location(0)"), "%s", ir);
+    uint[] vertex = spirv_text(TEXT, "vertex");
+    assert(find_instruction(vertex, spirv::OP_ENTRY_POINT)[0] == spirv::EXECUTION_MODEL_VERTEX);
+    assert(count_instructions(vertex, spirv::OP_EXECUTION_MODE) == 0);
+    uint[] fragment = spirv_text(TEXT, "fragment");
+    assert(find_instruction(fragment, spirv::OP_ENTRY_POINT)[0] == spirv::EXECUTION_MODEL_FRAGMENT);
+    assert(find_instruction(fragment, spirv::OP_EXECUTION_MODE)[1] == spirv::EXECUTION_MODE_ORIGIN_UPPER_LEFT);
+    assert(count_instructions(fragment, spirv::OP_TERMINATE_INVOCATION) == 1);
+    assert(count_instructions(fragment, spirv::OP_FWIDTH) == 1);
+    assert(count_instructions(fragment, spirv::OP_COMPOSITE_CONSTRUCT) >= 1);
 }

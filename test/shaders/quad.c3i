@@ -1,0 +1,12 @@
+module shader_test::quad;
+import c3sl;
+
+struct QuadRoot {
+    GpuPtr{float[<4>]} corners;
+    float[<4>] tint;
+}
+
+struct QuadPush {
+    GpuPtr{QuadRoot} vertex_root;
+    GpuPtr{QuadRoot} fragment_root;
+}

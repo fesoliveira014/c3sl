@@ -12,10 +12,11 @@ enum Stage {
     RAY_TRACING,
 }
 
+<* The role of a parameter of an entry point: the push block, or an interface value (`Checker.io_vars`). *>
 enum ParamRole {
     NONE,
     PUSH,
-    BUILTIN,
+    INTERFACE,
 }
 
 enum BuiltinValue {
@@ -25,6 +26,17 @@ enum BuiltinValue {
     LOCAL_INVOCATION_INDEX,
     WORK_GROUP_ID,
     NUM_WORK_GROUPS,
+    POSITION,
+    POINT_SIZE,
+    CLIP_DISTANCE,
+    VERTEX_INDEX,
+    INSTANCE_INDEX,
+    DRAW_INDEX,
+    FRONT_FACING,
+    SAMPLE_INDEX,
+    PRIMITIVE_ID,
+    FRAG_DEPTH,
+    SAMPLE_MASK,
 }
 
 struct ParamInfo {
@@ -66,6 +78,9 @@ struct FunctionInfo {
     bool checked;
     uint calls_start;
     uint calls_count;
+    uint io_start;
+    uint io_count;
+    String fragment_use;
 }
 
 struct ScopeEntry {
@@ -159,7 +174,6 @@ fn void Checker.read_stage(&self, uint function) {
             info.stage = COMPUTE;
         case stage == "vertex" || stage == "fragment":
             info.stage = stage == "vertex" ? Stage.VERTEX : Stage.FRAGMENT;
-            self.error(span, "the %s stage is planned for phase 2", stage);
         case stage == "task" || stage == "mesh":
             info.stage = stage == "task" ? Stage.TASK : Stage.MESH;
             self.error(span, "the %s stage is planned for phase 4", stage);
@@ -188,6 +202,7 @@ fn void Checker.check_program(&self) {
         }
     }
     self.check_recursion();
+    self.check_stage_uses();
 }
 
 fn void Checker.check_declaration(&self, uint symbol) {
@@ -217,7 +232,8 @@ fn void Checker.check_declaration(&self, uint symbol) {
             }
             uint function = self.function_of(symbol, POISON_TYPE);
             if (decl.flags.has_body) self.check_body(function);
-            if (self.functions[function].stage == COMPUTE) self.check_entry_point(function);
+            Stage stage = self.functions[function].stage;
+            if (stage == COMPUTE || stage == VERTEX || stage == FRAGMENT) self.check_entry_point(function);
         case GLOBAL:
             self.symbol_global(symbol);
         case UNION:
@@ -230,91 +246,6 @@ fn void Checker.check_declaration(&self, uint symbol) {
 }
 
 // --- Entry points ---
-
-fn BuiltinValue builtin_named(String name) {
-    switch {
-        case name == "global_invocation_id": return GLOBAL_INVOCATION_ID;
-        case name == "local_invocation_id": return LOCAL_INVOCATION_ID;
-        case name == "local_invocation_index": return LOCAL_INVOCATION_INDEX;
-        case name == "work_group_id": return WORK_GROUP_ID;
-        case name == "num_work_groups": return NUM_WORK_GROUPS;
-        default: return NONE;
-    }
-}
-
-fn TypeId Checker.builtin_type_of(&self, BuiltinValue value) {
-    return value == LOCAL_INVOCATION_INDEX ? UINT_TYPE : self.types.vector(UINT_TYPE, 3);
-}
-
-<* Check a compute entry point: its local size, its result, and the role of each parameter
-   (language, sections 8.1 and 8.3). *>
-fn void Checker.check_entry_point(&self, uint function) {
-    FunctionInfo info = self.functions[function];
-    SyntaxTree* tree = self.tree(info.decl.file);
-    SourceSpan name_span = tree.span(tree.decl(info.decl.decl).name);
-    Tag* local_size = self.find_tag(info.attributes, "c3sl.local_size");
-    if (!local_size) {
-        self.error(name_span, "a compute entry point needs '@LocalSize(x, y, z)'");
-    } else {
-        for (uint axis = 0; axis < 3; axis++) {
-            ConstValue value = self.list_element(local_size.value, axis);
-            if (value.kind != INT || value.integer < 1 || value.integer > uint::max) {
-                self.error(local_size.span, "each size of '@LocalSize' must be an integer of 1 or more");
-                break;
-            }
-            self.functions.get_ref(function).local_size[axis] = (uint)value.integer;
-        }
-    }
-    if (info.result != VOID_TYPE && info.result != POISON_TYPE) {
-        self.error(name_span, "a compute entry point returns 'void'");
-    }
-    bool has_push = false;
-    for (uint i = 0; i < info.params_count; i++) {
-        ParamInfo* param = self.params.get_ref((sz)(info.params_start + i));
-        if (param.type == POISON_TYPE) continue;
-        Tag* push = self.find_tag(param.attributes, "c3sl.push");
-        Tag* builtin = self.find_tag(param.attributes, "c3sl.builtin");
-        if (push && builtin) {
-            self.error(param.span, "the parameter '%s' cannot be the push block and a built-in value", param.name);
-            continue;
-        }
-        if (push) {
-            if (has_push) self.error(param.span, "an entry point has at most one '@Push' parameter");
-            has_push = true;
-            param = self.params.get_ref((sz)(info.params_start + i));
-            param.role = PUSH;
-            if (self.types.kind(param.type) != STRUCT) {
-                self.error(param.span, "the push block must be a struct, not '%s'", self.types.name(param.type));
-                continue;
-            }
-            self.check_gpu_type(param.type, param.span);
-            continue;
-        }
-        if (builtin) {
-            BuiltinValue value = builtin_named(builtin.value.text);
-            param = self.params.get_ref((sz)(info.params_start + i));
-            if (value == NONE) {
-                self.error(
-                    param.span, "the built-in value '%s' is not available in a compute entry point",
-                    builtin.value.text);
-                continue;
-            }
-            TypeId expected = self.builtin_type_of(value);
-            param = self.params.get_ref((sz)(info.params_start + i));
-            param.role = BUILTIN;
-            param.builtin = value;
-            if (param.type != expected) {
-                self.error(
-                    param.span, "the built-in value '%s' has the type '%s', not '%s'", builtin.value.text,
-                    self.types.name(expected), self.types.name(param.type));
-            }
-            continue;
-        }
-        self.error(
-            param.span,
-            "a parameter of an entry point needs an interface attribute, such as '@Push' or '@GlobalInvocationId'");
-    }
-}
 
 // --- Bodies ---
 

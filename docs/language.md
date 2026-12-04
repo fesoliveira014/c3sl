@@ -691,6 +691,34 @@ C3 requires that the name of a user attribute starts with an uppercase letter.
   type matches the built-in value.
 - An entry point cannot be called from shader code.
 
+`c3slc` applies these rules to the inputs and outputs:
+
+- A struct without an interface attribute gives one input or output for
+  each member. Each member needs an interface attribute, and a member cannot
+  be a struct.
+- A `@Location` value is a 32-bit `int`, `uint`, or `float`, or a vector of
+  one. Each location is used one time for the inputs and one time for the
+  outputs of an entry point.
+- An interpolation attribute is legal on a vertex output and on a fragment
+  input only. A built-in value takes none.
+- `@LocalSize` is legal on a compute entry point only (task and mesh come in
+  phase 4).
+- An entry point that is not a fragment shader cannot reach `discard()`,
+  `ddx`, `ddy`, or `fwidth`, directly or through a function call. The error
+  is at the entry point and names the function.
+
+Each built-in value has one type:
+
+| Built-in value | Type |
+|---|---|
+| `@Position` | `float[<4>]` |
+| `@PointSize`, `@FragDepth` | `float` |
+| `@ClipDistance` | an array of `float`, such as `float[1]` |
+| `@FrontFacing` | `bool` |
+| `@SampleMask` | `uint[1]` |
+| `@GlobalInvocationId`, `@LocalInvocationId`, `@WorkGroupId`, `@NumWorkGroups` | `uint[<3>]` |
+| the other built-in values of this section | `uint` |
+
 The push constant block is written flat: the members of a nested or `inline`
 struct become direct members of the block. A `GpuPtr` member is written as an
 unsigned 64-bit integer. This is the form that the `gpu.c3l` validator needs.
@@ -726,7 +754,30 @@ generated binding has the constants `FRAGMENT_FORWARD` and `FRAGMENT_GBUFFER`,
 each with its `_SPIRV` and `_NEEDS_SCALAR_BLOCK_LAYOUT` forms. The host code
 selects one of them for each pipeline.
 
-`c3sl::discard()` ends the fragment without output.
+`c3sl::discard()` ends the fragment without output. `c3slc` writes it as
+`OpTerminateInvocation`. Vulkan 1.3 lists the feature
+`shaderTerminateInvocation` in its feature requirements (`vk.xml` of the
+Vulkan SDK 1.4.357.0), so each Vulkan 1.3 device has it. `ddx(v)`, `ddy(v)`,
+and `fwidth(v)` take a `float` or a vector of `float` and give the same type.
+They are `OpDPdx`, `OpDPdy`, and `OpFwidth`.
+
+Each input and output is its own SPIR-V `Input` or `Output` variable. A
+user value has a `Location` decoration and a built-in value a `BuiltIn`
+decoration. A struct parameter is built from its member inputs, and a
+struct result is stored member by member. `c3slc` also writes these rules.
+`spirv-val` accepts the result for Vulkan 1.3
+(`test/shaders/quad.c3sl` has the test cases):
+
+- A fragment input `@Position` is the `FragCoord` built-in. `spirv-val`
+  rejects `Position` in a fragment shader (VUID-Position-Position-04318).
+- An integer input of a fragment shader has the `Flat` decoration. The
+  checker requires `@Flat` on a user input; a built-in input such as
+  `@SampleIndex` gets it without one.
+- A fragment entry point has the execution mode `OriginUpperLeft`, and
+  `DepthReplacing` when it writes `@FragDepth`.
+- A built-in value adds its capability: `ClipDistance` for `@ClipDistance`,
+  `DrawParameters` for `@DrawIndex`, `SampleRateShading` for `@SampleIndex`
+  and `@Sample`, and `Geometry` for `@PrimitiveId` in a fragment shader.
 
 A vertex input with `@Location(n)` is a vertex attribute. `gpu.c3l` has no
 vertex input state, so a `gpu.c3l` vertex shader reads its data through the

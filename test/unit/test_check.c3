@@ -22,7 +22,7 @@ fn void test_check_doubler_entry_point() @test {
     assert(entry.params_count == 2);
     assert(checker.params[(sz)entry.params_start].role == PUSH);
     ParamInfo id = checker.params[(sz)entry.params_start + 1];
-    assert(id.role == BUILTIN && id.builtin == GLOBAL_INVOCATION_ID);
+    assert(id.role == INTERFACE && id.builtin == GLOBAL_INVOCATION_ID);
 }
 
 <* The expected values come from `c3c` 0.8.6: `Type::size`, `Type::alignment`, and `$reflect(Type.member).offset`. *>
@@ -131,9 +131,6 @@ fn void test_entry_point_errors() @test {
         "fn void compute(DoublerPush push @Push) @Compute @LocalSize(0, 1, 1) {}",
         "must be an integer of 1 or more", "@LocalSize");
     expect_check_error(
-        "fn float[<4>] vertex(uint index @VertexIndex) @Vertex { return {}; }",
-        "planned for phase 2", "@Vertex {");
-    expect_check_error(
         "struct BadPush { uint count; bool flag; }\n"
         "fn void compute(BadPush push @Push) @Compute @LocalSize(64, 1, 1) {}",
         "the member 'flag' has the type 'bool'", "push @Push");
@@ -197,4 +194,39 @@ fn void test_pointer_errors() @test {
     expect_check_error(
         "fn void bump(uint* p, uint by = 1) { *p += by; }\n" +++ ENTRY +++ "    uint x;\n    bump(by: 2, p: &x);\n}",
         "in the order of the parameters", "p: &x");
+}
+
+fn void test_graphics_entry_errors() @test {
+    expect_check_error(
+        "fn float[<4>] vertex(uint index @FrontFacing) @Vertex { return {}; }",
+        "a vertex entry point cannot read the built-in value 'front_facing'", "index @");
+    expect_check_error(
+        "fn float[<4>] vertex(float index @VertexIndex) @Vertex { return {}; }",
+        "'vertex_index' has the type 'uint', not 'float'", "index @");
+    expect_check_error(
+        "fn float[<4>] fragment(uint id @Location(0)) @Fragment { return {}; }",
+        "an integer input of a fragment shader must be '@Flat'", "id @");
+    expect_check_error(
+        "fn float[<4>] fragment(float a @Location(0), float b @Location(0)) @Fragment { return {}; }",
+        "location 0 already has an input", "b @");
+    expect_check_error(
+        "fn float[<4>] fragment(double a @Location(0)) @Fragment { return {}; }",
+        "a 32-bit 'int', 'uint', or 'float'", "a @");
+    expect_check_error(
+        "fn float[<4>] vertex(float a @Location(0) @Flat) @Vertex { return {}; }",
+        "interpolation applies only to a vertex output or a fragment input", "a @");
+    expect_check_error(
+        "fn float[<4>] vertex(DoublerPush push @Push) @Vertex @LocalSize(1, 1, 1) { return {}; }",
+        "'@LocalSize' is only for compute", "@LocalSize");
+    expect_check_error(
+        "struct Out { float[<4>] color; }\n"
+        "fn Out fragment() @Fragment { return {}; }",
+        "'color' needs an interface attribute", "color;");
+    expect_check_error(
+        "fn float edge(float v) => c3sl::ddx(v);\n"
+        "fn float[<4>] vertex() @Vertex { return { edge(1.0f), 0, 0, 1 }; }",
+        "a vertex entry point reaches 'ddx'", "vertex(");
+    expect_check_error(
+        "fn void compute(DoublerPush push @Push) @Compute @LocalSize(1, 1, 1) { c3sl::discard(); }",
+        "reaches 'discard'", "compute(");
 }

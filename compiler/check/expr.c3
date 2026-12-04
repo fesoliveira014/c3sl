@@ -21,14 +21,16 @@ enum Operation {
     GPU_OFFSET,
     ATOMIC,
     BARRIER,
+    DISCARD,
+    DERIVATIVE,
 }
 
 <* What the checker knows about one expression. `type` is the type of the expression; `target` is the type
    after an implicit conversion, and equals `type` when there is none. `constant` is an index + 1 into
    `Checker.constants`, or 0. `index` is the local of a LOCAL, the symbol of a CONSTANT, the module variable
    of a GLOBAL, the member of a MEMBER or a DESIGNATOR, the parameter of a NAMED_ARG, the components of a
-   SWIZZLE (two bits each, from bit 4; the count in bits 0 to 3), the AtomicKind of an ATOMIC call, and the
-   memory bits of a BARRIER call. `function` is the called function of a CALL, and 1 for a BARRIER call of
+   SWIZZLE (two bits each, from bit 4; the count in bits 0 to 3), the AtomicKind of an ATOMIC call, the
+   memory bits of a BARRIER call, and 0, 1, or 2 for `ddx`, `ddy`, or `fwidth` in a DERIVATIVE call. `function` is the called function of a CALL, and 1 for a BARRIER call of
    `workgroup_barrier`. *>
 struct ExprFacts {
     TypeId type;
@@ -1549,6 +1551,9 @@ fn TypeId Checker.check_call(&self, Context context, ExprId id, Expr expr) {
                         span:    span,
                     );
                 }
+                if (name == "ddx" || name == "ddy" || name == "fwidth") {
+                    return self.check_derivative(context, id, name, args, span);
+                }
                 self.error(span, "the built-in '%s' is not supported yet", name);
                 return POISON_TYPE;
             }
@@ -1574,6 +1579,15 @@ fn TypeId Checker.check_call(&self, Context context, ExprId id, Expr expr) {
                     args:     args,
                     span:     span,
                 );
+            }
+            if (info.is_builtin && name == "discard") {
+                if (args.len != 0) {
+                    self.error(span, "'discard' takes no arguments");
+                    return POISON_TYPE;
+                }
+                self.facts(context.file, id).operation = DISCARD;
+                self.note_fragment_use("discard");
+                return VOID_TYPE;
             }
             if (info.is_builtin) {
                 self.error(span, "the built-in '%s' is not supported yet", name);
