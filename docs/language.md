@@ -643,6 +643,11 @@ one for the offset of each member. The lines go in the generated binding file
 (see the architecture, section 8). If `c3slc` and `c3c` ever compute different
 layouts, the host program does not compile.
 
+Only a type that the host can see gets these lines: a type from a `.c3i` or
+`.c3` file. The host never compiles a `.c3sl` file, so a type declared there
+has no host check. A type that the host passes to a shader, such as a push
+header, belongs in a shared file.
+
 ## 6. What a shader can use from a shared file
 
 | Declaration in the `.c3i` file | Use in a shader |
@@ -1290,15 +1295,6 @@ Image3d{float}[]        storage_3d_heap             @Binding(0, 4);
 AccelerationStructure[] acceleration_structure_heap @Binding(0, 5);
 TextureCube{float}[]    texture_cube_heap           @Binding(0, 6);
 Texture2d{uint}[]       utexture_heap               @Binding(0, 0);   // integer view of binding 0
-
-struct ComputePush <Root> {
-    GpuPtr{Root} root;
-}
-
-struct GraphicsPush <VertexRoot, FragmentRoot> {
-    GpuPtr{VertexRoot}   vertex_root;
-    GpuPtr{FragmentRoot} fragment_root;
-}
 
 fn float[<4>] sample_2d(TextureIndex texture, SamplerIndex sampler, float[<2>] uv)
 {
