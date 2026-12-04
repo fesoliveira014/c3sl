@@ -787,7 +787,14 @@ selects one of them for each pipeline.
 `c3sl::discard()` ends the fragment without output. `c3slc` writes it as
 `OpTerminateInvocation`. Vulkan 1.3 lists the feature
 `shaderTerminateInvocation` in its feature requirements (`vk.xml` of the
-Vulkan SDK 1.4.357.0), so each Vulkan 1.3 device has it. `ddx(v)`, `ddy(v)`,
+Vulkan SDK 1.4.357.0), so each Vulkan 1.3 device has it. The device does not
+need to enable it. `OpTerminateInvocation` is a core instruction of SPIR-V
+1.6, the `spirvextensions` table of `vk.xml` allows
+`SPV_KHR_terminate_invocation` on each Vulkan 1.3 device, and
+`validusage.json` has no rule that asks for the feature. On the migration
+branch, `fragment_discard.c3sl` draws with `discard()` on a device that does
+not enable the feature. The pixels are correct, and the validation layers
+report no error. `ddx(v)`, `ddy(v)`,
 and `fwidth(v)` take a `float` or a vector of `float` and give the same type.
 They are `OpDPdx`, `OpDPdy`, and `OpFwidth`.
 
