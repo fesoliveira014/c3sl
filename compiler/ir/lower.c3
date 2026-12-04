@@ -385,6 +385,7 @@ fn ValueId Lowerer.lower_value(&self, ExprId id, ExprFacts facts) {
         case MEMBER:
         case INDEX:
             if (self.types.kind(facts.type) == RESOURCE) return self.lower_resource(id);
+            if (facts.ref == BIT_FIELD) return self.lower_bit_field(expr, facts);
             Place place = self.place(id);
             return self.read(&place);
         case UNARY:
@@ -1202,4 +1203,32 @@ fn ValueId Lowerer.lower_math(&self, Expr expr, ExprFacts facts) {
         default:
             return self.math(function, type, values.array_view());
     }
+}
+
+<* A read of a bitstruct field: shift the backing integer and keep the bits of the field. A signed field
+   gets the sign of its high bit, and a bool field is true when its bit is set. *>
+fn ValueId Lowerer.lower_bit_field(&self, Expr expr, ExprFacts facts) {
+    TypeId owner = self.facts(expr.a).type;
+    TypeId backing = self.types.flat(owner);
+    uint width = self.types.get(backing).size * 8;
+    uint low = facts.index & 0xff;
+    uint high = facts.index >> 8;
+    ValueId value = self.emit({ .op = CONVERT, .type = backing, .a = (uint)self.lower_expr(expr.a) });
+    TypeId field = self.types.flat(facts.type);
+    bool signed = self.types.get(field).is_signed;
+    if (signed) {
+        TypeId signed_type = width == 64 ? check::LONG_TYPE : check::INT_TYPE;
+        value = self.emit({ .op = CONVERT, .type = signed_type, .a = (uint)value });
+        backing = signed_type;
+    }
+    ValueId left = self.constant(backing, check::int_value((int128)(width - 1 - high)));
+    ValueId right = self.constant(backing, check::int_value((int128)(width - 1 - high + low)));
+    value = self.emit({ .op = SHL, .type = backing, .a = (uint)value, .b = (uint)left });
+    value = self.emit({ .op = SHR, .type = backing, .a = (uint)value, .b = (uint)right });
+    if (field == check::BOOL_TYPE) {
+        ValueId zero = self.constant(backing, check::int_value(0));
+        return self.emit({ .op = NE, .type = check::BOOL_TYPE, .a = (uint)value, .b = (uint)zero });
+    }
+    if (field == backing) return value;
+    return self.emit({ .op = CONVERT, .type = facts.type, .a = (uint)value });
 }

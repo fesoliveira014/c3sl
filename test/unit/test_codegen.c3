@@ -216,3 +216,25 @@ fn float[<4>] fragment(uint index @Location(0) @Flat, float[<2>] uv @Location(1)
     }
     assert(non_uniform == 3, "%d NonUniform decorations, not 3", non_uniform);
 }
+
+fn void test_bit_field_read() @test {
+    const String TEXT = `
+bitstruct Flags : uint {
+    bool on    : 0;
+    uint count : 4..7;
+    int  delta : 8..11;
+}
+fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(1, 1, 1) {
+    Flags flags = (Flags)id.x;
+    GpuPtr{uint} out = { push.root.load().output.address };
+    out[0] = flags.count + (flags.on ? 1 : 0) + (uint)flags.delta;
+}`;
+    String ir = lower_text(TEXT);
+    assert(ir.contains("SHL") && ir.contains("SHR"), "%s", ir);
+    uint[] words = spirv_text(TEXT);
+    assert(count_instructions(words, spirv::OP_SHIFT_RIGHT_ARITHMETIC) == 1);
+    expect_check_error(
+        "bitstruct Flags : uint { uint count : 4..7; }\n"
+        "fn void compute(DoublerPush push @Push) @Compute @LocalSize(1, 1, 1) { Flags f; uint x = f.size; }",
+        "'Flags' has no field 'size'", "size;");
+}

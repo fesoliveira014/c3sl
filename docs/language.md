@@ -220,6 +220,11 @@ Modules follow the C3 rules:
   A function or a constant from another module needs the last part of the
   module name: `shader::sample_2d(...)`, `scene::GROUP_SIZE`.
 - The module `c3sl` is not imported automatically. Write `import c3sl;`.
+- A `.c3i` file can import a module that has only `.c3` files, as
+  `gpu/gpu.c3i` of `gpu.c3l` imports `gpu::internal`. For `c3slc`, that
+  module is host-only: the import is not an error, and a shader that uses a
+  declaration of it gets an error. A `.c3sl` file cannot import such a
+  module.
 
 Every function with a stage attribute is an entry point. `c3slc` writes one
 SPIR-V file for each entry point. The file name has the last part of the
@@ -321,7 +326,7 @@ has the measurements.
 |---|---|
 | `enum Kind : uint { A, B }` | An integer of the backing type. The value is the ordinal. Name inference works as in C3 (`kind == POINT`). Associated values are not available. |
 | `constdef Flags : uint { A = 1, B = 4 }` | Named constants of the backing type. A value is written `Flags.A`, or `A` where C3 infers the type. Arithmetic follows the rule of a `typedef`: `A \| B` and `A \| 0x40` have the type `Flags`. |
-| `bitstruct Bits : uint { bool a : 0; uint b : 8..15; }` | An integer of the backing type. Field access becomes shift and mask operations. `@bigendian` is not available. |
+| `bitstruct Bits : uint { bool a : 0; uint b : 8..15; }` | An integer of the backing type. A field read becomes two shifts: a left shift that drops the bits above the field, then a right shift, arithmetic for a signed field. A bool field is true when its bit is set. A field of an integer or bool type can be read; a write is planned. `@bigendian` is not available. |
 | `typedef Id = uint;` | A distinct type with the layout of `uint`. Conversions need a cast, as in C3. Arithmetic works on two values of the type, or on one value and a constant that fits `uint`; the result has the type `Id`. A comparison needs two values of the type. These are the rules of `c3c` 0.8.6, checked by `test/data/conformance/codegen_bodies.txt`. |
 | `alias Vec3f = float[<3>];` | Another name for the same type. |
 | `const uint N = 16;` | A constant. It can be used in attribute arguments and array sizes. |

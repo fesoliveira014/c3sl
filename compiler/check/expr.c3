@@ -10,6 +10,7 @@ enum RefKind {
     SWIZZLE,
     GPU_ELEMENT,
     GLOBAL,
+    BIT_FIELD,
 }
 
 enum Operation {
@@ -31,7 +32,8 @@ enum Operation {
    after an implicit conversion, and equals `type` when there is none. `constant` is an index + 1 into
    `Checker.constants`, or 0. `index` is the local of a LOCAL, the symbol of a CONSTANT, the module variable
    of a GLOBAL, the member of a MEMBER or a DESIGNATOR, the parameter of a NAMED_ARG, the components of a
-   SWIZZLE (two bits each, from bit 4; the count in bits 0 to 3), the AtomicKind of an ATOMIC call, the
+   SWIZZLE (two bits each, from bit 4; the count in bits 0 to 3), the low bit and the high bit of a BIT_FIELD
+   (bits 0 to 7 and 8 to 15), the AtomicKind of an ATOMIC call, the
    memory bits of a BARRIER call, 0, 1, or 2 for `ddx`, `ddy`, or `fwidth` in a DERIVATIVE call, and the
    ResourceMethod of a RESOURCE_METHOD call, and the MathFunction of a MATH call. `function` is 1 for a
    MATH call in the form of a method, where the receiver is the first argument. `function` is the called function of a CALL, and 1 for a BARRIER call of
@@ -1326,6 +1328,8 @@ fn TypeId Checker.check_member(&self, Context context, ExprId id, Expr expr) {
                 span:       span,
                 assignable: base_facts.assignable,
             );
+        case BITSTRUCT:
+            return self.check_bit_field(context, id, base, name, span);
         default:
             self.error(span, "'%s' has no members", self.types.name(base));
             return POISON_TYPE;

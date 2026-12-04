@@ -60,6 +60,9 @@ fn void? collect_imports(
             defer syntax::destroy_token_list(&tokens);
             FileHeader header = read_header(allocator, &tokens, diagnostics);
             defer destroy_header(&header);
+            // An interface file can import a module that has only `.c3` files, such as a host module of a library.
+            // The module is host-only for c3slc; a use of its declarations is an error of the checker.
+            bool interface_file = !c3slc::source_file(sources, (*files)[next]).path.ends_with(".c3sl");
             foreach (name : header.modules) {
                 declared.push(name.tcopy());
                 add_module_files(
@@ -77,7 +80,9 @@ fn void? collect_imports(
                     with_submodules: true,
                     files:           files,
                 );
-                if (!found) missing.push({ .name = module_import.name.tcopy(), .span = module_import.span });
+                if (!found && !interface_file) {
+                    missing.push({ .name = module_import.name.tcopy(), .span = module_import.span });
+                }
             }
         }
         foreach (&module_import : missing) {
