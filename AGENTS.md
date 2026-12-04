@@ -19,7 +19,7 @@ attribute. Phase 1 is done: the `gpu.c3l` getting-started example and a
 workgroup histogram run from c3sl on the migration branch (architecture,
 section 10.1). Phase 2, the graphics stages and the matrix types, is done:
 the `gpu.c3l` graphics test shaders and its matrix root test run from c3sl
-on the migration branch. Phase 3, the language breadth, is next
+on the migration branch. Phase 3, the language breadth, is in progress
 (architecture, section 13).
 These documents are the source of truth:
 

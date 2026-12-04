@@ -491,8 +491,9 @@ For each shader module `c3slc` writes:
   entry point needs.
 - **`<module>.c3`**: one generated C3 file with the same module name as the
   shader. For each entry point it embeds the SPIR-V with `$embed`, declares
-  the entry point name, and says whether the entry point needs
-  `scalarBlockLayout`. It also holds the layout `$assert` lines. This file
+  the entry point name, says whether the entry point needs
+  `scalarBlockLayout`, and lists the groups of subgroup operations that it
+  needs. It also holds the layout `$assert` lines. This file
   has no declarations of shared types; those stay in the `.c3i` file.
 - **Reflection data**, optional. For each entry point: the stage, the push
   block layout, the bindings used, the workgroup size, the total size of its
@@ -561,14 +562,17 @@ import demo::scene;
 const ZString VERTEX       = "vertex";
 const char[*] VERTEX_SPIRV = $embed("scene_pass.vertex.spv");
 const bool    VERTEX_NEEDS_SCALAR_BLOCK_LAYOUT = true;
+const uint    VERTEX_SUBGROUP_OPERATIONS = 0x0;
 
 const ZString FRAGMENT       = "fragment";
 const char[*] FRAGMENT_SPIRV = $embed("scene_pass.fragment.spv");
 const bool    FRAGMENT_NEEDS_SCALAR_BLOCK_LAYOUT = true;
+const uint    FRAGMENT_SUBGROUP_OPERATIONS = 0x0;
 
 const ZString COMPUTE       = "compute";
 const char[*] COMPUTE_SPIRV = $embed("scene_pass.compute.spv");
 const bool    COMPUTE_NEEDS_SCALAR_BLOCK_LAYOUT = false;
+const uint    COMPUTE_SUBGROUP_OPERATIONS = 0x5;
 
 $assert Material::size == 44;
 $assert $reflect(Material.emissive).offset == 16;
@@ -601,6 +605,11 @@ the storage order of the standard matrix type.
   pass the `std430` rules (language, section 5.2). For a type that the entry
   point indexes as `ptr[i]`, its size must also be a multiple of its `std430`
   alignment.
+- `<ENTRY>_SUBGROUP_OPERATIONS` holds the `VkSubgroupFeatureFlagBits` of the
+  subgroup operations that the entry point and the functions that it calls
+  use (language, section 16.6). It is `0x0` when the entry point uses none.
+  In this example the compute entry point calls `subgroup_add`, which needs
+  the basic and arithmetic groups (`0x1 | 0x4`).
 
 The feature rule is conservative. `spirv-val` checks the layout only of a
 struct type that the SPIR-V declares. `c3slc` reads one member at a time
@@ -656,7 +665,7 @@ tests. Section 10.1 has the details.
 | Depend on the support library, and make `Vec2f`, `Vec4f`, `Vec4u`, and `Mat4f` aliases of its types. `Mat4f` changes from `float[<4>][4]` to the `std::math` type `Matrix4f`. The size, the alignment, and the storage order stay the same. Code that indexes the matrix as an array must change; in `gpu.c3l` that is the interface file, the `.abi` generator, and three tests. Until this change, a file that imports both libraries must write `c3sl::Mat4f`. | Shared files with no name prefix |
 | Enable the `shaderZeroInitializeWorkgroupMemory` device feature and add it to the required device profile. Vulkan 1.3 requires every device to support it, so no device is lost. SPIR-V has no capability for this feature, so reflection cannot find it. | A `@Workgroup` variable without `@noinit` |
 | Enable `shaderBufferInt64Atomics` and `shaderSharedInt64Atomics` when the adapter has them, and report them in `DeviceCaps`. | Atomic operations on `long` and `ulong` |
-| Compare the subgroup capabilities of a shader with the operation groups and the stages that the device reports in `VkPhysicalDeviceSubgroupProperties`. Pipeline creation fails with `UNSUPPORTED_FEATURE` when one is missing. | Subgroup operations (phase 3) |
+| Compare the subgroup capabilities of a shader with the operation groups and the stages that the device reports in `VkPhysicalDeviceSubgroupProperties`. Pipeline creation fails with `UNSUPPORTED_FEATURE` when one is missing. | Subgroup operations |
 | Optional: use `GpuPtr{Type}` in public records where a typed address helps. | Convenience |
 | Optional, later: read the reflection data from `c3slc`, and add the run-time compile utility. | Later phases |
 
@@ -688,7 +697,7 @@ counts an item as open when the language definition marks it "planned" or
 | 4 | Compile time: `$if`, `$assert`, `$feat(...)`, and constant initializer lists. `sprites.c3sl` needs the constant lists. | Done. `sprites.c3sl` now compiles, and `spirv-val` accepts both of its entry points. |
 | 5 | Shared functions in `.c3` files, with `tlocal` variables. A write to a bitstruct field. | Done. `random.c3` and `shared_random.c3sl` test the shared functions; `flags.c3sl` writes bitstruct fields in GPU memory. Initializer lists for a bitstruct came with the writes. |
 | 6 | The rest of the `std::math` subset, such as `select`. | Done: `select`, `atan2`, the hyperbolic functions, `deg_to_rad`, `rad_to_deg`, `sqr`, and `hypot`. A `double` argument of a function whose GLSL.std.450 instruction takes no 64-bit float is now an error; before, `spirv-val` rejected the output. |
-| 7 | Subgroup operations, and the subgroup groups that each entry point needs, in the binding. `particles.c3sl` needs them. | Open |
+| 7 | Subgroup operations, and the subgroup groups that each entry point needs, in the binding. `particles.c3sl` needs them. | Done |
 | 8 | Source line information in the SPIR-V. | Open |
 
 `gpu.c3l` takes the migration when c3sl has parity with the current `.abi`
@@ -798,10 +807,12 @@ when it has code.
   `method_bodies.txt` the cases for methods, `generic_bodies.txt` the cases
   for generic functions, `compile_time_bodies.txt` the cases for the
   compile-time forms and the constant lists, `bitstruct_bodies.txt` the
-  cases for bitstruct fields, and `math_bodies.txt` the cases for the
-  `std::math` subset.
+  cases for bitstruct fields, `math_bodies.txt` the cases for the
+  `std::math` subset, and `subgroup_bodies.txt` the cases for the subgroup
+  operations.
   The cases are compute bodies, so a vertex or fragment feature has its test
-  shader in `test/shaders`, such as `quad.c3sl`.
+  shader in `test/shaders`, such as `quad.c3sl`. `subgroups.c3sl` has the
+  quad operations in a fragment entry point.
 - **Shared memory.** A test shader with a workgroup variable, an atomic
   operation, and a barrier runs with more than one workgroup. The result must
   match the result that the host computes.

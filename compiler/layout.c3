@@ -22,6 +22,34 @@ fn void entry_uses(ir::Module* program, uint entry, List{GpuUse}* uses) {
     }
 }
 
+<* The groups of subgroup operations that the entry point `entry` needs, as VkSubgroupFeatureFlagBits: the
+   groups of the subgroup functions that it reaches, and the basic group when it reads a subgroup input or
+   calls a subgroup function (language, section 16.6). *>
+fn uint entry_subgroup_groups(ir::Module* program, uint entry) {
+    List{uint} reached;
+    reached.tinit();
+    collect_functions(program, entry, &reached);
+    uint groups = 0;
+    foreach (&io : program.functions.get_ref(entry).io) {
+        switch (io.builtin) {
+            case SUBGROUP_SIZE:
+            case SUBGROUP_INVOCATION_ID:
+            case SUBGROUP_ID:
+            case NUM_SUBGROUPS:
+                groups |= check::SUBGROUP_BASIC;
+            default:
+                break;
+        }
+    }
+    foreach (index : reached) {
+        foreach (&inst : program.functions.get_ref(index).insts) {
+            if (inst.op != SUBGROUP) continue;
+            groups |= check::SUBGROUP_BASIC | check::subgroup_group(SubgroupFunction::from_ordinal(inst.a), inst.b);
+        }
+    }
+    return groups;
+}
+
 fn void add_use(List{GpuUse}* uses, GpuUse use) {
     foreach (&old : uses) {
         if (old.type != use.type) continue;

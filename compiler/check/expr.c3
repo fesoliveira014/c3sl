@@ -27,6 +27,7 @@ enum Operation {
     DERIVATIVE,
     RESOURCE_METHOD,
     MATH,
+    SUBGROUP,
 }
 
 <* What the checker knows about one expression. `type` is the type of the expression; `target` is the type
@@ -36,7 +37,8 @@ enum Operation {
    SWIZZLE (two bits each, from bit 4; the count in bits 0 to 3), the low bit and the high bit of a BIT_FIELD
    (bits 0 to 7 and 8 to 15), the row and the column of a MATRIX_ELEMENT (bits 0 to 7 and 8 to 15), the
    AtomicKind of an ATOMIC call, the memory bits of a BARRIER call, 0, 1, or 2 for `ddx`, `ddy`, or `fwidth`
-   in a DERIVATIVE call, the ResourceMethod of a RESOURCE_METHOD call, and the MathFunction of a MATH call.
+   in a DERIVATIVE call, the ResourceMethod of a RESOURCE_METHOD call, the MathFunction of a MATH call, and
+   the SubgroupFunction (bits 0 to 7) and the form (bits 8 to 15) of a SUBGROUP call.
    `function` is the called function of a CALL, 1 for a BARRIER call of `workgroup_barrier`, and 1 for a MATH
    call in the form of a method, where the receiver is the first argument. *>
 struct ExprFacts {
@@ -1715,6 +1717,19 @@ fn TypeId Checker.check_call(&self, Context context, ExprId id, Expr expr) {
                     return self.check_derivative(context, id, name, args, span);
                 }
                 if (name == "inverse") return self.check_inverse(context, id, args, span);
+                SubgroupFunction subgroup;
+                uint form;
+                if (subgroup_named(name, &subgroup, &form)) {
+                    return self.check_subgroup(
+                        context:  context,
+                        id:       id,
+                        name:     name,
+                        function: subgroup,
+                        form:     form,
+                        args:     args,
+                        span:     span,
+                    );
+                }
                 if (c3sl_math_named(name, &math)) {
                     ExprId[]? values = self.math_values(context, args);
                     if (catch values) return POISON_TYPE;

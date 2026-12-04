@@ -1222,7 +1222,7 @@ functions:
 - `set_mesh_outputs`, `emit_mesh_tasks`, `trace_ray`, `report_hit`,
   `ignore_intersection`, `terminate_ray`, `execute_callable` (phase 4);
 - `workgroup_barrier`, `memory_barrier`, and `atomic_exchange` (section 16);
-- the `subgroup_*` functions (section 16.6, phase 3).
+- the `subgroup_*` functions (section 16.6).
 
 A built-in function or method that has no host body is declared with
 `@feat(C3SL)`. `c3c` does not see it in a host build, so host code that calls
@@ -1322,16 +1322,16 @@ profile is a build that does not allow `scalarBlockLayout`.
 c3sl has no preprocessor. A build passes feature flags to `c3slc` as it does
 to `c3c`: `c3slc -D NAME` defines the flag `NAME`, as `c3c -D NAME` does.
 `@feat(NAME)` on a declaration and `$feat(NAME)` in an expression select
-code. `c3slc` always defines `C3SL`. Each set of flags produces its own set of output files. SPIR-V
-specialization constants are not planned; `gpu.c3l` decided against them for
-its pipelines.
+code. `c3slc` always defines `C3SL`. Each set of flags produces its own set
+of output files. SPIR-V specialization constants are not planned; `gpu.c3l`
+decided against them for its pipelines.
 
 ## 16. Module variables, atomic operations, and barriers
 
 This section covers memory that lives outside a function, and the operations
-that let several invocations work on the same memory. Everything here is in
-phase 1 with the compute stage, except the subgroup operations (phase 3) and
-the task payload (phase 4).
+that let several invocations work on the same memory. Everything here came
+in phase 1 with the compute stage, except the subgroup operations, which came
+in phase 3, and the task payload (phase 4).
 
 A *module variable* is a global variable that is not a constant and not a
 resource. c3sl has two kinds, and the declaration always says which kind it
@@ -1611,7 +1611,7 @@ its own slot, so no two invocations write to the same element of the payload.
 An atomic operation can also have a member of the payload as its target:
 `atomic::fetch_add(&payload.count, 1u)`.
 
-### 16.6 Subgroup operations (phase 3)
+### 16.6 Subgroup operations
 
 A *subgroup* is a set of invocations that the device runs together. A
 subgroup operation combines one value from each invocation of the subgroup.
@@ -1651,12 +1651,44 @@ part in a subgroup operation.
 
 - The names are the GLSL names in C3 spelling: `subgroupExclusiveAdd` is
   `subgroup_exclusive_add`. Each function has the GLSL meaning.
-- A value is a scalar or a vector. A ballot is a `uint[<4>]`.
-- The subgroup inputs of an entry point are in section 7.
+- A value is a scalar or a vector of `int`, `uint`, `float`, or `bool`. The
+  result has the type of the value. `add`, `mul`, `min`, and `max` take
+  numbers. `and`, `or`, and `xor` take integers or `bool`; on `bool` they
+  are the logical operations. The C3 declarations are macros that take any
+  type, so `c3slc` rejects a `double`, a `long`, or a struct that `c3c`
+  accepts.
+- A ballot is a `uint[<4>]`. `flag` is a `bool`. The second argument of
+  `broadcast`, `shuffle`, `ballot_bit_extract`, and the clustered and quad
+  functions is a `uint`.
+- The cluster size of a clustered function is a constant power of two. A
+  constant index of `subgroup_quad_broadcast` is 0 to 3.
+- A subgroup function takes no named arguments.
+- Each call is one `OpGroupNonUniform*` instruction with the `Subgroup`
+  scope. The SPIR-V declares the `GroupNonUniform` capability and the
+  capability of the group, such as `GroupNonUniformArithmetic`.
+- The subgroup inputs of an entry point are in section 7. A subgroup input
+  needs the basic group.
 - A device reports the groups and the stages that it supports
-  (`VkPhysicalDeviceSubgroupProperties`). `c3slc` records the groups that
-  each entry point needs. `gpu.c3l` compares them with the device when it
+  (`VkPhysicalDeviceSubgroupProperties`). The generated binding has the
+  constant `<ENTRY>_SUBGROUP_OPERATIONS` for each entry point. It holds the
+  groups that the entry point and the functions that it calls need, as
+  `VkSubgroupFeatureFlagBits` values (from `vulkan_core.h`). Each group also
+  sets the basic bit. `gpu.c3l` compares the constant with the device when it
   creates the pipeline (architecture, section 10).
+
+`test/shaders/subgroups.c3sl` calls each function, and `spirv-val` accepts
+its SPIR-V. This is the binding part for its two entry points:
+
+```c3
+const bool    COMPUTE_NEEDS_SCALAR_BLOCK_LAYOUT = false;
+const uint    COMPUTE_SUBGROUP_OPERATIONS = 0x7f;
+...
+const bool    FRAGMENT_NEEDS_SCALAR_BLOCK_LAYOUT = false;
+const uint    FRAGMENT_SUBGROUP_OPERATIONS = 0x85;
+```
+
+The compute entry point needs every group except quad. The fragment entry
+point needs the basic, arithmetic, and quad groups.
 
 ## 17. Decided questions and deferred items
 

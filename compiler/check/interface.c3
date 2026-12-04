@@ -40,6 +40,10 @@ fn BuiltinValue builtin_named(String name) {
         case name == "primitive_id": return PRIMITIVE_ID;
         case name == "frag_depth": return FRAG_DEPTH;
         case name == "sample_mask": return SAMPLE_MASK;
+        case name == "subgroup_size": return SUBGROUP_SIZE;
+        case name == "subgroup_invocation_id": return SUBGROUP_INVOCATION_ID;
+        case name == "subgroup_id": return SUBGROUP_ID;
+        case name == "num_subgroups": return NUM_SUBGROUPS;
         default: return NONE;
     }
 }
@@ -70,6 +74,12 @@ fn bool builtin_allowed(BuiltinValue value, Stage stage, bool output) {
             return stage == FRAGMENT && output;
         case SAMPLE_MASK:
             return stage == FRAGMENT;
+        case SUBGROUP_SIZE:
+        case SUBGROUP_INVOCATION_ID:
+            return !output;
+        case SUBGROUP_ID:
+        case NUM_SUBGROUPS:
+            return stage == COMPUTE && !output;
         case NONE:
             return false;
     }

@@ -37,6 +37,10 @@ enum BuiltinValue {
     PRIMITIVE_ID,
     FRAG_DEPTH,
     SAMPLE_MASK,
+    SUBGROUP_SIZE,
+    SUBGROUP_INVOCATION_ID,
+    SUBGROUP_ID,
+    NUM_SUBGROUPS,
 }
 
 struct ParamInfo {

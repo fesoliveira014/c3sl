@@ -281,6 +281,23 @@ fn void test_math_errors() @test {
     expect_check_error(HEAD +++ OPEN +++ LOCALS +++ "v = math::select(m, v, v); }", "must be 'bool[<3>]'", "m, v");
 }
 
+fn void test_subgroup_errors() @test {
+    const String OPEN = "fn void compute(DoublerPush push @Push) @Compute @LocalSize(1, 1, 1) {\n";
+    const String LOCALS = "uint u; float f; double d;\n";
+    expect_check_error(OPEN +++ LOCALS +++ "d = c3sl::subgroup_add(d); }", "cannot take 'double'", "d); }");
+    expect_check_error(OPEN +++ LOCALS +++ "bool b = c3sl::subgroup_min(u > 1); }", "cannot take 'bool'", "u > 1");
+    expect_check_error(OPEN +++ LOCALS +++ "f = c3sl::subgroup_xor(f); }", "cannot take 'float'", "f); }");
+    expect_check_error(
+        OPEN +++ LOCALS +++ "u = c3sl::subgroup_clustered_or(u, 6); }", "a constant power of two", "6); }");
+    expect_check_error(OPEN +++ LOCALS +++ "u = c3sl::subgroup_clustered_or(u, u); }", "a constant power", "u); }");
+    expect_check_error(OPEN +++ LOCALS +++ "f = c3sl::subgroup_quad_broadcast(f, 7); }", "indices 0 to 3", "7); }");
+    expect_check_error(
+        OPEN +++ LOCALS +++ "f = c3sl::subgroup_shuffle(value: f, id: 0); }", "named arguments", "value:");
+    expect_check_error(
+        "fn float[<4>] fragment(uint group @SubgroupId) @Fragment { return {}; }",
+        "a fragment entry point cannot read the built-in value 'subgroup_id'", "group @");
+}
+
 fn void test_matrix_errors() @test {
     const String HEAD = "import std::math;\n";
     const String OPEN = "fn void compute(DoublerPush push @Push) @Compute @LocalSize(1, 1, 1) {\n";

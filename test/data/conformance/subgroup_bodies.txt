@@ -1,0 +1,44 @@
+# Subgroup operations (language, section 16.6).
+bool b = c3sl::subgroup_elect();
+bool b = c3sl::subgroup_all(u > 3) && c3sl::subgroup_any(u > 3);
+bool b = c3sl::subgroup_all_equal(u) && c3sl::subgroup_all_equal(fv) && c3sl::subgroup_all_equal(true);
+f = c3sl::subgroup_add(f) + c3sl::subgroup_mul(f) + c3sl::subgroup_min(f) + c3sl::subgroup_max(f);
+i = c3sl::subgroup_add(i) + c3sl::subgroup_min(i) + c3sl::subgroup_max(i);
+u = c3sl::subgroup_add(u) + c3sl::subgroup_min(u) + c3sl::subgroup_max(u) + c3sl::subgroup_mul(u);
+fv = c3sl::subgroup_add(fv) + c3sl::subgroup_inclusive_max(fv) + c3sl::subgroup_exclusive_min(fv);
+uv = c3sl::subgroup_and(uv) | c3sl::subgroup_or(uv) ^ c3sl::subgroup_xor(uv);
+i = c3sl::subgroup_inclusive_and(i) | c3sl::subgroup_exclusive_or(i) | c3sl::subgroup_inclusive_xor(i);
+bool b = c3sl::subgroup_and(u > 1) || c3sl::subgroup_or(u > 2) || c3sl::subgroup_exclusive_xor(u > 3);
+u = c3sl::subgroup_inclusive_add(u) + c3sl::subgroup_exclusive_add(u) + c3sl::subgroup_inclusive_mul(u);
+f = c3sl::subgroup_exclusive_mul(f) + c3sl::subgroup_inclusive_min(f) + c3sl::subgroup_exclusive_max(f);
+u = c3sl::subgroup_clustered_add(u, 4) + c3sl::subgroup_clustered_mul(u, 2) + c3sl::subgroup_clustered_min(u, 8);
+f = c3sl::subgroup_clustered_max(f, 16) + c3sl::subgroup_clustered_add(f, 1);
+i = c3sl::subgroup_clustered_and(i, 4) | c3sl::subgroup_clustered_or(i, 4) | c3sl::subgroup_clustered_xor(i, 4);
+const uint CLUSTER = 4; @@ u = c3sl::subgroup_clustered_add(u, CLUSTER);
+f = c3sl::subgroup_broadcast(f, 3) + c3sl::subgroup_broadcast_first(f);
+fv = c3sl::subgroup_broadcast(fv, 0) + c3sl::subgroup_broadcast_first(fv);
+uint[<4>] mask = c3sl::subgroup_ballot(u > 2); bool b = c3sl::subgroup_inverse_ballot(mask);
+uint[<4>] mask = c3sl::subgroup_ballot(true); bool b = c3sl::subgroup_ballot_bit_extract(mask, u);
+uint[<4>] mask = c3sl::subgroup_ballot(true); u = c3sl::subgroup_ballot_bit_count(mask);
+uint[<4>] mask = c3sl::subgroup_ballot(true); u = c3sl::subgroup_ballot_inclusive_bit_count(mask);
+uint[<4>] mask = c3sl::subgroup_ballot(true); u = c3sl::subgroup_ballot_exclusive_bit_count(mask);
+uint[<4>] mask = c3sl::subgroup_ballot(true); u = c3sl::subgroup_ballot_find_lsb(mask);
+uint[<4>] mask = c3sl::subgroup_ballot(true); u = c3sl::subgroup_ballot_find_msb(mask);
+f = c3sl::subgroup_shuffle(f, u) + c3sl::subgroup_shuffle_xor(f, 1);
+f = c3sl::subgroup_shuffle_up(f, 1) + c3sl::subgroup_shuffle_down(f, 2);
+bool b = c3sl::subgroup_shuffle(u > 1, 0);
+f = c3sl::subgroup_quad_broadcast(f, 1) + c3sl::subgroup_quad_swap_horizontal(f);
+fv = c3sl::subgroup_quad_swap_vertical(fv) + c3sl::subgroup_quad_swap_diagonal(fv);
+u = c3sl::subgroup_add(1);
+u = c3sl::subgroup_elect(1);
+f = c3sl::subgroup_add(f, f);
+uint[<4>] mask = c3sl::subgroup_ballot(f);
+u = c3sl::subgroup_ballot_bit_count(uv);
+reject: d = c3sl::subgroup_add(d); # c3sl has subgroup operations on int, uint, float, and bool only
+reject: l = c3sl::subgroup_max(l); # c3sl has subgroup operations on int, uint, float, and bool only
+reject: bool b = c3sl::subgroup_add(u > 1); # the arithmetic functions take numbers
+reject: f = c3sl::subgroup_and(f); # the bitwise functions take integers or bool
+reject: u = c3sl::subgroup_clustered_add(u, 3); # the cluster size must be a power of two
+reject: u = c3sl::subgroup_clustered_add(u, u); # the cluster size must be a constant
+reject: f = c3sl::subgroup_quad_broadcast(f, 4); # a quad has the indices 0 to 3
+reject: f = c3sl::subgroup_broadcast(value: f, id: 0); # c3sl does not support named arguments here

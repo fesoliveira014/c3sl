@@ -1,0 +1,50 @@
+module shader_test::subgroups;
+import c3sl, shader_test::doubler, shader_test::quad;
+
+fn void compute(
+    DoublerPush push @Push,
+    uint[<3>] id @GlobalInvocationId,
+    uint size @SubgroupSize,
+    uint lane @SubgroupInvocationId,
+    uint group @SubgroupId,
+    uint groups @NumSubgroups,
+) @Compute @LocalSize(doubler::GROUP_SIZE, 1, 1) {
+    DoublerRoot root = push.root.load();
+    bool active = id.x < root.count;
+    float value = active ? root.input[id.x] : 0.0f;
+    int signed = (int)lane - 4;
+    float[<2>] pair = { value, (float)lane };
+    bool leader = c3sl::subgroup_elect();
+    bool everyone = c3sl::subgroup_all(active);
+    bool someone = c3sl::subgroup_any(active);
+    bool same = c3sl::subgroup_all_equal(size) && c3sl::subgroup_all_equal(pair);
+    float sum = c3sl::subgroup_add(value) + c3sl::subgroup_mul(value) + c3sl::subgroup_min(value);
+    sum += c3sl::subgroup_max(value) + c3sl::subgroup_inclusive_add(value) + c3sl::subgroup_exclusive_mul(value);
+    sum += c3sl::subgroup_add(pair).y;
+    int smallest = c3sl::subgroup_min(signed) + c3sl::subgroup_exclusive_max(signed);
+    uint bits = c3sl::subgroup_and(lane) | c3sl::subgroup_or(lane) | c3sl::subgroup_xor(lane);
+    bits += c3sl::subgroup_inclusive_and(lane) + c3sl::subgroup_exclusive_or(lane) + c3sl::subgroup_max(lane);
+    bool flags = c3sl::subgroup_and(active) || c3sl::subgroup_or(active) || c3sl::subgroup_xor(active);
+    uint clustered = c3sl::subgroup_clustered_add(lane, 4) + c3sl::subgroup_clustered_max(lane, 8);
+    clustered += c3sl::subgroup_clustered_and(lane, 2) + c3sl::subgroup_clustered_or(lane, 1);
+    float first = c3sl::subgroup_broadcast_first(value) + c3sl::subgroup_broadcast(value, 0);
+    uint[<4>] ballot = c3sl::subgroup_ballot(active);
+    bool mine = c3sl::subgroup_inverse_ballot(ballot) && c3sl::subgroup_ballot_bit_extract(ballot, lane);
+    uint count = c3sl::subgroup_ballot_bit_count(ballot) + c3sl::subgroup_ballot_inclusive_bit_count(ballot);
+    count += c3sl::subgroup_ballot_exclusive_bit_count(ballot) + c3sl::subgroup_ballot_find_lsb(ballot);
+    count += c3sl::subgroup_ballot_find_msb(ballot);
+    float moved = c3sl::subgroup_shuffle(value, lane ^ 1) + c3sl::subgroup_shuffle_xor(value, 1);
+    moved += c3sl::subgroup_shuffle_up(value, 1) + c3sl::subgroup_shuffle_down(value, 1);
+    uint flags_value = (leader ? 1u : 0u) + (everyone ? 2u : 0u) + (someone ? 4u : 0u) + (same ? 8u : 0u);
+    flags_value += flags ? 16u : 0u;
+    flags_value += (mine ? 32u : 0u) + (uint)smallest + bits + clustered + count + group + groups;
+    if (active) root.output[id.x] = sum + first + moved + (float)flags_value;
+}
+
+fn float[<4>] fragment(QuadPush push @Push, float[<4>] position @Position, uint lane @SubgroupInvocationId)
+    @Fragment {
+    float x = position.x;
+    float across = c3sl::subgroup_quad_swap_horizontal(x) + c3sl::subgroup_quad_swap_vertical(x);
+    across += c3sl::subgroup_quad_swap_diagonal(x) + c3sl::subgroup_quad_broadcast(x, 2);
+    return { across, (float)lane, c3sl::subgroup_add(x), 1.0f };
+}

@@ -714,6 +714,8 @@ fn void Writer.write_inst(&self, ValueId id) {
             result = self.resource_method(&inst, args);
         case MATH:
             result = self.math(&inst, args);
+        case SUBGROUP:
+            result = self.subgroup(&inst, args);
         case DISCARD:
             emit(&self.code, OP_TERMINATE_INVOCATION, {});
             self.label(self.new_id());
@@ -1097,6 +1099,10 @@ fn uint builtin_decoration(BuiltinValue value, Stage stage) {
         case PRIMITIVE_ID: return BUILT_IN_PRIMITIVE_ID;
         case FRAG_DEPTH: return BUILT_IN_FRAG_DEPTH;
         case SAMPLE_MASK: return BUILT_IN_SAMPLE_MASK;
+        case SUBGROUP_SIZE: return BUILT_IN_SUBGROUP_SIZE;
+        case SUBGROUP_INVOCATION_ID: return BUILT_IN_SUBGROUP_LOCAL_INVOCATION_ID;
+        case SUBGROUP_ID: return BUILT_IN_SUBGROUP_ID;
+        case NUM_SUBGROUPS: return BUILT_IN_NUM_SUBGROUPS;
         case NONE: unreachable("not a built-in value");
     }
 }
@@ -1108,6 +1114,11 @@ fn uint builtin_capability(BuiltinValue value, Stage stage) {
         case DRAW_INDEX: return CAPABILITY_DRAW_PARAMETERS;
         case SAMPLE_INDEX: return CAPABILITY_SAMPLE_RATE_SHADING;
         case PRIMITIVE_ID: return stage == FRAGMENT ? CAPABILITY_GEOMETRY : 0;
+        case SUBGROUP_SIZE:
+        case SUBGROUP_INVOCATION_ID:
+        case SUBGROUP_ID:
+        case NUM_SUBGROUPS:
+            return CAPABILITY_GROUP_NON_UNIFORM;
         default: return 0;
     }
 }

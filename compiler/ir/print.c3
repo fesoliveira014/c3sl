@@ -215,6 +215,8 @@ fn void? write_inst(Module* program, Function* function, ValueId id, OutStream o
             if (inst.b != (uint)NO_VALUE) io::fprintf(out, " [%%%d]%s", inst.b, inst.c == 1 ? " non-uniform" : "")!;
         case MATH:
             io::fprintf(out, " %s", MathFunction::from_ordinal(inst.a))!;
+        case SUBGROUP:
+            io::fprintf(out, " %s form %d", SubgroupFunction::from_ordinal(inst.a), inst.b)!;
         case RESOURCE_METHOD:
             io::fprintf(out, " %s", ResourceMethod::from_ordinal(inst.a))!;
         case DERIVATIVE:

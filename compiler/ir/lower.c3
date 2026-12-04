@@ -698,6 +698,12 @@ fn ValueId Lowerer.lower_call(&self, ExprId id, Expr expr, ExprFacts facts) {
         case DERIVATIVE:
             ValueId value = self.lower_expr(self.checker.arg_value(self.file, (ExprId)args[0]));
             return self.emit({ .op = DERIVATIVE, .type = facts.type, .a = (uint)value, .b = facts.index });
+        case SUBGROUP:
+            List{uint} values;
+            values.tinit();
+            foreach (arg : args) values.push((uint)self.lower_expr(self.checker.arg_value(self.file, (ExprId)arg)));
+            Inst subgroup = { .op = SUBGROUP, .type = facts.type, .a = facts.index & 0xff, .b = facts.index >> 8 };
+            return self.emit(subgroup, values.array_view());
         default:
             unreachable("the checker accepted a call that the lowering does not know");
     }

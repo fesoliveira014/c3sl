@@ -43,7 +43,8 @@ fn String short_module_name(String module_name) {
 }
 
 <* The generated C3 binding of the shader module `module_name`, in the temporary allocator. For each entry
-   point it holds the name, the SPIR-V bytes, and whether the entry point needs `scalarBlockLayout`. Then it
+   point it holds the name, the SPIR-V bytes, whether the entry point needs `scalarBlockLayout`, and the groups
+   of subgroup operations that it needs, as VkSubgroupFeatureFlagBits (language, section 16.6). Then it
    holds a layout check for each shared struct that the entry points keep in GPU memory (language, section
    5.4).
    @param [&in] compilation : "A compilation after lower_modules."
@@ -66,6 +67,8 @@ fn String binding_text(Compilation* compilation, String module_name) {
         entries.appendf("\nconst ZString %s       = \"%s\";\n", name, function.name);
         entries.appendf("const char[*] %s = $embed(\"%s.%s.spv\");\n", spirv_name, short_name, function.name);
         entries.appendf("const bool    %s_NEEDS_SCALAR_BLOCK_LAYOUT = %s;\n", name, needs_scalar);
+        uint groups = entry_subgroup_groups(&compilation.program, (uint)index);
+        entries.appendf("const uint    %s_SUBGROUP_OPERATIONS = 0x%x;\n", name, groups);
     }
     DString text;
     text.tinit();

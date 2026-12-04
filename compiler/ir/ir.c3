@@ -44,6 +44,7 @@ enum Op {
     BARRIER,
     DISCARD,
     DERIVATIVE,
+    SUBGROUP,
     RESOURCE,
     RESOURCE_METHOD,
     MATH,

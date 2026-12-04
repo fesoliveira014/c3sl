@@ -39,6 +39,24 @@ fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compu
     assert(text.contains("$assert shader_test::doubler::DoublerRoot::size == 24;"), "%s", text);
     assert(text.contains("$assert $reflect(shader_test::doubler::DoublerRoot.count).offset == 16;"), "%s", text);
     assert(!text.contains("Local"), "a struct of the shader file has a layout check:\n%s", text);
+    assert(text.contains("COMPUTE_SUBGROUP_OPERATIONS = 0x0;"), "%s", text);
+}
+
+fn void test_binding_subgroup_operations() @test {
+    Compilation compilation = check_text(string::tformat("%s%s", CHECK_PREFIX, `
+fn uint helper(uint value) => c3sl::subgroup_clustered_add(value, 4) + c3sl::subgroup_shuffle_up(value, 1);
+fn void compute(DoublerPush push @Push, uint lane @SubgroupInvocationId) @Compute @LocalSize(64, 1, 1) {
+    DoublerRoot root = push.root.load();
+    if (c3sl::subgroup_any(lane == 0)) root.count = helper(lane);
+}
+fn void other(DoublerPush push @Push, uint lane @SubgroupInvocationId) @Compute @LocalSize(64, 1, 1) {
+}`));
+    defer c3slc::destroy_compilation(&compilation);
+    assert_no_check_errors(&compilation);
+    c3slc::lower_modules(&compilation);
+    String text = c3slc::binding_text(&compilation, "case_shader");
+    assert(text.contains("COMPUTE_SUBGROUP_OPERATIONS = 0x63;"), "%s", text);
+    assert(text.contains("OTHER_SUBGROUP_OPERATIONS = 0x1;"), "%s", text);
 }
 
 fn void test_std430_attribute() @test {
