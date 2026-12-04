@@ -19,6 +19,7 @@ enum TypeKind {
     CONSTDEF,
     BITSTRUCT,
     RESOURCE,
+    MATRIX,
 }
 
 <* The kind of a RESOURCE type of the support library (language, section 4.6). *>
@@ -185,6 +186,32 @@ fn TypeId TypeTable.vector(&self, TypeId element, uint length) {
         .state     = DONE,
         .element   = element,
         .length    = length,
+    });
+}
+
+<* A matrix type of `std::math` with `count` columns of `count` elements of `scalar` (language, section 4.2).
+   `element` is the column vector and `length` the number of columns. The C3 layout has the size of all
+   elements and the alignment of one element. *>
+fn TypeId TypeTable.matrix(&self, TypeId scalar, uint count) {
+    TypeId column = self.vector(scalar, count);
+    TypeId found = self.find_composite(MATRIX, column, count);
+    if (found != POISON_TYPE) return found;
+    TypeInfo inner = *self.get(scalar);
+    String name;
+    switch {
+        case scalar == FLOAT_TYPE: name = string::tformat("Matrix%df", count);
+        case scalar == DOUBLE_TYPE: name = string::tformat("Matrix%d", count);
+        default: name = string::tformat("Matrix%dx%d{%s}", count, count, inner.name);
+    }
+    return self.add({
+        .kind      = MATRIX,
+        .name      = self.own(name),
+        .size      = inner.size * count * count,
+        .alignment = inner.alignment,
+        .is_signed = true,
+        .state     = DONE,
+        .element   = column,
+        .length    = count,
     });
 }
 

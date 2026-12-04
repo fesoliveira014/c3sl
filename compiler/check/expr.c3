@@ -11,6 +11,7 @@ enum RefKind {
     GPU_ELEMENT,
     GLOBAL,
     BIT_FIELD,
+    MATRIX_ELEMENT,
 }
 
 enum Operation {
@@ -33,11 +34,11 @@ enum Operation {
    `Checker.constants`, or 0. `index` is the local of a LOCAL, the symbol of a CONSTANT, the module variable
    of a GLOBAL, the member of a MEMBER or a DESIGNATOR, the parameter of a NAMED_ARG, the components of a
    SWIZZLE (two bits each, from bit 4; the count in bits 0 to 3), the low bit and the high bit of a BIT_FIELD
-   (bits 0 to 7 and 8 to 15), the AtomicKind of an ATOMIC call, the
-   memory bits of a BARRIER call, 0, 1, or 2 for `ddx`, `ddy`, or `fwidth` in a DERIVATIVE call, and the
-   ResourceMethod of a RESOURCE_METHOD call, and the MathFunction of a MATH call. `function` is 1 for a
-   MATH call in the form of a method, where the receiver is the first argument. `function` is the called function of a CALL, and 1 for a BARRIER call of
-   `workgroup_barrier`. *>
+   (bits 0 to 7 and 8 to 15), the row and the column of a MATRIX_ELEMENT (bits 0 to 7 and 8 to 15), the
+   AtomicKind of an ATOMIC call, the memory bits of a BARRIER call, 0, 1, or 2 for `ddx`, `ddy`, or `fwidth`
+   in a DERIVATIVE call, the ResourceMethod of a RESOURCE_METHOD call, and the MathFunction of a MATH call.
+   `function` is the called function of a CALL, 1 for a BARRIER call of `workgroup_barrier`, and 1 for a MATH
+   call in the form of a method, where the receiver is the first argument. *>
 struct ExprFacts {
     TypeId type;
     TypeId target;
@@ -682,6 +683,7 @@ fn TypeId Checker.check_unary(&self, Context context, ExprId id, Expr expr, Type
             TypeId type = self.check_expr(context, expr.a, expr.op == TILDE ? expected : POISON_TYPE);
             if (type == POISON_TYPE) return POISON_TYPE;
             TypeId flat = self.types.flat(type);
+            if (expr.op == MINUS && self.types.kind(flat) == MATRIX) return flat;
             TypeId scalar = self.types.flat(self.types.scalar_of(flat));
             bool numeric = self.types.is_numeric(scalar);
             if (!numeric || (expr.op == TILDE && !self.types.is_integer(scalar))) {
@@ -811,6 +813,21 @@ fn TypeId Checker.check_binary(&self, Context context, ExprId id, Expr expr, Typ
     if ((expr.op == EQUAL || expr.op == NOT_EQUAL) && self.has_values(left)) inferred = left;
     TypeId right = self.check_expr(context, expr.b, inferred);
     if (left == POISON_TYPE || right == POISON_TYPE) return POISON_TYPE;
+    if (self.types.kind(self.types.flat(left)) == MATRIX || self.types.kind(self.types.flat(right)) == MATRIX) {
+        if (expr.op != EQUAL && expr.op != NOT_EQUAL) {
+            return self.check_matrix_arithmetic(
+                context:  context,
+                op:       expr.op,
+                right_id: expr.b,
+                left:     left,
+                right:    right,
+                span:     span,
+            );
+        }
+        if (self.types.flat(left) == self.types.flat(right)) return BOOL_TYPE;
+        self.error(span, "'%s' and '%s' cannot be compared", self.types.name(left), self.types.name(right));
+        return POISON_TYPE;
+    }
     switch (expr.op) {
         case AND:
         case OR:
@@ -1162,6 +1179,18 @@ fn TypeId Checker.check_assign(&self, Context context, ExprId id, Expr expr) {
     TypeId right = self.check_expr(context, expr.b, bitwise && self.has_values(left) ? left : POISON_TYPE);
     if (right == POISON_TYPE) return POISON_TYPE;
     TypeId flat = self.types.flat(left);
+    if (self.types.kind(flat) == MATRIX || self.types.kind(self.types.flat(right)) == MATRIX) {
+        TypeId result = self.check_matrix_arithmetic(
+            context:  context,
+            op:       expr.op,
+            right_id: expr.b,
+            left:     left,
+            right:    right,
+            span:     span,
+            compound: true,
+        );
+        return result == POISON_TYPE ? POISON_TYPE : left;
+    }
     TypeId scalar = self.types.flat(self.types.scalar_of(flat));
     switch (expr.op) {
         case SHL_ASSIGN:
@@ -1330,6 +1359,15 @@ fn TypeId Checker.check_member(&self, Context context, ExprId id, Expr expr) {
             );
         case BITSTRUCT:
             return self.check_bit_field(context, id, base, name, span);
+        case MATRIX:
+            return self.check_matrix_member(
+                context:    context,
+                id:         id,
+                matrix:     base,
+                name:       name,
+                span:       span,
+                assignable: base_facts.assignable,
+            );
         default:
             self.error(span, "'%s' has no members", self.types.name(base));
             return POISON_TYPE;
@@ -1444,6 +1482,9 @@ fn TypeId Checker.check_init_list(&self, Context context, ExprId id, Expr expr, 
     TypeInfo info = *self.types.get(type);
     uint[] elements = tree.ids(expr.list);
     switch (info.kind) {
+        case MATRIX:
+            if (!self.check_matrix_init(context, type, elements, span)) return POISON_TYPE;
+            return expected;
         case STRUCT:
             MemberInfo[] members = self.types.members_of(type);
             foreach (position, element : elements) {
@@ -1577,6 +1618,7 @@ fn TypeId Checker.check_call(&self, Context context, ExprId id, Expr expr) {
                 if (name == "ddx" || name == "ddy" || name == "fwidth") {
                     return self.check_derivative(context, id, name, args, span);
                 }
+                if (name == "inverse") return self.check_inverse(context, id, args, span);
                 if (c3sl_math_named(name, &math)) {
                     ExprId[]? values = self.math_values(context, args);
                     if (catch values) return POISON_TYPE;
@@ -1659,6 +1701,16 @@ fn TypeId Checker.check_method_call(&self, Context context, ExprId id, Expr expr
         ExprId[]? values = self.math_values(context, tree.ids(expr.list), callee.a);
         if (catch values) return POISON_TYPE;
         return self.check_math(context, id, math, values, receiver, span);
+    }
+    if (flat_kind == MATRIX) {
+        return self.check_matrix_method(
+            context: context,
+            id:      id,
+            expr:    expr,
+            name:    name,
+            matrix:  self.types.flat(receiver),
+            span:    span,
+        );
     }
     String owner = info.name;
     if (info.args_count > 0) owner = self.symbols[self.symbol_of_decl(info.decl)].name;
@@ -1818,6 +1870,7 @@ fn String Checker.gpu_type_problem(&self, TypeId type) {
             return "a resource is not data; it is a module variable with '@Binding(set, binding)'";
         case VECTOR:
         case ARRAY:
+        case MATRIX:
         case TYPEDEF:
         case ENUM:
         case CONSTDEF:

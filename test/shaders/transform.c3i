@@ -1,0 +1,15 @@
+module shader_test::transform;
+import c3sl, std::math;
+
+struct TransformRoot {
+    Matrix4f view_projection;
+    Mat3f normal_matrix;
+    float scale;
+    GpuPtr{Matrix4f} models;
+    GpuPtr{Matrix4f} results;
+}
+
+struct TransformPush {
+    GpuPtr{TransformRoot} root;
+    Matrix2f flip;
+}

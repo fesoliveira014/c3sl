@@ -129,7 +129,8 @@ fn TypeId Checker.check_resource_method(
             self.error(span, "the method '%s' is not supported yet", name);
             return POISON_TYPE;
     }
-    if ((method == SAMPLE_COMPARE || method == SAMPLE_COMPARE_LOD) && self.types.flat(self.types.get(receiver).element) != FLOAT_TYPE) {
+    bool compare = method == SAMPLE_COMPARE || method == SAMPLE_COMPARE_LOD;
+    if (compare && self.types.flat(self.types.get(receiver).element) != FLOAT_TYPE) {
         self.error(span, "depth comparison needs a texture of 'float', not '%s'", self.types.name(receiver));
         return POISON_TYPE;
     }

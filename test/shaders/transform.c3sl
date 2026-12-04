@@ -1,0 +1,39 @@
+module shader_test::transform_pass;
+import c3sl, std::math, shader_test::transform;
+
+struct VertexOut {
+    float[<4>] position @Position;
+    float[<3>] normal @Location(0);
+}
+
+fn VertexOut vertex(TransformPush push @Push, float[<3>] position @Location(0), float[<3>] normal @Location(1),
+    uint instance @InstanceIndex) @Vertex {
+    TransformRoot root = push.root.load();
+    Matrix4f model = root.models[instance];
+    Matrix4f world = root.view_projection * model;
+    float[<4>] place = world * (float[<4>]){ position.x, position.y, position.z, 1.0f };
+    float[<2>] flipped = push.flip * place.xy;
+    return { { flipped.x, flipped.y, place.z, place.w }, root.normal_matrix * normal };
+}
+
+fn void compute(TransformPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(1, 1, 1) {
+    TransformRoot root = push.root.load();
+    Matrix4f a = root.models[id.x];
+    Matrix4f b = { .m00 = 2.0f, .m11 = 2.0f, .m22 = 2.0f, .m33 = 1 };
+    Matrix4f c = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+    Matrix4f d = { .m = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 } };
+    Matrix4f e = -(a + b - c) * root.scale;
+    e *= d;
+    e *= 0.5f;
+    e += c;
+    e -= b;
+    e.m03 = a.m30 + e.determinant();
+    e = e.transpose() * c3sl::inverse(b);
+    float[<4>] column = e.column(1) + e.row(2) + e.column(id.x % 4) + e.row(id.x % 4);
+    e = e.set_column(0, column).set_row(id.x % 4, column).set_column(id.x % 4, column).set_row(3, column);
+    if (a == b || a != c) e.m11 += 1.0f;
+    Matrix4x4{float} f = e;
+    root.results[id.x] = f;
+    Mat3f g = root.normal_matrix * 2;
+    root.results[id.x + 1].m22 = g.m21;
+}

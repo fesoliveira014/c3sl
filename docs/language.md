@@ -298,22 +298,47 @@ alias Mat4f = std::math::Matrix4f;
 
 These rules apply to a matrix in a shader:
 
+- A file that imports `std::math` can name a matrix as `Matrix2f` to
+  `Matrix4f`, `Mat2` to `Mat4` (float), `Matrix2` to `Matrix4` (double), or
+  `Matrix2x2{float}` to `Matrix4x4{double}`, with or without the path
+  `math::`, `std::math::`, or `matrix::`. The aliases `Mat2f` to `Mat4f` of
+  the support library need no import of `std::math`. A matrix has `float` or
+  `double` elements.
 - A matrix is stored column by column, as a GLSL `mat4` is. `c3slc` writes it
-  as a SPIR-V matrix with the column stride of the table.
-- The operators are the ones that `std::math` declares: `matrix * matrix`,
-  `matrix * vector`, `matrix * scalar`, `+`, `-`, and `==`. In
-  `matrix * vector` the vector is a column.
-- The members `m00` to `m33` each give one element. The first digit is the
-  row and the second digit is the column.
-- The methods `transpose`, `determinant`, `column`, and `row` are built-in.
+  as a SPIR-V matrix. A matrix member of a struct in GPU memory or in the
+  push block has the decorations `ColMajor` and `MatrixStride`, with the
+  column stride of the table.
+- The operators are the ones that `std::math` declares. `*` takes a matrix on
+  the left and a matrix of the same type, a column vector, or a number on
+  the right. `+` and `-` take two matrices of one type. Unary `-`, `==`,
+  `!=`, `*=`, `+=`, and `-=` also work. `number * matrix` and
+  `vector * matrix` are not available, as in C3. `==` is true when all
+  elements are equal, and `!=` is its opposite.
+- The members `m00` to `m33` each give one element, and an assignment can
+  change one. The first digit is the row and the second digit is the column.
+- The methods `transpose`, `determinant`, `column`, `row`, `set_column`, and
+  `set_row` are built-in. `set_column` and `set_row` return a new matrix, as
+  in `std::math`. The index can be a variable. A constant index must be less
+  than the size of the matrix; a variable index that is too large gives an
+  undefined result.
+- An initializer list gives all elements in column order, as in
+  `{ 1, 0, 0, 1 }`, or gives single elements with designators, as in
+  `{ .m00 = 2, .m11 = 2 }`. An element that no designator sets is zero.
+  `.m = { ... }` gives all elements in column order, and `{}` is the zero
+  matrix. These are the rules of `c3c` 0.8.6.
 - These parts are host-only: the member `m`, which is a 16-element vector;
-  the method `inverse`, which returns an optional; and the functions that
-  build a matrix, such as `matrix::perspective`. The shader form of the
-  inverse is `c3sl::inverse(m)`.
+  the method `inverse`, which returns an optional; the other methods of
+  `std::math`, such as `scale` and `rotate`; and the functions that build a
+  matrix, such as `matrix::perspective`. The shader form of the inverse is
+  `c3sl::inverse(m)`, which is the GLSL.std.450 instruction `MatrixInverse`.
+  Its result is not defined when the determinant is zero.
 - A matrix of `double` elements (`Matrix4`) needs the 64-bit float feature.
 - `Mat3f` passes the `scalar` profile only. The `std430` profile needs a
   column stride of 16 bytes for a 3x3 matrix. A struct for the `std430`
   profile uses `Mat4f` or three `Vec4f` members.
+
+`test/data/conformance/matrix_bodies.txt` checks these rules against `c3c`,
+and `spirv-val` accepts the SPIR-V of each accepted case.
 
 The standard library fits the GPU with no change: its matrix storage and its
 `matrix * vector` rule are those of GLSL, and its projection functions use the

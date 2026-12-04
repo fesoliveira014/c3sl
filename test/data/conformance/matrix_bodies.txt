@@ -1,0 +1,31 @@
+# Matrix types of std::math (language, section 4.2). Text before "@@" goes before the entry point.
+import std::math; @@ Matrix4f m; Matrix4f n = m * m; float[<4>] v = m * (float[<4>]){ 1, 2, 3, 4 }; m = n * 2.0f;
+import std::math; @@ Matrix3f m; Matrix3f n = m + m - m; n = -n; n *= m; n *= 3; n += m; n -= m;
+import std::math; @@ Matrix2f m; bool same = m == m; bool differ = m != m;
+import std::math; @@ Matrix4f m = {}; m.m21 = 4.0f; float x = m.m12 + m.m33;
+import std::math; @@ Matrix2f m = { 1, 2, 3, 4 }; Matrix2f n = { .m10 = 1, .m01 = 2 };
+import std::math; @@ Matrix2f m = { .m = { 1, 2, 3, 4 } };
+import std::math; @@ Matrix4f m; Matrix4f t = m.transpose(); float det = m.determinant(); Matrix4f inv = c3sl::inverse(m);
+import std::math; @@ Matrix3f m; float[<3>] parts = m.column(1) + m.row(u % 3) + m.column(u % 3) + m.row(0);
+import std::math; @@ Matrix3f m; m = m.set_column(u % 3, { 1, 2, 3 }).set_row(1, { 4, 5, 6 });
+import std::math; @@ Matrix4 m; Matrix4 n = m * m * 2.0; double x = n.m00;
+import std::math; @@ Matrix4x4{float} m; Matrix4f n = m; Mat4 k = n; math::Matrix2f two; std::math::Matrix3 three;
+@@ Mat4f m; Mat3f n; Mat2f k; float x = m.m00 + n.m11 + k.m01;
+import std::math; @@ Matrix4f m; Matrix4f[2] a; a[1] = m; a[0].m30 = a[1].m03;
+import std::math; struct Rec { Matrix3f m; float f; Matrix2f[2] k; } @@ Rec r; r.m.m22 = r.k[1].m11 + r.f;
+import std::math; @@ GpuPtr{Matrix4f} p; p[u] = p[0] * p[1]; p[2].m01 = 1;
+import std::math; @@ Matrix2f m; Matrix2f n = { 1, 2 };
+import std::math; @@ Matrix2f m = { .m = { 1, 2 } };
+import std::math; @@ Matrix2f m; float x = m.m22;
+import std::math; @@ Matrix2f m; Matrix2f n = 2.0f * m;
+import std::math; @@ Matrix2f m; float[<2>] v = (float[<2>]){ 1, 2 } * m;
+import std::math; @@ Matrix2f m; Matrix2f n = m / m;
+import std::math; @@ Matrix2f m; bool b = m < m;
+import std::math; @@ Matrix2f m; Matrix3f n; Matrix2f k = m * n;
+import std::math; @@ Matrix2f m; float[<3>] v = m * fv;
+import std::math; @@ Matrix2f m; Matrix2 n = m;
+reject: import std::math; @@ Matrix2f m; float[<4>] all = m.m; # the member 'm' is host-only
+reject: import std::math; @@ Matrix2f m; Matrix2f n = m.inverse()!!; # 'inverse' returns an optional
+reject: import std::math; @@ Matrix4f m; Matrix4f n = m.scale({ 1, 2, 1 }); # host-only method
+reject: struct Rec @Std430 { Mat3f m; } @@ Rec r; # the columns of a Mat3f are 12 bytes apart
+struct Rec @Std430 { Mat4f m; Mat2f k; } @@ Rec r;

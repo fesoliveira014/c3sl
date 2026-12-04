@@ -275,3 +275,38 @@ fn void test_math_errors() @test {
     expect_check_error(
         HEAD +++ OPEN +++ "float[<2>] v; v = math::fma(v, { 1, 1 }, v); }", "an untyped list cannot be", "{ 1, 1 }");
 }
+
+fn void test_matrix_errors() @test {
+    const String HEAD = "import std::math;\n";
+    const String OPEN = "fn void compute(DoublerPush push @Push) @Compute @LocalSize(1, 1, 1) {\n";
+    expect_check_error(HEAD +++ OPEN +++ "Matrix2f m; float x = m.m22; }", "has no member 'm22'", "m22;");
+    expect_check_error(HEAD +++ OPEN +++ "Matrix2f m; float[<4>] all = m.m; }", "is host-only", "m; }");
+    expect_check_error(
+        HEAD +++ OPEN +++ "Matrix2f m; Matrix2f n = 2.0f * m; }", "a matrix is the left operand", "* m;");
+    expect_check_error(HEAD +++ OPEN +++ "Matrix2f m; Matrix2f n = m / m; }", "only the operators", "/ m;");
+    expect_check_error(HEAD +++ OPEN +++ "Matrix2f m; Matrix2f n = { 1, 2 }; }", "has 4 elements", "{ 1, 2 }");
+    expect_check_error(HEAD +++ OPEN +++ "Matrix2f m = { .m = { 1 } }; }", "all 4 elements", "m = { 1 }");
+    expect_check_error(HEAD +++ OPEN +++ "Matrix2f m; m = m.inverse(); }", "c3sl::inverse(m)", "inverse(); }");
+    expect_check_error(HEAD +++ OPEN +++ "Matrix4f m; m = m.scale({ 1, 2, 1 }); }", "host-only method", "scale(");
+    expect_check_error(
+        HEAD +++ OPEN +++ "Matrix2f m; float[<2>] c = m.column(2); }", "columns and rows 0 to 1", "2); }");
+    expect_check_error(HEAD +++ OPEN +++ "Matrix2x2{int} m; }", "matrices of 'float' and 'double'", "Matrix2x2");
+    expect_check_error(OPEN +++ "Matrix2f m; }", "is not declared", "Matrix2f m");
+}
+
+fn void test_matrix_layout() @test {
+    const String TEXT = "import std::math;\nstruct Rec { float a; Matrix3f m; float b; }\n";
+    Compilation compilation = check_text(CHECK_PREFIX +++ TEXT);
+    defer c3slc::destroy_compilation(&compilation);
+    assert(compilation.diagnostics.error_count == 0);
+    TypeTable* types = &compilation.checker.types;
+    TypeId rec = type_named(&compilation, "case_shader", "Rec");
+    MemberInfo[] members = types.members_of(rec);
+    assert(members[1].offset == 4 && members[2].offset == 40 && types.get(rec).size == 44);
+    TypeId matrix = members[1].type;
+    assert(types.get(matrix).size == 36 && types.get(matrix).alignment == 4);
+    assert(types.std430_problem(matrix).message.contains("12 bytes apart"));
+    TypeId four = types.matrix(check::FLOAT_TYPE, 4);
+    assert(types.std430_problem(four).message.len == 0 && types.get(four).size == 64);
+    assert(types.get(types.matrix(check::DOUBLE_TYPE, 4)).alignment == 8);
+}

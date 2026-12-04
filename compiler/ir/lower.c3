@@ -492,7 +492,7 @@ fn ValueId Lowerer.widen(&self, ValueId value, TypeId type) {
     if (target.kind != VECTOR) return value;
     TypeId value_type = self.current().type_of(value);
     TypeInfo* source = self.types.get(self.base(value_type));
-    if (source.kind == VECTOR) return value;
+    if (source.kind == VECTOR || source.kind == MATRIX) return value;
     return self.emit({ .op = SPLAT, .type = self.types.vector(value_type, target.length), .a = (uint)value });
 }
 
@@ -557,6 +557,7 @@ fn ValueId Lowerer.lower_init_list(&self, Expr expr, TypeId type) {
     TypeInfo info = *self.types.get(flat);
     uint[] elements = tree.ids(expr.list);
     if (elements.len == 0) return self.zero(type);
+    if (info.kind == MATRIX) return self.lower_matrix_init(elements, type);
     uint count = info.kind == STRUCT ? info.member_count : info.length;
     List{uint} parts;
     parts.tinit();
@@ -906,6 +907,9 @@ fn Place Lowerer.place(&self, ExprId id) {
         case MEMBER:
             Place base = self.place(expr.a);
             if (facts.ref == SWIZZLE) return self.swizzle_place(base, facts.index);
+            if (facts.ref == MATRIX_ELEMENT) {
+                return self.matrix_element_place(base, facts.index >> 8, facts.index & 0xFF);
+            }
             if (self.types.get(base.type).is_gpu_ptr) {
                 base.type = facts.type;
                 return base;
@@ -1200,6 +1204,17 @@ fn ValueId Lowerer.lower_math(&self, Expr expr, ExprFacts facts) {
         case COMP_GT: return self.emit({ .op = GT, .type = type, .a = values[0], .b = values[1] });
         case COMP_GE: return self.emit({ .op = GE, .type = type, .a = values[0], .b = values[1] });
         case COMP_NE: return self.emit({ .op = NE, .type = type, .a = values[0], .b = values[1] });
+        case COLUMN:
+        case ROW:
+        case SET_COLUMN:
+        case SET_ROW:
+            ConstValue* index = self.checker.constant_of(self.file, (ExprId)tree.ids(expr.list)[0]);
+            return self.lower_matrix_part(
+                function: function,
+                type:     type,
+                values:   values.array_view(),
+                constant: index ? (long)index.integer : -1,
+            );
         default:
             return self.math(function, type, values.array_view());
     }
@@ -1231,4 +1246,108 @@ fn ValueId Lowerer.lower_bit_field(&self, Expr expr, ExprFacts facts) {
     }
     if (field == backing) return value;
     return self.emit({ .op = CONVERT, .type = facts.type, .a = (uint)value });
+}
+
+// --- Matrices ---
+
+<* The element of a matrix place in column `column` and row `row`. *>
+fn Place Lowerer.matrix_element_place(&self, Place base, uint column, uint row) {
+    TypeId column_type = self.types.get(self.types.flat(base.type)).element;
+    Place part = self.part_place(
+        base:     base,
+        type:     column_type,
+        index:    self.uint_constant(column),
+        constant: column,
+        offset:   (ulong)column * self.types.get(column_type).size,
+    );
+    return self.component_place(part, row);
+}
+
+<* A matrix from an initializer list: the elements in column order, `.mRC = value`, or `.m = { ... }`. A
+   missing element is zero. *>
+fn ValueId Lowerer.lower_matrix_init(&self, uint[] elements, TypeId type) {
+    SyntaxTree* tree = self.tree();
+    TypeInfo info = *self.types.get(self.types.flat(type));
+    TypeId scalar = self.types.get(info.element).element;
+    uint count = info.length;
+    ValueId[16] values;
+    for (uint i = 0; i < count * count; i++) values[i] = NO_VALUE;
+    uint position;
+    foreach (element : elements) {
+        Expr item = *tree.expr((ExprId)element);
+        if (item.kind != DESIGNATOR) {
+            values[position++] = self.lower_expr((ExprId)element);
+            continue;
+        }
+        if (tree.text(item.token) == "m") {
+            foreach (index, inner : tree.ids(tree.expr(item.a).list)) values[index] = self.lower_expr((ExprId)inner);
+            continue;
+        }
+        uint packed = self.facts((ExprId)element).index;
+        values[(packed >> 8) * count + (packed & 0xFF)] = self.lower_expr(item.a);
+    }
+    ValueId zero = NO_VALUE;
+    ValueId[4] columns;
+    for (uint column = 0; column < count; column++) {
+        ValueId[4] parts;
+        for (uint row = 0; row < count; row++) {
+            ValueId value = values[column * count + row];
+            if (value == NO_VALUE) {
+                if (zero == NO_VALUE) zero = self.zero(scalar);
+                value = zero;
+            }
+            parts[row] = value;
+        }
+        columns[column] = self.emit({ .op = CONSTRUCT, .type = info.element }, (uint[])parts[:count]);
+    }
+    return self.emit({ .op = CONSTRUCT, .type = type }, (uint[])columns[:count]);
+}
+
+<* `column(i)`, `row(i)`, `set_column(i, v)`, or `set_row(i, v)` of the matrix `values[0]`. `constant` is the
+   index when it is a constant, or -1. An index that is not a constant goes through a temporary variable. *>
+fn ValueId Lowerer.lower_matrix_part(&self, MathFunction function, TypeId type, uint[] values, long constant) {
+    ValueId matrix = (ValueId)values[0];
+    TypeId matrix_type = self.current().type_of(matrix);
+    TypeInfo info = *self.types.get(self.types.flat(matrix_type));
+    TypeId scalar = self.types.get(info.element).element;
+    ValueId index = constant >= 0 ? self.uint_constant((ulong)constant) : (ValueId)values[1];
+    switch (function) {
+        case COLUMN:
+            Place base = { .kind = VALUE, .type = matrix_type, .value = matrix };
+            Place part = self.part_place(
+                base:     base,
+                type:     info.element,
+                index:    index,
+                constant: constant,
+                offset:   0,
+            );
+            return self.read(&part);
+        case ROW:
+            ValueId[4] parts;
+            for (uint column = 0; column < info.length; column++) {
+                ValueId vector = self.emit({ .op = EXTRACT, .type = info.element, .a = (uint)matrix, .b = column });
+                parts[column] = constant >= 0
+                    ? self.emit({ .op = EXTRACT, .type = scalar, .a = (uint)vector, .b = (uint)constant })
+                    : self.emit({ .op = EXTRACT_DYNAMIC, .type = scalar, .a = (uint)vector, .b = (uint)index });
+            }
+            return self.emit({ .op = CONSTRUCT, .type = type }, (uint[])parts[:info.length]);
+        default:
+            SlotId slot = self.temporary(matrix_type);
+            self.store_slot(slot, matrix);
+            ValueId vector = (ValueId)values[2];
+            if (function == SET_COLUMN) {
+                Place target = { .kind = SLOT, .type = info.element, .slot = slot, .path_count = 1 };
+                target.path[0] = (uint)index;
+                self.write(&target, vector);
+            } else {
+                for (uint column = 0; column < info.length; column++) {
+                    Place target = { .kind = SLOT, .type = scalar, .slot = slot, .path_count = 2 };
+                    target.path[0] = (uint)self.uint_constant(column);
+                    target.path[1] = (uint)index;
+                    ValueId part = self.emit({ .op = EXTRACT, .type = scalar, .a = (uint)vector, .b = column });
+                    self.write(&target, part);
+                }
+            }
+            return self.load_slot(slot);
+    }
 }

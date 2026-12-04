@@ -38,6 +38,8 @@ fn uint glsl_std_instruction(MathFunction function, TypeKind kind, bool signed) 
         case CROSS: return 68;
         case NORMALIZE: return 69;
         case REFLECT: return 71;
+        case DETERMINANT: return 33;
+        case INVERSE: return 34;
         default: return 0;
     }
 }
@@ -51,6 +53,7 @@ fn uint Writer.math(&self, Inst* inst, uint[] args) {
     foreach (arg : args) operands.push(self.value((ValueId)arg));
     if (function == DOT) return self.op(OP_DOT, result, operands.array_view());
     if (function == POPCOUNT) return self.op(OP_BIT_COUNT, result, operands.array_view());
+    if (function == TRANSPOSE) return self.op(OP_TRANSPOSE, result, operands.array_view());
     TypeId operand = self.types.scalar_of(self.flat(self.function.type_of((ValueId)args[0])));
     TypeInfo info = *self.types.get(operand);
     uint instruction = glsl_std_instruction(function, info.kind, info.is_signed);
@@ -62,4 +65,51 @@ fn uint Writer.math(&self, Inst* inst, uint[] args) {
     words.push(instruction);
     foreach (word : operands) words.push(word);
     return self.op(OP_EXT_INST, result, words.array_view());
+}
+
+<* An arithmetic instruction with a matrix as the first operand. `*` is `OpMatrixTimesMatrix`,
+   `OpMatrixTimesVector`, or `OpMatrixTimesScalar` by the second operand. `+`, `-`, and negation work on
+   each column, because the float instructions take only scalars and vectors. *>
+fn uint Writer.matrix_arithmetic(&self, Inst* inst) {
+    ir::Function* f = self.function;
+    TypeId matrix = self.flat(f.type_of((ValueId)inst.a));
+    uint a = self.value((ValueId)inst.a);
+    uint result = self.type_id(inst.type);
+    if (inst.op == MUL) {
+        TypeKind kind = self.types.kind(self.flat(f.type_of((ValueId)inst.b)));
+        ushort op = kind == MATRIX ? OP_MATRIX_TIMES_MATRIX : kind == VECTOR ? OP_MATRIX_TIMES_VECTOR
+            : OP_MATRIX_TIMES_SCALAR;
+        return self.op(op, result, { a, self.value((ValueId)inst.b) });
+    }
+    TypeInfo info = *self.types.get(matrix);
+    uint column_type = self.type_id(info.element);
+    uint[4] columns;
+    for (uint column = 0; column < info.length; column++) {
+        uint left = self.op(OP_COMPOSITE_EXTRACT, column_type, { a, column });
+        if (inst.op == NEG) {
+            columns[column] = self.op(OP_F_NEGATE, column_type, { left });
+            continue;
+        }
+        uint right = self.op(OP_COMPOSITE_EXTRACT, column_type, { self.value((ValueId)inst.b), column });
+        columns[column] = self.op(inst.op == ADD ? OP_F_ADD : OP_F_SUB, column_type, { left, right });
+    }
+    return self.op(OP_COMPOSITE_CONSTRUCT, result, columns[:info.length]);
+}
+
+<* `==` or `!=` of two matrices. Two matrices are equal when all their elements are equal, as C3 `==` on the
+   element vectors. `!=` is the opposite. *>
+fn uint Writer.matrix_comparison(&self, Op op, ValueId a, ValueId b) {
+    TypeInfo info = *self.types.get(self.flat(self.function.type_of(a)));
+    uint column_type = self.type_id(info.element);
+    uint bool_type = self.type_id(check::BOOL_TYPE);
+    uint bools = self.type_id(self.types.vector(check::BOOL_TYPE, info.length));
+    uint result;
+    for (uint column = 0; column < info.length; column++) {
+        uint left = self.op(OP_COMPOSITE_EXTRACT, column_type, { self.value(a), column });
+        uint right = self.op(OP_COMPOSITE_EXTRACT, column_type, { self.value(b), column });
+        uint each = self.op(op == EQ ? OP_F_ORD_EQUAL : OP_F_UNORD_NOT_EQUAL, bools, { left, right });
+        uint part = self.op(op == EQ ? OP_ALL : OP_ANY, bool_type, { each });
+        result = column == 0 ? part : self.op(op == EQ ? OP_LOGICAL_AND : OP_LOGICAL_OR, bool_type, { result, part });
+    }
+    return result;
 }

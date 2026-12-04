@@ -162,6 +162,11 @@ fn String BindingWriter.host_name(&self, TypeId type) {
             return string::tformat("%s[<%d>]", self.host_name(info.element), info.length);
         case ARRAY:
             return string::tformat("%s[%d]", self.host_name(info.element), info.length);
+        case MATRIX:
+            TypeId scalar = self.types.get(info.element).element;
+            if (!array::contains(self.modules.array_view(), "std::math")) self.modules.push("std::math");
+            return string::tformat(
+                "std::math::matrix::Matrix%dx%d{%s}", info.length, info.length, self.types.name(scalar));
         case STRUCT:
         case TYPEDEF:
         case ENUM:

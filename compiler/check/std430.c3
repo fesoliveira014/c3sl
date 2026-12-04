@@ -15,6 +15,7 @@ fn uint TypeTable.std430_alignment(&self, TypeId type) {
         case VECTOR:
             uint scalar = self.get(info.element).size;
             return info.length == 2 ? scalar * 2 : scalar * 4;
+        case MATRIX:
         case ARRAY:
         case TYPEDEF:
         case ENUM:
@@ -56,6 +57,16 @@ fn Std430Problem TypeTable.std430_problem(&self, TypeId type, bool indexed = fal
                 return { message, at };
             }
             return self.std430_problem(info.element, at: at);
+        case MATRIX:
+            uint column = self.get(info.element).size;
+            uint column_alignment = self.std430_alignment(info.element);
+            if (column % column_alignment != 0) {
+                String message = string::tformat(
+                    "the columns of '%s' are %d bytes apart, but the std430 rules need a multiple of %d", info.name,
+                    column, column_alignment);
+                return { message, at };
+            }
+            return {};
         case TYPEDEF:
         case CONSTDEF:
             return self.std430_problem(info.element, at: at);
@@ -88,7 +99,7 @@ fn Std430Problem TypeTable.std430_struct_problem(&self, TypeId type) {
         Std430Problem problem = self.std430_problem(member.type, at: member.span);
         if (problem.message.len > 0) return problem;
         TypeKind kind = self.kind(member.type);
-        if (kind == STRUCT || kind == ARRAY) {
+        if (kind == STRUCT || kind == ARRAY || kind == MATRIX) {
             ulong end = (ulong)member.offset + member_info.size;
             reserved_end = (end + alignment - 1) / alignment * alignment;
             reserved_by = member.name;

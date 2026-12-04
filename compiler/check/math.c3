@@ -51,6 +51,13 @@ enum MathFunction {
     COMP_GE,
     COMP_NE,
     POPCOUNT,
+    TRANSPOSE,
+    DETERMINANT,
+    INVERSE,
+    COLUMN,
+    ROW,
+    SET_COLUMN,
+    SET_ROW,
 }
 
 <* The number of arguments of a function, the receiver of a method included. *>

@@ -316,6 +316,15 @@ decisions, so the SPIR-V writer does not see them:
 - `MATH` is a math function that has one SPIR-V instruction (language,
   section 13). The lowering writes the other math functions, such as
   `lerp`, with plain operations.
+- A matrix (language, section 4.2) uses the plain operations `ADD`, `SUB`,
+  `MUL`, `NEG`, `EQ`, and `NE`. The writer chooses the SPIR-V instruction by
+  the operand types: `OpMatrixTimesMatrix`, `OpMatrixTimesVector`, or
+  `OpMatrixTimesScalar` for `*`, and one instruction for each column for the
+  others. A matrix element is two steps of a path: the column, then the
+  row. `transpose`, `determinant`, and `c3sl::inverse` are `MATH`. The
+  lowering writes `column`, `row`, `set_column`, and `set_row` with
+  `EXTRACT` and `CONSTRUCT`, or with a temporary variable when the index is
+  not a constant.
 
 `c3slc --dump-ir` writes the IR of each function.
 
@@ -329,6 +338,13 @@ GPU memory and the push block, and one without decorations for values and
 local variables. `OpCopyLogical` converts between them after a load from GPU
 memory and before a store. I checked both facts with `spirv-val` for Vulkan
 1.3 and the scalar block layout.
+
+A matrix type has one form. A struct member in the explicit layout that is a
+matrix, or an array of matrices, has the decorations `ColMajor` and
+`MatrixStride`, with the size of one column as the stride. A pointer to a
+bare matrix in `PhysicalStorageBuffer` needs no decoration: `spirv-val`
+accepts a load and a store through it, with and without the scalar block
+layout.
 
 A load or a store in GPU memory converts the address with
 `OpConvertUToPtr`. It has the `Aligned` operand with the alignment that the
@@ -778,7 +794,7 @@ Phase 2 has these steps. Each step ends with a commit.
 |---|---|---|
 | 1 | Vertex and fragment entry points: built-in values, `@Location` values, interface structs, interpolation, `discard()`, the derivatives, several entry points in one file. | Done |
 | 2 | Resources: `@Binding` variables, the texture and sampler types and their methods, resource arrays with non-uniform indexing. | Done |
-| 3 | The matrix types and the `std::math` subset that the test shaders use. | The `std::math` subset is done. The matrix types are not. |
+| 3 | The matrix types and the `std::math` subset that the test shaders use. | Done. `test/shaders/transform.c3sl` uses each matrix operation, and `test/data/conformance/matrix_bodies.txt` checks the rules against `c3c`. |
 | 4 | The `gpu::shader` module on the migration branch: the graphics push header and the heap helpers. | Done: `gpu/shader/heap.c3sl`. `spirv-val` accepts each function, and the file passes the C3 type checker. |
 | 5 | The `gpu.c3l` graphics test shaders in c3sl on the migration branch, run on the GPU. | Done: 11 c3sl files with 14 entry points replace their GLSL. The `vk_core`, `vk_unified_layouts`, and `vk_optional_generated_work` tests pass, except one test that uses no shader and also fails without the change. |
 

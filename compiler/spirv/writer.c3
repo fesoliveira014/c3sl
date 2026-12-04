@@ -235,6 +235,10 @@ fn uint Writer.type_id(&self, TypeId type, bool explicit_layout = false) {
             uint element = self.type_id(info.element);
             id = self.new_id();
             emit(&self.globals, OP_TYPE_VECTOR, { id, element, info.length });
+        case MATRIX:
+            uint column = self.type_id(info.element);
+            id = self.new_id();
+            emit(&self.globals, OP_TYPE_MATRIX, { id, column, info.length });
         case RESOURCE:
             id = self.resource_type(type, false);
         case ARRAY:
@@ -265,6 +269,7 @@ fn uint Writer.type_id(&self, TypeId type, bool explicit_layout = false) {
             foreach (index, member : members) {
                 if (layout) {
                     emit(&self.decorations, OP_MEMBER_DECORATE, { id, (uint)index, DECORATION_OFFSET, member.offset });
+                    self.decorate_matrix(id, (uint)index, member.type);
                 }
                 emit_with_string(
                     section: &self.names,
@@ -278,6 +283,17 @@ fn uint Writer.type_id(&self, TypeId type, bool explicit_layout = false) {
     }
     cache.set((sz)type, id);
     return id;
+}
+
+<* A struct member in explicit layout that is a matrix, or an array of them, has `ColMajor` and a
+   `MatrixStride` of one column: the C3 layout has no padding between the columns. *>
+fn void Writer.decorate_matrix(&self, uint structure, uint index, TypeId type) {
+    type = self.flat(type);
+    while (self.types.kind(type) == ARRAY) type = self.flat(self.types.get(type).element);
+    if (self.types.kind(type) != MATRIX) return;
+    uint stride = self.types.get(self.types.get(type).element).size;
+    emit(&self.decorations, OP_MEMBER_DECORATE, { structure, index, DECORATION_COL_MAJOR });
+    emit(&self.decorations, OP_MEMBER_DECORATE, { structure, index, DECORATION_MATRIX_STRIDE, stride });
 }
 
 fn uint Writer.pointer_id(&self, uint storage, uint pointee) {
@@ -327,6 +343,7 @@ fn void Writer.note_storage(&self, TypeId type, bool push) {
             }
         case VECTOR:
         case ARRAY:
+        case MATRIX:
             self.note_storage(info.element, push);
         case STRUCT:
             foreach (member : self.types.members_of(type)) self.note_storage(member.type, push);
@@ -657,6 +674,10 @@ fn void Writer.write_inst(&self, ValueId id) {
         case BIT_XOR:
         case SHL:
         case SHR:
+            if (self.types.kind(self.flat(f.type_of((ValueId)inst.a))) == MATRIX) {
+                result = self.matrix_arithmetic(&inst);
+                break;
+            }
             result = self.op(self.arithmetic_op(inst.op, inst.type), self.type_id(inst.type),
                 { self.value((ValueId)inst.a), self.value((ValueId)inst.b) });
         case EQ:
@@ -667,6 +688,10 @@ fn void Writer.write_inst(&self, ValueId id) {
         case GE:
             result = self.comparison(inst.op, (ValueId)inst.a, (ValueId)inst.b, inst.type);
         case NEG:
+            if (self.types.kind(self.flat(inst.type)) == MATRIX) {
+                result = self.matrix_arithmetic(&inst);
+                break;
+            }
             ushort op = self.component_kind(inst.type) == FLOAT ? OP_F_NEGATE : OP_S_NEGATE;
             result = self.op(op, self.type_id(inst.type), { self.value((ValueId)inst.a) });
         case BIT_NOT:
@@ -873,6 +898,7 @@ fn ushort Writer.arithmetic_op(&self, Op op, TypeId type) {
    `result` keeps one bool for each component, as the `comp_*` methods need. *>
 fn uint Writer.comparison(&self, Op op, ValueId a, ValueId b, TypeId result) {
     TypeId type = self.function.type_of(a);
+    if (self.types.kind(self.flat(type)) == MATRIX) return self.matrix_comparison(op, a, b);
     TypeKind kind = self.component_kind(type);
     bool signed = self.component_signed(type);
     ushort code;
@@ -1098,6 +1124,7 @@ fn void Writer.declare_push_block(&self, TypeId type, String name) {
     emit(&self.decorations, OP_DECORATE, { block, DECORATION_BLOCK });
     foreach (index, member : self.push_members) {
         emit(&self.decorations, OP_MEMBER_DECORATE, { block, (uint)index, DECORATION_OFFSET, member.offset });
+        self.decorate_matrix(block, (uint)index, member.type);
     }
     self.name(block, string::tformat("%s_push_block", self.types.name(type)));
     uint variable = self.new_id();
