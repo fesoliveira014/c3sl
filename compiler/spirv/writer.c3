@@ -1,6 +1,10 @@
 module c3slc::spirv;
 import std::collections::list;
-import c3slc::check @public, c3slc::ir @public;
+import c3slc, c3slc::check @public, c3slc::ir @public;
+
+<* The most bytes of source text in one OpSource or OpSourceContinued, so that the instruction stays under
+   65535 words. *>
+const uint MAX_SOURCE_CHUNK = 260000;
 
 struct PointerType {
     uint storage;
@@ -75,14 +79,23 @@ struct Writer {
     List{SwitchLabels} switches;
     List{uint} switch_labels;
     bool terminated;
+    SourceMap* sources;
+    List{uint} debug;
+    List{uint} file_strings;
+    uint line_file;
+    uint line_number;
+    uint line_column;
 }
 
-<* The SPIR-V module of one entry point: the entry function and the functions that it calls.
+<* The SPIR-V module of one entry point: the entry function and the functions that it calls. With `sources`,
+   the module also holds the path and the text of each source file of these functions, and the source line
+   of each statement (architecture, section 8).
    @param [&in] program : "The IR."
    @param entry : "The index of an entry point function in `program.functions`."
+   @param sources : "The source files of the compilation, or null for a module without line information."
    @return "The words of the module, in the temporary allocator." *>
-fn uint[] write_entry_point(ir::Module* program, uint entry) {
-    Writer writer = { .program = program, .types = program.types, .next_id = 1 };
+fn uint[] write_entry_point(ir::Module* program, uint entry, SourceMap* sources = null) {
+    Writer writer = { .program = program, .types = program.types, .next_id = 1, .sources = sources };
     writer.init_lists();
     writer.add_capability(CAPABILITY_SHADER);
     writer.add_capability(CAPABILITY_PHYSICAL_STORAGE_BUFFER_ADDRESSES);
@@ -123,6 +136,55 @@ fn void Writer.init_lists(&self) {
     self.switches.tinit();
     self.switch_labels.tinit();
     foreach (f : self.program.functions) self.function_ids.push(0);
+    self.debug.tinit();
+    self.file_strings.tinit();
+    if (self.sources) {
+        foreach (file : self.sources.files) self.file_strings.push(0);
+    }
+}
+
+<* The OpString of the path of the source file `source`. The first call also writes the text of the file in
+   OpSource and OpSourceContinued instructions. *>
+fn uint Writer.file_string(&self, SourceId source) {
+    if (self.file_strings[(sz)source] != 0) return self.file_strings[(sz)source];
+    SourceFile* file = c3slc::source_file(self.sources, source);
+    uint id = self.new_id();
+    self.file_strings[(sz)source] = id;
+    emit_with_string(section: &self.debug, op: OP_STRING, before: { id }, text: file.path);
+    String text = file.text;
+    bool first = true;
+    while (first || text.len > 0) {
+        sz end = text.len < MAX_SOURCE_CHUNK ? text.len : MAX_SOURCE_CHUNK;
+        while (end < text.len && end > 0 && (text[end] & 0xc0) == 0x80) end--;
+        if (first) {
+            emit_with_string(
+                section: &self.debug,
+                op:      OP_SOURCE,
+                before:  { SOURCE_LANGUAGE_UNKNOWN, 0, id },
+                text:    text[:end],
+            );
+        } else {
+            emit_with_string(section: &self.debug, op: OP_SOURCE_CONTINUED, before: {}, text: text[:end]);
+        }
+        text = text[end..];
+        first = false;
+    }
+    return id;
+}
+
+<* Write an OpLine for `span` when the module has line information, the block is open, and the line or the
+   column differs from the last OpLine of the block. *>
+fn void Writer.line(&self, SourceSpan span) {
+    if (!self.sources || span.length == 0 || self.terminated) return;
+    uint file = self.file_string(span.source);
+    SourcePosition position = c3slc::position_of(self.sources, span.source, span.offset);
+    if (file == self.line_file && position.line == self.line_number && position.column == self.line_column) {
+        return;
+    }
+    emit(&self.code, OP_LINE, { file, position.line, position.column });
+    self.line_file = file;
+    self.line_number = position.line;
+    self.line_column = position.column;
 }
 
 <* Add `function` and every function that it calls, directly or not, to `order`, each one time. *>
@@ -496,6 +558,7 @@ fn void Writer.write_function(&self, uint index, bool entry) {
         self.param_ids.push(param);
     }
     emit(&self.code, OP_LABEL, { self.new_id() });
+    self.line_file = 0;
     self.slot_variables.clear();
     foreach (&slot : f.slots) {
         if (slot.pointer_param != 0) {
@@ -568,6 +631,7 @@ fn void Writer.write_switch(&self, Item* item) {
 fn void Writer.label(&self, uint id) {
     emit(&self.code, OP_LABEL, { id });
     self.terminated = false;
+    self.line_file = 0;
 }
 
 fn void Writer.branch(&self, uint target) {
@@ -582,6 +646,7 @@ fn void Writer.write_block(&self, BlockId block) {
     while (id != ir::NO_ITEM) {
         Item item = *f.item(id);
         id = item.next;
+        self.line(item.span);
         switch (item.kind) {
             case INST:
                 self.write_inst(item.value);
@@ -1281,6 +1346,7 @@ fn uint[] Writer.assemble(&self, uint entry) {
             if (io.builtin == FRAG_DEPTH) emit(&words, OP_EXECUTION_MODE, { id, EXECUTION_MODE_DEPTH_REPLACING });
         }
     }
+    foreach (word : self.debug) words.push(word);
     foreach (word : self.names) words.push(word);
     foreach (word : self.decorations) words.push(word);
     foreach (word : self.globals) words.push(word);

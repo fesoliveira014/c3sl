@@ -1,6 +1,6 @@
 module c3slc::ir;
 import std::collections::list;
-import c3slc::check @public;
+import c3slc, c3slc::check @public;
 
 typedef ValueId = uint;
 typedef SlotId = uint;
@@ -103,9 +103,11 @@ struct Inst {
    condition, or NO_VALUE for a loop without one; `second` is the body; `third` is the continue block;
    `back` is the condition at its end, or NO_VALUE. RETURN: `value` is the result or NO_VALUE. SWITCH:
    `value` is the selector, an integer, and `index` the switch in `Function.switches`. NEXTCASE ends a body of
-   the innermost switch and goes on to its next body. *>
+   the innermost switch and goes on to its next body. `span` is the first token of the statement that made
+   the item, or has the length 0 when no statement made it. *>
 struct Item {
     ItemKind kind;
+    SourceSpan span;
     ValueId value;
     BlockId first;
     BlockId second;
@@ -175,7 +177,8 @@ struct GpuUse {
 
 <* One function. Index 0 of `insts`, `items`, and `blocks` is unused, so 0 can mean "none". `gpu_uses`
    lists the types that the function reads or writes in GPU memory, apart from its push block. `io` lists the
-   inputs and outputs of an entry point. *>
+   inputs and outputs of an entry point. During the lowering, `span` is the source position that `add_item`
+   gives to each new item. *>
 struct Function {
     String name;
     String module_name;
@@ -194,6 +197,7 @@ struct Function {
     List{SwitchInfo} switches;
     List{SwitchTarget} switch_targets;
     List{BlockId} switch_bodies;
+    SourceSpan span;
 }
 
 <* The IR of a compilation. It uses the type table of the checker. Destroy it with destroy_module. *>
@@ -279,6 +283,7 @@ fn SlotId Function.add_slot(&self, String name, TypeId type) {
 }
 
 fn ItemId Function.add_item(&self, BlockId block, Item item) {
+    item.span = self.span;
     self.items.push(item);
     ItemId id = (ItemId)(self.items.len() - 1);
     Block* target = self.block(block);

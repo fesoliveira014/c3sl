@@ -19,7 +19,10 @@ attribute. Phase 1 is done: the `gpu.c3l` getting-started example and a
 workgroup histogram run from c3sl on the migration branch (architecture,
 section 10.1). Phase 2, the graphics stages and the matrix types, is done:
 the `gpu.c3l` graphics test shaders and its matrix root test run from c3sl
-on the migration branch. Phase 3, the language breadth, is in progress
+on the migration branch. Phase 3, the language breadth, is done: methods,
+generic functions, `switch`, `foreach`, `defer`, the compile-time forms,
+shared `.c3` functions, the `std::math` subset, subgroup operations, and
+source lines (`-g`). Phase 4, the mesh and ray tracing stages, is next
 (architecture, section 13).
 These documents are the source of truth:
 
@@ -118,6 +121,7 @@ The program writes one SPIR-V file for each entry point, as
 
 ```sh
 build/c3slc -o build -I lib/c3sl.c3l -I test/shaders test/shaders/doubler.c3sl
+build/c3slc -g -o build -I lib/c3sl.c3l -I test/shaders test/shaders/doubler.c3sl   # with source lines
 build/c3slc --check -I lib/c3sl.c3l -I test/shaders test/shaders/doubler.c3sl
 build/c3slc --check --profile std430 -I lib/c3sl.c3l -I test/shaders test/shaders/histogram.c3sl
 build/c3slc --check -D FAST_WEIGHTS -I lib/c3sl.c3l -I test/shaders test/shaders/compile_time.c3sl

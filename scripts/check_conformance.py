@@ -6,8 +6,8 @@ rejects a C3 feature on purpose. Each line of a case file is one body. The
 script puts the body in a compute entry point (TEMPLATE below), checks the
 shader with `c3slc --check` and with `c3c compile -C -D C3SL`, and compares
 the two results. When both accept the shader, the script also compiles it
-with c3slc and checks the SPIR-V with `spirv-val` for Vulkan 1.3 with the
-scalar block layout.
+with c3slc, with the source lines (-g), and checks the SPIR-V with
+`spirv-val` for Vulkan 1.3 with the scalar block layout.
 
 A case file line is one of:
   # comment
@@ -110,7 +110,7 @@ def compile_and_validate(compiler, shader, folder):
     output = folder / "spv"
     output.mkdir()
     result = subprocess.run(
-        [str(compiler), "-o", str(output), "-I", str(ROOT / "lib" / "c3sl.c3l"), "-I", str(SHARED.parent),
+        [str(compiler), "-g", "-o", str(output), "-I", str(ROOT / "lib" / "c3sl.c3l"), "-I", str(SHARED.parent),
          str(shader)],
         capture_output=True, text=True, cwd=folder)
     if result.returncode != 0:

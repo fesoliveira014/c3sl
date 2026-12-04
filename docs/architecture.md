@@ -488,7 +488,8 @@ For each shader module `c3slc` writes:
   `<module>` is the last part of the module name. `<entry>` is the name of the
   function. The file holds one entry point and only the code and the types
   that this entry point reaches. It declares only the capabilities that this
-  entry point needs.
+  entry point needs. With the option `-g`, the file also holds source line
+  information (see below).
 - **`<module>.c3`**: one generated C3 file with the same module name as the
   shader. For each entry point it embeds the SPIR-V with `$embed`, declares
   the entry point name, says whether the entry point needs
@@ -504,6 +505,27 @@ For each shader module `c3slc` writes:
 Today `c3slc` writes the SPIR-V files and the generated binding. The option
 `-o <dir>` names the directory for them; the default is the current
 directory. The reflection data and the dependency file do not exist yet.
+
+**Source line information.** With `-g`, as with `c3c -g`, each SPIR-V file
+holds the core SPIR-V debug instructions, so a tool such as a graphics
+debugger can show the source of an instruction:
+
+- one `OpString` with the path of each source file that has code in the
+  entry point: the shader file, and each shared `.c3i` or `.c3` file whose
+  functions it calls;
+- one `OpSource` for each such file, with the full source text. SPIR-V has
+  no language number for C3, so the language is `Unknown` (0). A text that
+  does not fit in one instruction continues in `OpSourceContinued`
+  instructions;
+- an `OpLine` with the line and the column of the first token of each
+  statement, before the first instruction of the statement. The return at
+  the end of a function has the line of its closing brace.
+
+The opcodes come from `spirv.core.grammar.json` of the Vulkan SDK. Without
+`-g` the file has none of these instructions. `scripts/check_conformance.py`
+compiles each case with `-g`, and `spirv-val` accepts the result. The richer
+`NonSemantic.Shader.DebugInfo.100` instructions (local variables, types,
+and scopes) are not planned yet.
 
 For example, `triangle.c3sl` declares `module demo::triangle;` and has the
 entry points `vertex` and `fragment`. It imports the shared file
@@ -687,7 +709,9 @@ have the sizes of `INLINE_ROOT_OFFSET_COMPUTE` and
 
 Phase 3 has these steps. Each step ends with a commit. The exit condition
 counts an item as open when the language definition marks it "planned" or
-"phase 3". An item marked "later" stays deferred.
+"phase 3". An item marked "later" stays deferred. All steps are done, and the
+language definition marks no item "planned" or "phase 3", so phase 3 is
+done.
 
 | Step | Content | State |
 |---|---|---|
@@ -698,7 +722,7 @@ counts an item as open when the language definition marks it "planned" or
 | 5 | Shared functions in `.c3` files, with `tlocal` variables. A write to a bitstruct field. | Done. `random.c3` and `shared_random.c3sl` test the shared functions; `flags.c3sl` writes bitstruct fields in GPU memory. Initializer lists for a bitstruct came with the writes. |
 | 6 | The rest of the `std::math` subset, such as `select`. | Done: `select`, `atan2`, the hyperbolic functions, `deg_to_rad`, `rad_to_deg`, `sqr`, and `hypot`. A `double` argument of a function whose GLSL.std.450 instruction takes no 64-bit float is now an error; before, `spirv-val` rejected the output. |
 | 7 | Subgroup operations, and the subgroup groups that each entry point needs, in the binding. `particles.c3sl` needs them. | Done |
-| 8 | Source line information in the SPIR-V. | Open |
+| 8 | Source line information in the SPIR-V. | Done |
 
 `gpu.c3l` takes the migration when c3sl has parity with the current `.abi`
 schema. Parity means that each declaration form of the schema (`const`,

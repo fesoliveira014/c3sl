@@ -27,6 +27,20 @@ fn uint[] spirv_text(String text, String entry = "compute") {
     unreachable("no entry point");
 }
 
+<* Like spirv_text, with the source files and the source lines in the SPIR-V. *>
+fn uint[] spirv_with_lines(String text) {
+    Compilation compilation = check_text(string::tformat("%s%s", CHECK_PREFIX, text));
+    defer c3slc::destroy_compilation(&compilation);
+    assert_no_check_errors(&compilation);
+    c3slc::lower_modules(&compilation);
+    foreach (index, &function : compilation.program.functions) {
+        if (function.stage != NONE) {
+            return spirv::write_entry_point(&compilation.program, (uint)index, &compilation.sources);
+        }
+    }
+    unreachable("no entry point");
+}
+
 fn usz count_instructions(uint[] words, ushort op) {
     usz count = 0;
     usz index = 5;
@@ -74,6 +88,46 @@ fn void test_doubler_spirv() @test {
         assert(mode[1..] == { spirv::EXECUTION_MODE_LOCAL_SIZE, 64, 1, 1 });
         uint[] load = find_instruction(words, spirv::OP_COPY_LOGICAL);
         assert(load.len == 3, "the root record is not copied from its layout type");
+    };
+}
+
+fn void test_source_lines() @test {
+    const String BODY = "\nfn void compute(DoublerPush push @Push) @Compute @LocalSize(1, 1, 1) {\n"
+        +++ "    DoublerRoot root = push.root.load();\n    root.count = 2;\n}\n";
+    uint function_line = 2;
+    foreach (c : CHECK_PREFIX) {
+        if (c == '\n') function_line++;
+    }
+    @pool() {
+        uint[] words = spirv_text(BODY);
+        assert(count_instructions(words, spirv::OP_LINE) == 0, "a module without -g has an OpLine");
+        assert(count_instructions(words, spirv::OP_STRING) == 0 && count_instructions(words, spirv::OP_SOURCE) == 0);
+        words = spirv_with_lines(BODY);
+        assert(count_instructions(words, spirv::OP_STRING) == 1, "one source file needs one OpString");
+        assert(count_instructions(words, spirv::OP_SOURCE) == 1);
+        assert(count_instructions(words, spirv::OP_SOURCE_CONTINUED) == 0);
+        bool[3] found;
+        usz index = 5;
+        while (index < words.len) {
+            uint count = words[index] >> 16;
+            if ((ushort)(words[index] & 0xffff) == spirv::OP_LINE) {
+                uint line = words[index + 2];
+                uint column = words[index + 3];
+                if (line == function_line + 1 && column == 5) found[0] = true;
+                if (line == function_line + 2 && column == 5) found[1] = true;
+                if (line == function_line + 3 && column == 1) found[2] = true;
+            }
+            index += count;
+        }
+        assert(found[0] && found[1] && found[2], "the OpLine instructions miss a statement or the closing brace");
+        DString long_source;
+        long_source.tinit();
+        long_source.append(BODY);
+        long_source.append("// ");
+        for (uint i = 0; i < 300000; i++) long_source.append_char('x');
+        long_source.append_char('\n');
+        words = spirv_with_lines(long_source.str_view());
+        assert(count_instructions(words, spirv::OP_SOURCE_CONTINUED) == 1, "a long source needs OpSourceContinued");
     };
 }
 

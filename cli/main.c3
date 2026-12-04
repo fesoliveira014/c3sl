@@ -14,6 +14,7 @@ Options:
   -o <dir>         Write the output files to <dir>. The default is the current directory.
   -I <dir>         Search <dir> and its subdirectories for imported modules.
   -D <name>        Define the feature flag <name> for '@feat' and '$feat', as 'c3c -D' does.
+  -g               Put the source files and the source line of each statement in the SPIR-V.
   --profile <name> The layout validation profile: 'scalar' (the default) or 'std430'.
   --check          Parse and check the input files and the files that they import. Write nothing.
   --list-modules   List the files that the input files import, directly or not.
@@ -41,6 +42,7 @@ struct Arguments {
     List{String} features;
     String output_dir;
     c3slc::LayoutProfile profile;
+    bool debug_lines;
 }
 
 faultdef INVALID_ARGUMENTS;
@@ -112,6 +114,8 @@ fn void? parse_arguments(String[] args, Arguments* arguments) {
                         io::eprintfn("c3slc: '--profile' must be followed by 'scalar' or 'std430'");
                         return INVALID_ARGUMENTS~;
                 }
+            case arg == "-g":
+                arguments.debug_lines = true;
             case arg == "--check":
                 arguments.mode = CHECK;
             case arg == "--list-modules":
@@ -171,7 +175,7 @@ fn int run(Arguments* arguments) {
                     if (arguments.profile == STD430) failure = @catch(c3slc::check_std430_profile(&compilation));
                 }
                 if (!failure && arguments.mode == COMPILE) {
-                    failure = @catch(c3slc::write_spirv(&compilation, arguments.output_dir));
+                    failure = @catch(c3slc::write_spirv(&compilation, arguments.output_dir, arguments.debug_lines));
                     if (!failure) failure = @catch(c3slc::write_bindings(&compilation, arguments.output_dir));
                 }
             }

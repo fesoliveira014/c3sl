@@ -172,6 +172,8 @@ fn void Lowerer.lower_function(&self, uint function, uint target, uint forms_sta
     self.function = target;
     self.file = self.info.decl.file;
     Function* ir = self.current();
+    Decl decl = *self.tree().decl(self.info.decl.decl);
+    ir.span = self.tree().span(decl.name);
     ir.stage = self.info.stage;
     ir.local_size = self.info.local_size;
     foreach (io : self.checker.io_vars.array_view()[self.info.io_start:self.info.io_count]) ir.io.push(io);
@@ -208,13 +210,14 @@ fn void Lowerer.lower_function(&self, uint function, uint target, uint forms_sta
         self.store_slot((SlotId)local, value);
         local++;
     }
-    Decl decl = *self.tree().decl(self.info.decl.decl);
     if (decl.flags.short_body) {
+        self.current().span = self.checker.expr_span(self.file, decl.value);
         ValueId value = self.lower_expr(decl.value);
         self.add_item({ .kind = RETURN, .value = self.info.result == check::VOID_TYPE ? NO_VALUE : value });
         return;
     }
     self.lower_stmt(decl.body);
+    self.current().span = self.tree().span(decl.end - 1);
     if (!self.terminated && self.info.result == check::VOID_TYPE) self.add_item({ .kind = RETURN });
 }
 
@@ -295,6 +298,7 @@ fn void Lowerer.lower_stmt(&self, StmtId id) {
     if (id == syntax::NO_STMT || self.terminated) return;
     SyntaxTree* tree = self.tree();
     Stmt stmt = *tree.stmt(id);
+    if (stmt.kind != BLOCK) self.current().span = tree.span(stmt.token);
     switch (stmt.kind) {
         case BLOCK:
             sz mark = self.defers.len();

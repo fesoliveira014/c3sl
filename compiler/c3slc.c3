@@ -148,8 +148,9 @@ fn void lower_modules(Compilation* compilation) {
    the file.
    @param [&inout] compilation : "A compilation after lower_modules."
    @param output_dir : "The directory for the files. It must exist."
+   @param debug_lines : "Put the source files and the source line of each statement in the SPIR-V."
    @return "Nothing, or the fault of the file write." *>
-fn void? write_spirv(Compilation* compilation, String output_dir) {
+fn void? write_spirv(Compilation* compilation, String output_dir, bool debug_lines = false) {
     foreach (index, &function : compilation.program.functions) {
         if (function.stage == NONE) continue;
         @pool() {
@@ -157,7 +158,8 @@ fn void? write_spirv(Compilation* compilation, String output_dir) {
             sz? separator = module_name.rindex_of("::");
             if (try separator) module_name = module_name[separator + 2..];
             String path = string::tformat("%s/%s.%s.spv", output_dir, module_name, function.name);
-            uint[] words = spirv::write_entry_point(&compilation.program, (uint)index);
+            SourceMap* sources = debug_lines ? &compilation.sources : null;
+            uint[] words = spirv::write_entry_point(&compilation.program, (uint)index, sources);
             char[] bytes = ((char*)words.ptr)[:words.len * 4];
             if (catch excuse = file::save(path, bytes)) {
                 compilation.failed_path = path.copy(compilation.allocator);

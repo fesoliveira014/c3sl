@@ -6,7 +6,12 @@ module c3slc::spirv;
 const uint MAGIC = 0x07230203;
 const uint VERSION_1_6 = 0x00010600;
 
+const ushort OP_SOURCE_CONTINUED = 2;
+const ushort OP_SOURCE = 3;
 const ushort OP_NAME = 5;
+const ushort OP_STRING = 7;
+const ushort OP_LINE = 8;
+const uint SOURCE_LANGUAGE_UNKNOWN = 0;
 const ushort OP_MEMBER_NAME = 6;
 const ushort OP_MEMORY_MODEL = 14;
 const ushort OP_ENTRY_POINT = 15;
