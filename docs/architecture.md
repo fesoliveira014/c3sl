@@ -687,7 +687,7 @@ counts an item as open when the language definition marks it "planned" or
 | 3 | Generic functions. | Done |
 | 4 | Compile time: `$if`, `$assert`, `$feat(...)`, and constant initializer lists. `sprites.c3sl` needs the constant lists. | Done. `sprites.c3sl` now compiles, and `spirv-val` accepts both of its entry points. |
 | 5 | Shared functions in `.c3` files, with `tlocal` variables. A write to a bitstruct field. | Done. `random.c3` and `shared_random.c3sl` test the shared functions; `flags.c3sl` writes bitstruct fields in GPU memory. Initializer lists for a bitstruct came with the writes. |
-| 6 | The rest of the `std::math` subset, such as `select`. | Open |
+| 6 | The rest of the `std::math` subset, such as `select`. | Done: `select`, `atan2`, the hyperbolic functions, `deg_to_rad`, `rad_to_deg`, `sqr`, and `hypot`. A `double` argument of a function whose GLSL.std.450 instruction takes no 64-bit float is now an error; before, `spirv-val` rejected the output. |
 | 7 | Subgroup operations, and the subgroup groups that each entry point needs, in the binding. `particles.c3sl` needs them. | Open |
 | 8 | Source line information in the SPIR-V. | Open |
 
@@ -797,8 +797,9 @@ when it has code.
   `statement_bodies.txt` the cases for `switch`, `foreach`, and `defer`,
   `method_bodies.txt` the cases for methods, `generic_bodies.txt` the cases
   for generic functions, `compile_time_bodies.txt` the cases for the
-  compile-time forms and the constant lists, and `bitstruct_bodies.txt` the
-  cases for bitstruct fields.
+  compile-time forms and the constant lists, `bitstruct_bodies.txt` the
+  cases for bitstruct fields, and `math_bodies.txt` the cases for the
+  `std::math` subset.
   The cases are compute bodies, so a vertex or fragment feature has its test
   shader in `test/shaders`, such as `quad.c3sl`.
 - **Shared memory.** A test shader with a workgroup variable, an atomic

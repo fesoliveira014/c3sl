@@ -40,6 +40,18 @@ enum MathFunction {
     REFLECT,
     CROSS,
     LERP,
+    SINH,
+    COSH,
+    TANH,
+    ASINH,
+    ACOSH,
+    ATANH,
+    ATAN2,
+    DEG_TO_RAD,
+    RAD_TO_DEG,
+    HYPOT,
+    SQR,
+    SELECT,
     SUM,
     PRODUCT,
     MIN_ELEMENT,
@@ -68,6 +80,8 @@ fn uint MathFunction.arity(self) {
         case MAX:
         case STEP:
         case LOG:
+        case ATAN2:
+        case HYPOT:
         case DOT:
         case DISTANCE:
         case REFLECT:
@@ -83,6 +97,7 @@ fn uint MathFunction.arity(self) {
         case FMA:
         case SMOOTHSTEP:
         case LERP:
+        case SELECT:
             return 3;
         default:
             return 1;
@@ -102,6 +117,49 @@ fn bool MathFunction.takes_integers(self) {
         case MIN_ELEMENT:
         case MAX_ELEMENT:
         case POPCOUNT:
+        case SELECT:
+            return true;
+        default:
+            return false;
+    }
+}
+
+<* True when the GLSL.std.450 instruction of the function takes 16-bit and 32-bit floats only. spirv-val
+   rejects a `double` operand of these instructions. *>
+fn bool MathFunction.float32_only(self) {
+    switch (self) {
+        case SIN:
+        case COS:
+        case TAN:
+        case ASIN:
+        case ACOS:
+        case ATAN:
+        case EXP:
+        case EXP2:
+        case LN:
+        case LOG2:
+        case LOG:
+        case POW:
+        case SINH:
+        case COSH:
+        case TANH:
+        case ASINH:
+        case ACOSH:
+        case ATANH:
+        case ATAN2:
+            return true;
+        default:
+            return false;
+    }
+}
+
+<* True when the C3 macro takes a scalar only. *>
+fn bool MathFunction.scalar_only(self) {
+    switch (self) {
+        case ASINH:
+        case ACOSH:
+        case ATANH:
+        case ATAN2:
             return true;
         default:
             return false;
@@ -150,6 +208,18 @@ fn bool Checker.math_named(&self, Context context, Name name, MathFunction* func
         case "clamp": *function = CLAMP;
         case "fma": *function = FMA;
         case "lerp": *function = LERP;
+        case "sinh": *function = SINH;
+        case "cosh": *function = COSH;
+        case "tanh": *function = TANH;
+        case "asinh": *function = ASINH;
+        case "acosh": *function = ACOSH;
+        case "atanh": *function = ATANH;
+        case "atan2": *function = ATAN2;
+        case "deg_to_rad": *function = DEG_TO_RAD;
+        case "rad_to_deg": *function = RAD_TO_DEG;
+        case "hypot": *function = HYPOT;
+        case "sqr": *function = SQR;
+        case "select": *function = SELECT;
         default: return false;
     }
     return true;
@@ -195,8 +265,8 @@ fn bool math_method_named(String name, MathFunction* function) {
 
 <* Check a call of a math function. `values` holds the argument expressions; for a method, the receiver is
    the first. All arguments get the type of the main argument: the receiver, `x` of `step` and `smoothstep`,
-   or the first argument. `lerp` takes a scalar amount. A method passes the type of its receiver, which
-   is checked already. *>
+   `then_value` of `select`, or the first argument. `lerp` takes a scalar amount, and `select` a mask of bool.
+   A method passes the type of its receiver, which is checked already. *>
 fn TypeId Checker.check_math(
     &self, Context context, ExprId id, MathFunction function, ExprId[] values, TypeId receiver, SourceSpan span
 ) {
@@ -207,7 +277,7 @@ fn TypeId Checker.check_math(
         self.error(span, "'%s' takes %d arguments", name, function.arity() - (method ? 1 : 0));
         return POISON_TYPE;
     }
-    usz main = function == STEP || function == SMOOTHSTEP ? values.len - 1 : 0;
+    usz main = function == STEP || function == SMOOTHSTEP ? values.len - 1 : function == SELECT ? 1 : 0;
     TypeId type = method ? receiver : self.check_expr(context, values[main]);
     if (type == POISON_TYPE) return POISON_TYPE;
     TypeId flat = self.types.flat(type);
@@ -225,6 +295,17 @@ fn TypeId Checker.check_math(
         self.error(main_span, "'popcount' needs an integer, not '%s'", self.types.name(type));
         return POISON_TYPE;
     }
+    if (function.float32_only() && kind == FLOAT && self.types.get(scalar).size == 8) {
+        self.error(
+            main_span, "c3sl has '%s' for float only, not '%s': its GLSL.std.450 instruction takes no 64-bit float",
+            name, self.types.name(type));
+        return POISON_TYPE;
+    }
+    if (function.scalar_only() && vector) {
+        self.error(main_span, "'%s' takes a scalar, as in C3, not '%s'", name, self.types.name(type));
+        return POISON_TYPE;
+    }
+    if (function == SELECT) return self.check_select(context, id, values, type, span);
     bool needs_vector = function == DOT || function == LENGTH || function == DISTANCE || function == NORMALIZE ||
         function == REFLECT || function == CROSS || function == SUM || function == PRODUCT ||
         function == MIN_ELEMENT || function == MAX_ELEMENT || function >= COMP_LT && function <= COMP_NE;
@@ -240,6 +321,20 @@ fn TypeId Checker.check_math(
     foreach (index, value : values) {
         if ((usz)index == main) {
             self.convert(context, value, type);
+            continue;
+        }
+        if (function == ATAN2) {
+            // C3 calls atan2f only when both arguments are float; otherwise the result is a double.
+            TypeId second = self.check_expr(context, value);
+            if (second == POISON_TYPE) return POISON_TYPE;
+            if (self.types.flat(second) != FLOAT_TYPE) {
+                self.error(
+                    self.expr_span(context.file, value), "'atan2' of a float and a '%s' gives a double in C3, and "
+                    "GLSL.std.450 Atan2 takes no 64-bit float; give both arguments the type 'float'",
+                    self.types.name(second));
+                return POISON_TYPE;
+            }
+            self.convert(context, value, second);
             continue;
         }
         TypeId target = function == LERP && index == 2 ? scalar : type;
@@ -275,6 +370,41 @@ fn TypeId Checker.check_math(
         default:
             return type;
     }
+}
+
+<* `math::select(mask, then_value, else_value)`: as in C3, the values are vectors of the same type, and the
+   mask is a vector of bool with the same length. `type` is the type of `then_value`, which is checked. *>
+fn TypeId Checker.check_select(&self, Context context, ExprId id, ExprId[] values, TypeId type, SourceSpan span) {
+    TypeId flat = self.types.flat(type);
+    if (self.types.kind(flat) != VECTOR) {
+        self.error(self.expr_span(context.file, values[1]), "'select' needs vectors, not '%s'", self.types.name(type));
+        return POISON_TYPE;
+    }
+    self.convert(context, values[1], type);
+    TypeId mask_type = self.types.vector(BOOL_TYPE, self.types.get(flat).length);
+    TypeId mask = self.check_expr(context, values[0]);
+    if (mask == POISON_TYPE) return POISON_TYPE;
+    if (self.types.flat(mask) != mask_type) {
+        self.error(
+            self.expr_span(context.file, values[0]), "the mask of 'select' must be '%s', not '%s'",
+            self.types.name(mask_type), self.types.name(mask));
+        return POISON_TYPE;
+    }
+    self.convert(context, values[0], mask);
+    TypeId other = self.check_expr(context, values[2], type);
+    if (other == POISON_TYPE) return POISON_TYPE;
+    if (other != type) {
+        self.error(
+            self.expr_span(context.file, values[2]), "the values of 'select' must have the same type, as in C3: "
+            "'%s' and '%s'", self.types.name(type), self.types.name(other));
+        return POISON_TYPE;
+    }
+    self.convert(context, values[2], type);
+    ExprFacts* facts = self.facts(context.file, id);
+    facts.operation = MATH;
+    facts.index = (uint)MathFunction.SELECT.ordinal;
+    facts.function = 0;
+    return type;
 }
 
 <* The argument expressions of a call for a math function. A named argument is an error. *>

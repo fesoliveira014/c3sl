@@ -274,6 +274,11 @@ fn void test_math_errors() @test {
     expect_check_error(OPEN +++ "float x = math::sqrt(2.0f); }", "not declared in a visible module", "sqrt(");
     expect_check_error(
         HEAD +++ OPEN +++ "float[<2>] v; v = math::fma(v, { 1, 1 }, v); }", "an untyped list cannot be", "{ 1, 1 }");
+    const String LOCALS = "double d = 1.0; float f; float[<3>] v; bool[<2>] m;\n";
+    expect_check_error(HEAD +++ OPEN +++ LOCALS +++ "d = math::sin(d); }", "takes no 64-bit float", "d); }");
+    expect_check_error(HEAD +++ OPEN +++ LOCALS +++ "f = math::atan2(f, 2.0); }", "gives a double in C3", "2.0)");
+    expect_check_error(HEAD +++ OPEN +++ LOCALS +++ "v = math::asinh(v); }", "takes a scalar", "v); }");
+    expect_check_error(HEAD +++ OPEN +++ LOCALS +++ "v = math::select(m, v, v); }", "must be 'bool[<3>]'", "m, v");
 }
 
 fn void test_matrix_errors() @test {

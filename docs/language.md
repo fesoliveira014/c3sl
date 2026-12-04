@@ -1240,11 +1240,14 @@ generics of one module that have the same parameter name. With the same name,
 **A subset of `std::math`.** `c3slc` implements these C3 names with the same
 meaning, so a shared function can call them on both sides:
 
-- functions: `math::sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `exp`,
-  `exp2`, `ln`, `log2`, `log(x, base)`, `pow`, `sqrt`, `abs`, `sign`,
+- functions: `math::sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`,
+  `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh`, `exp`, `exp2`, `ln`,
+  `log2`, `log(x, base)`, `pow`, `sqrt`, `sqr`, `hypot`, `abs`, `sign`,
   `floor`, `ceil`, `trunc`, `round`, `roundeven`, `min`, `max`, `clamp`,
-  `fma`, and `lerp`. `select` is planned. `min` and `max` take two
-  arguments;
+  `fma`, `lerp`, `deg_to_rad`, `rad_to_deg`, and `select`. `min` and `max`
+  take two arguments. As in C3, `atan2`, `asinh`, `acosh`, and `atanh` take
+  a scalar, and `select(mask, then_value, else_value)` takes two vectors of
+  the same type and a `bool` vector of the same length;
 - vector methods: `.dot`, `.cross` (3 elements only), `.length`,
   `.distance`, `.normalize`, `.lerp`, `.reflect`, `.sum`, `.product`, `.min`,
   `.max`, and the `comp_*` comparisons;
@@ -1265,16 +1268,28 @@ A file names a `math::` function only when it imports `std::math` or
 untyped list such as `{ 1, 2 }`; `c3c` 0.8.6 rejects it, and so does
 `c3slc`. The checker gives all arguments the type of the main
 argument: the receiver of a method, `x` of `step` and `smoothstep`, and
-the first argument of the other functions. Only `abs`, `sign`, `min`,
-`max`, `clamp`, the reductions, and `popcount` also take integers.
+the first argument of the other functions, except the two values of
+`select`, which must have the same type. Only `abs`, `sign`, `min`, `max`,
+`clamp`, `select`, the reductions, and `popcount` also take integers.
+`math::atan2` gives a `float` only when both arguments are `float`, as in
+C3; otherwise the result is a `double`.
+
+The GLSL.std.450 instructions of the trigonometric, hyperbolic, exponential,
+and logarithmic functions and of `pow` take 16-bit and 32-bit floats only;
+`spirv-val` rejects a `double` operand. So these functions take `float`, and
+a `double` argument is an error. The other functions also take `double`.
 
 `c3slc` writes most functions as one GLSL.std.450 instruction, such as
 `Sin` or `FClamp`, and `.dot` and `.popcount` as `OpDot` and `OpBitCount`.
-The others keep the meaning of their C3 macros: `lerp` is
-`x + (y - x) * amount`, `log(x, base)` is `ln(x) / ln(base)`, `saturate`
-is a clamp to 0 and 1, and `.sum`, `.product`, `.min`, and `.max` combine
-the elements in order. `test/shaders/math.c3sl` calls each function, and
-`spirv-val` accepts its SPIR-V.
+`select` is `OpSelect`. The others keep the meaning of their C3 macros:
+`lerp` is `x + (y - x) * amount`, `log(x, base)` is `ln(x) / ln(base)`,
+`deg_to_rad(x)` is `x * (PI / 180)` and `rad_to_deg(x)` is
+`x * (180 / PI)`, with the factor rounded to the type of `x`, `sqr(x)` is
+`x * x`, `hypot(x, y)` is `sqrt(sqr(x) + sqr(y))`, `saturate` is a clamp to
+0 and 1, and `.sum`, `.product`, `.min`, and `.max` combine the elements in
+order. `copysign` and the other names of `std::math` are host-only.
+`test/shaders/math.c3sl` calls each function, and `spirv-val` accepts its
+SPIR-V.
 
 The support library declares `fract`, `saturate`, `step`, and `smoothstep`
 with a body in the interface file `c3sl/math.c3i`. `c3c` uses the body on

@@ -1,0 +1,29 @@
+# The std::math subset (language, section 13). Text before "@@" goes before the entry point.
+import std::math; @@ f = math::sinh(f) + math::cosh(f) + math::tanh(f);
+import std::math; @@ fv = math::sinh(fv) + math::cosh(fv) + math::tanh(fv);
+import std::math; @@ f = math::asinh(f) + math::acosh(f + 1) + math::atanh(f * 0.5f);
+import std::math; @@ fv = math::asinh(fv);
+import std::math; @@ f = math::atan2(f, 2.0f);
+import std::math; @@ f = math::atan2(f, 2.0);
+reject: import std::math; @@ d = math::atan2(f, 2.0); # C3 gives a double, and GLSL.std.450 Atan2 takes no 64-bit float
+import std::math; @@ fv.xy = math::atan2(fv.xy, fv.yz);
+import std::math; @@ f = math::deg_to_rad(f) + math::rad_to_deg(f);
+import std::math; @@ fv = math::deg_to_rad(fv) + math::rad_to_deg(fv);
+import std::math; @@ d = math::deg_to_rad(d);
+import std::math; @@ f = math::hypot(f, 3.0f) + math::sqr(f);
+import std::math; @@ fv = math::sqr(fv) + math::hypot(fv, fv);
+import std::math; @@ i = math::sqr(i);
+import std::math; @@ d = math::sqr(d) + math::hypot(d, d);
+import std::math; @@ bool[<3>] m = fv.comp_gt(fv); fv = math::select(m, fv, (float[<3>]){ 1, 2, 3 });
+import std::math; @@ bool[<3>] m; uv = math::select(m, uv, uv * 2);
+import std::math; @@ bool[<3>] m; int[<3>] a; a = math::select(m, a, a);
+import std::math; @@ bool m; f = math::select(m, f, f);
+import std::math; @@ bool[<2>] m; fv = math::select(m, fv, fv);
+import std::math; @@ bool[<3>] m; double[<3>] dv; fv = (float[<3>])math::select(m, fv, dv);
+import std::math; @@ bool[<3>] m; fv = math::select(m, fv, { 1, 2, 3 });
+import std::math; @@ d = math::sqrt(d) + math::floor(d) + math::fma(d, d, d) + math::clamp(d, 0.0, 1.0);
+reject: import std::math; @@ d = math::sin(d); # GLSL.std.450 Sin takes no 64-bit float
+reject: import std::math; @@ d = math::pow(d, 2.0); # GLSL.std.450 Pow takes no 64-bit float
+reject: import std::math; @@ d = math::sinh(d); # GLSL.std.450 Sinh takes no 64-bit float
+reject: import std::math; @@ d = math::atan2(d, d); # GLSL.std.450 Atan2 takes no 64-bit float
+reject: import std::math; @@ d = math::log(d, 2.0); # GLSL.std.450 Log takes no 64-bit float

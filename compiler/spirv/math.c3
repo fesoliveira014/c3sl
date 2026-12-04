@@ -30,6 +30,13 @@ fn uint glsl_std_instruction(MathFunction function, TypeKind kind, bool signed) 
         case MAX: return real ? 40 : signed ? 42 : 41;
         case CLAMP: return real ? 43 : signed ? 45 : 44;
         case FMA: return 50;
+        case SINH: return 19;
+        case COSH: return 20;
+        case TANH: return 21;
+        case ASINH: return 22;
+        case ACOSH: return 23;
+        case ATANH: return 24;
+        case ATAN2: return 25;
         case FRACT: return 10;
         case STEP: return 48;
         case SMOOTHSTEP: return 49;
@@ -54,6 +61,7 @@ fn uint Writer.math(&self, Inst* inst, uint[] args) {
     if (function == DOT) return self.op(OP_DOT, result, operands.array_view());
     if (function == POPCOUNT) return self.op(OP_BIT_COUNT, result, operands.array_view());
     if (function == TRANSPOSE) return self.op(OP_TRANSPOSE, result, operands.array_view());
+    if (function == SELECT) return self.op(OP_SELECT, result, operands.array_view());
     TypeId operand = self.types.scalar_of(self.flat(self.function.type_of((ValueId)args[0])));
     TypeInfo info = *self.types.get(operand);
     uint instruction = glsl_std_instruction(function, info.kind, info.is_signed);

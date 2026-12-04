@@ -16,6 +16,10 @@ fn float[<4>] fragment(QuadPush push @Push, float[<2>] uv @Location(0), uint mas
     float[<3>] n = v.normalize() + v.reflect(v) + v.cross(v) + v.lerp(v, 0.5f);
     bool[<3>] lt = v.comp_lt(n);
     int bits = mask.popcount();
-    float total = a + b + c + d + e + (float)f + (float)g + h.x + k + n.x + (float)bits;
+    float s = math::sinh(x) + math::cosh(x) + math::tanh(x) + math::asinh(x) + math::acosh(x + 1.0f);
+    s += math::atanh(x * 0.5f) + math::atan2(x, 2.0f) + math::deg_to_rad(x) + math::rad_to_deg(x);
+    s += math::hypot(x, 2.0f) + math::sqr(x);
+    float[<3>] picked = math::select(lt, v, n);
+    float total = a + b + c + d + e + (float)f + (float)g + h.x + k + n.x + (float)bits + s + picked.y;
     return { total, lt[0] ? 1.0f : 0.0f, h.y, 1.0f };
 }

@@ -1,5 +1,5 @@
 module c3slc::ir;
-import std::collections::list;
+import std::collections::list, std::math;
 import c3slc, c3slc::check @public, c3slc::syntax @public;
 
 const uint MAX_PATH = 16;
@@ -1279,8 +1279,9 @@ fn ValueId Lowerer.math(&self, MathFunction function, TypeId type, uint[] args) 
 
 <* A math function (language, section 13). `MATH` is one GLSL.std.450 instruction or a core instruction
    for each function. The others become plain operations here, with the meaning of the C3 macros: `lerp` is
-   `x + (y - x) * amount`, `log(x, base)` is `ln(x) / ln(base)`, and `sum`, `product`, `min`, and `max` of
-   a vector combine its elements in order. *>
+   `x + (y - x) * amount`, `log(x, base)` is `ln(x) / ln(base)`, `deg_to_rad(x)` is `x * (PI / 180)`,
+   `rad_to_deg(x)` is `x * (180 / PI)`, `sqr(x)` is `x * x`, `hypot(x, y)` is `sqrt(sqr(x) + sqr(y))`, and
+   `sum`, `product`, `min`, and `max` of a vector combine its elements in order. *>
 fn ValueId Lowerer.lower_math(&self, Expr expr, ExprFacts facts) {
     SyntaxTree* tree = self.tree();
     MathFunction function = MathFunction::from_ordinal(facts.index);
@@ -1303,6 +1304,18 @@ fn ValueId Lowerer.lower_math(&self, Expr expr, ExprFacts facts) {
             ValueId x = self.math(LN, operand, { values[0] });
             ValueId base = self.math(LN, operand, { values[1] });
             return self.emit({ .op = DIV, .type = operand, .a = (uint)x, .b = (uint)base });
+        case DEG_TO_RAD:
+        case RAD_TO_DEG:
+            double factor = function == DEG_TO_RAD ? math::PI / 180 : 180 / math::PI;
+            ValueId scale = self.constant(operand, check::float_value(factor));
+            return self.emit({ .op = MUL, .type = operand, .a = values[0], .b = (uint)scale });
+        case SQR:
+            return self.emit({ .op = MUL, .type = operand, .a = values[0], .b = values[0] });
+        case HYPOT:
+            ValueId xx = self.emit({ .op = MUL, .type = operand, .a = values[0], .b = values[0] });
+            ValueId yy = self.emit({ .op = MUL, .type = operand, .a = values[1], .b = values[1] });
+            ValueId total = self.emit({ .op = ADD, .type = operand, .a = (uint)xx, .b = (uint)yy });
+            return self.math(SQRT, operand, { (uint)total });
         case SATURATE:
             ValueId zero = self.constant(operand, check::float_value(0.0));
             ValueId one = self.constant(operand, check::float_value(1.0));
