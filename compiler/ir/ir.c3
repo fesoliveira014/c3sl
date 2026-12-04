@@ -46,6 +46,7 @@ enum Op {
     DERIVATIVE,
     RESOURCE,
     RESOURCE_METHOD,
+    MATH,
     SLOT_POINTER,
     ADD,
     SUB,

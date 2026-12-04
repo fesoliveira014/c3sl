@@ -231,3 +231,10 @@ const uint CAPABILITY_SHADER_NON_UNIFORM = 5301;
 const uint CAPABILITY_RUNTIME_DESCRIPTOR_ARRAY = 5302;
 const uint CAPABILITY_SAMPLED_IMAGE_ARRAY_NON_UNIFORM_INDEXING = 5307;
 const uint CAPABILITY_STORAGE_IMAGE_ARRAY_NON_UNIFORM_INDEXING = 5309;
+
+// Math functions. The values come from spirv.core.grammar.json and extinst.glsl.std.450.grammar.json of
+// the Vulkan SDK 1.4.357.0.
+const ushort OP_EXT_INST_IMPORT = 11;
+const ushort OP_EXT_INST = 12;
+const ushort OP_DOT = 148;
+const ushort OP_BIT_COUNT = 205;

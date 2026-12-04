@@ -55,6 +55,7 @@ struct Writer {
     List{uint} io_variables;
     List{SampledImageType} sampled_types;
     List{SampledImageType} depth_types;
+    uint glsl_std;
     uint entry;
     uint push_variable;
     List{uint} global_variables;
@@ -614,6 +615,8 @@ fn void Writer.write_inst(&self, ValueId id) {
             result = self.resource_value(&inst);
         case RESOURCE_METHOD:
             result = self.resource_method(&inst, args);
+        case MATH:
+            result = self.math(&inst, args);
         case DISCARD:
             emit(&self.code, OP_TERMINATE_INVOCATION, {});
             self.label(self.new_id());
@@ -662,7 +665,7 @@ fn void Writer.write_inst(&self, ValueId id) {
         case LE:
         case GT:
         case GE:
-            result = self.comparison(inst.op, (ValueId)inst.a, (ValueId)inst.b);
+            result = self.comparison(inst.op, (ValueId)inst.a, (ValueId)inst.b, inst.type);
         case NEG:
             ushort op = self.component_kind(inst.type) == FLOAT ? OP_F_NEGATE : OP_S_NEGATE;
             result = self.op(op, self.type_id(inst.type), { self.value((ValueId)inst.a) });
@@ -866,8 +869,9 @@ fn ushort Writer.arithmetic_op(&self, Op op, TypeId type) {
     }
 }
 
-<* A comparison. Two vectors are equal when all their components are equal (C3 `==` on vectors). *>
-fn uint Writer.comparison(&self, Op op, ValueId a, ValueId b) {
+<* A comparison. Two vectors are equal when all their components are equal (C3 `==` on vectors). A vector
+   `result` keeps one bool for each component, as the `comp_*` methods need. *>
+fn uint Writer.comparison(&self, Op op, ValueId a, ValueId b, TypeId result) {
     TypeId type = self.function.type_of(a);
     TypeKind kind = self.component_kind(type);
     bool signed = self.component_signed(type);
@@ -898,6 +902,7 @@ fn uint Writer.comparison(&self, Op op, ValueId a, ValueId b) {
     if (info.kind != VECTOR) return self.op(code, self.type_id(check::BOOL_TYPE), { self.value(a), self.value(b) });
     uint bools = self.type_id(self.types.vector(check::BOOL_TYPE, info.length));
     uint each = self.op(code, bools, { self.value(a), self.value(b) });
+    if (self.types.kind(result) == VECTOR) return each;
     return self.op(op == EQ ? OP_ALL : OP_ANY, self.type_id(check::BOOL_TYPE), { each });
 }
 
@@ -1133,6 +1138,9 @@ fn uint[] Writer.assemble(&self, uint entry) {
     words.push(self.next_id);
     words.push(0);
     foreach (capability : self.capabilities) emit(&words, OP_CAPABILITY, { capability });
+    if (self.glsl_std != 0) {
+        emit_with_string(section: &words, op: OP_EXT_INST_IMPORT, before: { self.glsl_std }, text: "GLSL.std.450");
+    }
     emit(&words, OP_MEMORY_MODEL, { ADDRESSING_MODEL_PHYSICAL_STORAGE_BUFFER64, MEMORY_MODEL_GLSL450 });
     uint id = self.function_ids[(sz)entry];
     uint model = EXECUTION_MODEL_GL_COMPUTE;

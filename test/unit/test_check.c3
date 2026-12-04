@@ -262,3 +262,14 @@ Texture2d{uint} u @Binding(0, 2);
         DECLS +++ "fn float[<4>] fragment() @Fragment { return t.load({ 0, 0 }); }",
         "'Texture2d{float}' has no method 'load'", "load");
 }
+
+fn void test_math_errors() @test {
+    const String HEAD = "import std::math;\n";
+    const String OPEN = "fn void compute(DoublerPush push @Push) @Compute @LocalSize(1, 1, 1) {\n";
+    expect_check_error(HEAD +++ OPEN +++ "int x = 2; float y = math::sin(x); }", "'sin' needs a float", "x); }");
+    expect_check_error(HEAD +++ OPEN +++ "float x = math::pow(1.0f); }", "'pow' takes 2 arguments", "pow(");
+    expect_check_error(
+        HEAD +++ OPEN +++ "float[<2>] v; float x = v.cross(v); }", "'cross' for 3-element vectors only", "v.cross");
+    expect_check_error(HEAD +++ OPEN +++ "float x = 1.0f; float y = x.dot(x); }", "a method of a vector", "x.dot");
+    expect_check_error(OPEN +++ "float x = math::sqrt(2.0f); }", "not declared in a visible module", "sqrt(");
+}

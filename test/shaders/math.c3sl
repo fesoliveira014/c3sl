@@ -1,0 +1,21 @@
+module shader_test::math_pass;
+import c3sl, std::math, shader_test::quad;
+
+fn float[<4>] fragment(QuadPush push @Push, float[<2>] uv @Location(0), uint mask @Location(1) @Flat) @Fragment {
+    float x = uv.x;
+    float a = math::sin(x) + math::cos(x) + math::tan(x) + math::asin(x) + math::acos(x) + math::atan(x);
+    float b = math::exp(x) + math::exp2(x) + math::ln(x) + math::log2(x) + math::log(x, 10.0f);
+    float c = math::pow(x, 2.0f) + math::sqrt(x) + math::abs(x) + math::sign(x) + math::floor(x) + math::ceil(x);
+    float d = math::trunc(x) + math::round(x) + math::roundeven(x) + math::fma(x, 2.0f, 1.0f);
+    float e = math::min(x, 1.0f) + math::max(x, 0.0f) + math::clamp(x, 0.0f, 1.0f);
+    int f = math::abs((int)mask - 4) + math::min((int)mask, 3) + math::clamp((int)mask, 1, 2);
+    uint g = math::max(mask, 2u) + math::clamp(mask, 1u, 5u);
+    float[<2>] h = c3sl::fract(uv) + c3sl::saturate(uv) + c3sl::step(0.5f, uv) + c3sl::smoothstep(0.0f, 1.0f, uv);
+    float[<3>] v = { uv.x, uv.y, 1.0f };
+    float k = v.dot(v) + v.length() + v.distance(v) + v.sum() + v.product() + v.min() + v.max();
+    float[<3>] n = v.normalize() + v.reflect(v) + v.cross(v) + v.lerp(v, 0.5f);
+    bool[<3>] lt = v.comp_lt(n);
+    int bits = mask.popcount();
+    float total = a + b + c + d + e + (float)f + (float)g + h.x + k + n.x + (float)bits;
+    return { total, lt[0] ? 1.0f : 0.0f, h.y, 1.0f };
+}

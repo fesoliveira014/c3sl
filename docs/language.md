@@ -1104,12 +1104,15 @@ generics of one module that have the same parameter name. With the same name,
 **A subset of `std::math`.** `c3slc` implements these C3 names with the same
 meaning, so a shared function can call them on both sides:
 
-- functions: `math::sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `exp`, `log`,
-  `log2`, `pow`, `sqrt`, `abs`, `floor`, `ceil`, `min`, `max`, `clamp`,
-  `select`;
-- vector methods: `.dot`, `.cross`, `.length`, `.distance`, `.normalize`,
-  `.lerp`, `.reflect`, `.sum`, `.product`, `.min`, `.max`, and the `comp_*`
-  comparisons;
+- functions: `math::sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `exp`,
+  `exp2`, `ln`, `log2`, `log(x, base)`, `pow`, `sqrt`, `abs`, `sign`,
+  `floor`, `ceil`, `trunc`, `round`, `roundeven`, `min`, `max`, `clamp`,
+  `fma`, and `lerp`. `select` is planned. `min` and `max` take two
+  arguments;
+- vector methods: `.dot`, `.cross` (3 elements only), `.length`,
+  `.distance`, `.normalize`, `.lerp`, `.reflect`, `.sum`, `.product`, `.min`,
+  `.max`, and the `comp_*` comparisons;
+- the integer method `.popcount()` of a scalar, which gives an `int`;
 - the matrix types `Matrix2f`, `Matrix3f`, `Matrix4f`, and their `double`
   forms, with the operations of section 4.2.
 
@@ -1120,6 +1123,24 @@ meaning, so a shared function can call them on both sides:
 `std::core::mem`. Section 16.3 has the rules.
 
 Other parts of the C3 standard library are host-only.
+
+A file names a `math::` function only when it imports `std::math` or
+`std`, as in C3. The checker gives all arguments the type of the main
+argument: the receiver of a method, `x` of `step` and `smoothstep`, and
+the first argument of the other functions. Only `abs`, `sign`, `min`,
+`max`, `clamp`, the reductions, and `popcount` also take integers.
+
+`c3slc` writes most functions as one GLSL.std.450 instruction, such as
+`Sin` or `FClamp`, and `.dot` and `.popcount` as `OpDot` and `OpBitCount`.
+The others keep the meaning of their C3 macros: `lerp` is
+`x + (y - x) * amount`, `log(x, base)` is `ln(x) / ln(base)`, `saturate`
+is a clamp to 0 and 1, and `.sum`, `.product`, `.min`, and `.max` combine
+the elements in order. `test/shaders/math.c3sl` calls each function, and
+`spirv-val` accepts its SPIR-V.
+
+The support library declares `fract`, `saturate`, `step`, and `smoothstep`
+with a body in the interface file `c3sl/math.c3i`. `c3c` uses the body on
+the host, and `c3slc` uses the GLSL.std.450 instruction.
 
 ## 14. Device features
 

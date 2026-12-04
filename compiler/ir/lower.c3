@@ -617,6 +617,8 @@ fn ValueId Lowerer.lower_call(&self, ExprId id, Expr expr, ExprFacts facts) {
             return NO_VALUE;
         case RESOURCE_METHOD:
             return self.lower_resource_method(expr, facts);
+        case MATH:
+            return self.lower_math(expr, facts);
         case DERIVATIVE:
             ValueId value = self.lower_expr(self.checker.arg_value(self.file, (ExprId)args[0]));
             return self.emit({ .op = DERIVATIVE, .type = facts.type, .a = (uint)value, .b = facts.index });
@@ -1137,4 +1139,67 @@ fn ValueId Lowerer.lower_resource_method(&self, Expr expr, ExprFacts facts) {
         values.set(param + 1, (uint)self.lower_expr(value));
     }
     return self.emit({ .op = RESOURCE_METHOD, .type = facts.type, .a = facts.index }, values.array_view());
+}
+
+// --- Math functions ---
+
+fn ValueId Lowerer.math(&self, MathFunction function, TypeId type, uint[] args) {
+    return self.emit({ .op = MATH, .type = type, .a = (uint)function.ordinal }, args);
+}
+
+<* A math function (language, section 13). `MATH` is one GLSL.std.450 instruction or a core instruction
+   for each function. The others become plain operations here, with the meaning of the C3 macros: `lerp` is
+   `x + (y - x) * amount`, `log(x, base)` is `ln(x) / ln(base)`, and `sum`, `product`, `min`, and `max` of
+   a vector combine its elements in order. *>
+fn ValueId Lowerer.lower_math(&self, Expr expr, ExprFacts facts) {
+    SyntaxTree* tree = self.tree();
+    MathFunction function = MathFunction::from_ordinal(facts.index);
+    List{uint} values;
+    values.tinit();
+    if (facts.function == 1) values.push((uint)self.lower_expr(tree.expr(expr.a).a));
+    foreach (arg : tree.ids(expr.list)) values.push((uint)self.lower_expr((ExprId)arg));
+    TypeId type = facts.type;
+    TypeId operand = self.current().type_of((ValueId)values[0]);
+    switch (function) {
+        case LERP:
+            ValueId diff = self.emit({ .op = SUB, .type = operand, .a = values[1], .b = values[0] });
+            ValueId amount = (ValueId)values[2];
+            if (self.types.kind(self.types.flat(operand)) == VECTOR) {
+                amount = self.emit({ .op = SPLAT, .type = operand, .a = (uint)amount });
+            }
+            ValueId scaled = self.emit({ .op = MUL, .type = operand, .a = (uint)diff, .b = (uint)amount });
+            return self.emit({ .op = ADD, .type = operand, .a = values[0], .b = (uint)scaled });
+        case LOG:
+            ValueId x = self.math(LN, operand, { values[0] });
+            ValueId base = self.math(LN, operand, { values[1] });
+            return self.emit({ .op = DIV, .type = operand, .a = (uint)x, .b = (uint)base });
+        case SATURATE:
+            ValueId zero = self.constant(operand, check::float_value(0.0));
+            ValueId one = self.constant(operand, check::float_value(1.0));
+            return self.math(CLAMP, operand, { values[0], (uint)zero, (uint)one });
+        case SUM:
+        case PRODUCT:
+        case MIN_ELEMENT:
+        case MAX_ELEMENT:
+            uint length = self.types.get(self.types.flat(operand)).length;
+            ValueId result = self.emit({ .op = EXTRACT, .type = type, .a = values[0], .b = 0 });
+            for (uint i = 1; i < length; i++) {
+                ValueId part = self.emit({ .op = EXTRACT, .type = type, .a = values[0], .b = i });
+                switch (function) {
+                    case SUM: result = self.emit({ .op = ADD, .type = type, .a = (uint)result, .b = (uint)part });
+                    case PRODUCT: result = self.emit({ .op = MUL, .type = type, .a = (uint)result, .b = (uint)part });
+                    case MIN_ELEMENT: result = self.math(MIN, type, { (uint)result, (uint)part });
+                    default: result = self.math(MAX, type, { (uint)result, (uint)part });
+                }
+            }
+            return result;
+        case COMP_LT: return self.emit({ .op = LT, .type = type, .a = values[0], .b = values[1] });
+        case COMP_LE: return self.emit({ .op = LE, .type = type, .a = values[0], .b = values[1] });
+        case COMP_EQ: return self.emit({ .op = EQ, .type = type, .a = values[0], .b = values[1] });
+        case COMP_GT: return self.emit({ .op = GT, .type = type, .a = values[0], .b = values[1] });
+        case COMP_GE: return self.emit({ .op = GE, .type = type, .a = values[0], .b = values[1] });
+        case COMP_NE: return self.emit({ .op = NE, .type = type, .a = values[0], .b = values[1] });
+        default:
+            return self.math(function, type, values.array_view());
+    }
 }

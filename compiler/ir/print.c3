@@ -187,6 +187,8 @@ fn void? write_inst(Module* program, Function* function, ValueId id, OutStream o
         case RESOURCE:
             io::fprintf(out, " global %d", inst.a)!;
             if (inst.b != (uint)NO_VALUE) io::fprintf(out, " [%%%d]%s", inst.b, inst.c == 1 ? " non-uniform" : "")!;
+        case MATH:
+            io::fprintf(out, " %s", MathFunction::from_ordinal(inst.a))!;
         case RESOURCE_METHOD:
             io::fprintf(out, " %s", ResourceMethod::from_ordinal(inst.a))!;
         case DERIVATIVE:

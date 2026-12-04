@@ -313,6 +313,9 @@ decisions, so the SPIR-V writer does not see them:
   set and binding. `RESOURCE` loads a resource or an element of an array of
   them, and marks a non-uniform index. `RESOURCE_METHOD` is a built-in
   method of a resource, such as `sample`.
+- `MATH` is a math function that has one SPIR-V instruction (language,
+  section 13). The lowering writes the other math functions, such as
+  `lerp`, with plain operations.
 
 `c3slc --dump-ir` writes the IR of each function.
 

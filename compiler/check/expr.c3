@@ -24,6 +24,7 @@ enum Operation {
     DISCARD,
     DERIVATIVE,
     RESOURCE_METHOD,
+    MATH,
 }
 
 <* What the checker knows about one expression. `type` is the type of the expression; `target` is the type
@@ -32,7 +33,8 @@ enum Operation {
    of a GLOBAL, the member of a MEMBER or a DESIGNATOR, the parameter of a NAMED_ARG, the components of a
    SWIZZLE (two bits each, from bit 4; the count in bits 0 to 3), the AtomicKind of an ATOMIC call, the
    memory bits of a BARRIER call, 0, 1, or 2 for `ddx`, `ddy`, or `fwidth` in a DERIVATIVE call, and the
-   ResourceMethod of a RESOURCE_METHOD call. `function` is the called function of a CALL, and 1 for a BARRIER call of
+   ResourceMethod of a RESOURCE_METHOD call, and the MathFunction of a MATH call. `function` is 1 for a
+   MATH call in the form of a method, where the receiver is the first argument. `function` is the called function of a CALL, and 1 for a BARRIER call of
    `workgroup_barrier`. *>
 struct ExprFacts {
     TypeId type;
@@ -1545,6 +1547,12 @@ fn TypeId Checker.check_call(&self, Context context, ExprId id, Expr expr) {
                 case NONE:
                     break;
             }
+            MathFunction math;
+            if (self.math_named(context, callee.name, &math)) {
+                ExprId[]? values = self.math_values(context, args);
+                if (catch values) return POISON_TYPE;
+                return self.check_math(context, id, math, values, POISON_TYPE, span);
+            }
             uint symbol = self.lookup(context, callee.name, true);
             if (symbol == NO_SYMBOL) {
                 foreach (arg : args) self.check_expr(context, self.arg_value(context.file, (ExprId)arg));
@@ -1564,6 +1572,11 @@ fn TypeId Checker.check_call(&self, Context context, ExprId id, Expr expr) {
                 }
                 if (name == "ddx" || name == "ddy" || name == "fwidth") {
                     return self.check_derivative(context, id, name, args, span);
+                }
+                if (c3sl_math_named(name, &math)) {
+                    ExprId[]? values = self.math_values(context, args);
+                    if (catch values) return POISON_TYPE;
+                    return self.check_math(context, id, math, values, POISON_TYPE, span);
                 }
                 self.error(span, "the built-in '%s' is not supported yet", name);
                 return POISON_TYPE;
@@ -1636,6 +1649,13 @@ fn TypeId Checker.check_method_call(&self, Context context, ExprId id, Expr expr
     TypeId receiver = self.check_expr(context, callee.a);
     if (receiver == POISON_TYPE) return POISON_TYPE;
     TypeInfo info = *self.types.get(receiver);
+    TypeKind flat_kind = self.types.kind(self.types.flat(receiver));
+    MathFunction math;
+    if ((flat_kind == VECTOR || flat_kind == INTEGER || flat_kind == FLOAT) && math_method_named(name, &math)) {
+        ExprId[]? values = self.math_values(context, tree.ids(expr.list), callee.a);
+        if (catch values) return POISON_TYPE;
+        return self.check_math(context, id, math, values, receiver, span);
+    }
     String owner = info.name;
     if (info.args_count > 0) owner = self.symbols[self.symbol_of_decl(info.decl)].name;
     uint? symbol = self.methods.get(string::tformat("%s.%s", owner, name));
