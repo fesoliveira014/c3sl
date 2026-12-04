@@ -60,7 +60,8 @@ These documents are the source of truth:
   default, `std430` as an option) only validate the result.
 - **A shared declaration exists one time.** Nothing copies or generates a
   shared type. The generated binding holds only the SPIR-V bytes, the entry
-  point names, the feature constants, and the layout checks.
+  point names, the feature constants, the reflection data, and the layout
+  checks.
 - **`c3slc` knows only Vulkan and SPIR-V.** The conventions of `gpu.c3l`
   (root pointers, texture heaps, the push header) are c3sl library code that
   `gpu.c3l` ships. They are never compiler code.

@@ -1,5 +1,6 @@
 module c3slc;
 import std::io, std::io::file, std::collections::list;
+import c3sl;
 import c3slc::check @public, c3slc::ir @public;
 
 <* The state of the text of one generated binding. `modules` collects the modules that the layout checks
@@ -44,9 +45,9 @@ fn String short_module_name(String module_name) {
 
 <* The generated C3 binding of the shader module `module_name`, in the temporary allocator. For each entry
    point it holds the name, the SPIR-V bytes, whether the entry point needs `scalarBlockLayout`, and the groups
-   of subgroup operations that it needs, as VkSubgroupFeatureFlagBits (language, section 16.6). Then it
-   holds a layout check for each shared struct that the entry points keep in GPU memory (language, section
-   5.4).
+   of subgroup operations that it needs, as VkSubgroupFeatureFlagBits (language, section 16.6), and its
+   reflection data (architecture, section 8). Then it holds a layout check for each shared struct that the
+   entry points keep in GPU memory (language, section 5.4).
    @param [&in] compilation : "A compilation after lower_modules."
    @param module_name : "The full name of a shader module with at least one entry point." *>
 fn String binding_text(Compilation* compilation, String module_name) {
@@ -54,6 +55,7 @@ fn String binding_text(Compilation* compilation, String module_name) {
     writer.modules.tinit();
     writer.seen.tinit();
     writer.checked.tinit();
+    writer.modules.push("c3sl");
     DString entries;
     entries.tinit();
     String short_name = short_module_name(module_name);
@@ -61,14 +63,16 @@ fn String binding_text(Compilation* compilation, String module_name) {
     foreach (index, &function : compilation.program.functions) {
         if (function.stage == NONE || function.module_name != module_name) continue;
         if (source_name.len == 0) source_name = writer.source_name(module_name, function.name);
-        bool needs_scalar = writer.add_entry_point((uint)index);
+        writer.add_entry_point((uint)index);
+        c3sl::EntryReflection reflection = entry_reflection(compilation, (uint)index, tmem);
         String name = function.name.to_upper_tcopy();
         String spirv_name = string::tformat("%s_SPIRV", name);
         entries.appendf("\nconst ZString %s       = \"%s\";\n", name, function.name);
         entries.appendf("const char[*] %s = $embed(\"%s.%s.spv\");\n", spirv_name, short_name, function.name);
-        entries.appendf("const bool    %s_NEEDS_SCALAR_BLOCK_LAYOUT = %s;\n", name, needs_scalar);
-        uint groups = entry_subgroup_groups(&compilation.program, (uint)index);
-        entries.appendf("const uint    %s_SUBGROUP_OPERATIONS = 0x%x;\n", name, groups);
+        entries.appendf(
+            "const bool    %s_NEEDS_SCALAR_BLOCK_LAYOUT = %s;\n", name, reflection.needs_scalar_block_layout);
+        entries.appendf("const uint    %s_SUBGROUP_OPERATIONS = 0x%x;\n", name, reflection.subgroup_operations);
+        append_reflection(&entries, name, &reflection);
     }
     DString text;
     text.tinit();
@@ -91,6 +95,29 @@ fn String binding_text(Compilation* compilation, String module_name) {
         }
     }
     return text.str_view();
+}
+
+<* Append the constant `<name>_REFLECTION` that holds `reflection` (architecture, section 8). *>
+fn void append_reflection(DString* text, String name, c3sl::EntryReflection* reflection) {
+    text.appendf("const c3sl::EntryReflection %s_REFLECTION = {\n", name);
+    text.appendf("    .stage                     = 0x%x,\n", reflection.stage);
+    uint[3] size = reflection.local_size;
+    text.appendf("    .local_size                = { %d, %d, %d },\n", size[0], size[1], size[2]);
+    text.appendf("    .push_size                 = %d,\n", reflection.push_size);
+    text.appendf("    .workgroup_memory_size     = %d,\n", reflection.workgroup_memory_size);
+    text.appendf("    .subgroup_operations       = 0x%x,\n", reflection.subgroup_operations);
+    text.appendf("    .needs_scalar_block_layout = %s,\n", reflection.needs_scalar_block_layout);
+    text.appendf("    .layout_hash               = 0x%016x,\n", reflection.layout_hash);
+    if (reflection.bindings.len > 0) {
+        text.append("    .bindings                  = {\n");
+        foreach (binding : reflection.bindings) {
+            text.appendf(
+                "        { .set = %d, .binding = %d, .count = %d, .descriptor_type = %d },\n",
+                binding.set, binding.binding, binding.count, binding.descriptor_type);
+        }
+        text.append("    },\n");
+    }
+    text.append("};\n");
 }
 
 <* The file name of the source of the entry point `entry` of module `module_name`. *>

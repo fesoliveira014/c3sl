@@ -2,6 +2,8 @@
   "langrev": "1",
   "warnings": [ "no-unused" ],
   "dependency-search-paths": [ "lib" ],
+  // The compiler returns the reflection record of the support library.
+  "dependencies": [ "c3sl" ],
   "output": "build",
   "targets": {
     // The c3slc command-line program.

@@ -795,8 +795,9 @@ works only for a shader file with one entry point of that stage.
 `c3slc` writes one SPIR-V file for each of the two entry points:
 `<module>.fragment_forward.spv` and `<module>.fragment_gbuffer.spv`. The
 generated binding has the constants `FRAGMENT_FORWARD` and `FRAGMENT_GBUFFER`,
-each with its `_SPIRV` and `_NEEDS_SCALAR_BLOCK_LAYOUT` forms. The host code
-selects one of them for each pipeline.
+each with its `_SPIRV`, `_NEEDS_SCALAR_BLOCK_LAYOUT`, and `_REFLECTION`
+forms (architecture, section 8). The host code selects one of them for each
+pipeline.
 
 `c3sl::discard()` ends the fragment without output. `c3slc` writes it as
 `OpTerminateInvocation`. Vulkan 1.3 lists the feature

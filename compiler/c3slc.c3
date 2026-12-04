@@ -7,10 +7,14 @@ const String VERSION = "0.1.0";
 
 faultdef SEARCH_DIR_NOT_FOUND, SOURCE_ERRORS;
 
+<* The inputs of a compilation. `profile` and `debug_lines` are used by compile_shaders; the command line
+   passes them to its own steps. *>
 struct CompileOptions {
     String[] inputs;
     String[] search_dirs;
     String[] features;
+    LayoutProfile profile;
+    bool debug_lines;
 }
 
 struct Compilation {

@@ -1,0 +1,8 @@
+{
+  // The c3sl compiler as a library, module `c3slc` (architecture, section 9).
+  // A program that uses it lists both `c3slc` and `c3sl` in its
+  // dependencies, because the compiler returns support library types.
+  "provides": "c3slc",
+  "sources": [ "../../compiler/**" ],
+  "dependencies": [ "c3sl" ]
+}

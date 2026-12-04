@@ -1,0 +1,177 @@
+module c3slc;
+import std::collections::list, std::sort;
+import c3sl;
+import c3slc::check @public, c3slc::ir @public;
+
+const ulong FNV_OFFSET_BASIS = 0xcbf29ce484222325;
+const ulong FNV_PRIME = 0x100000001b3;
+
+// VkShaderStageFlagBits and VkDescriptorType, from vulkan_core.h of the Vulkan SDK 1.4.357.
+const uint VK_SHADER_STAGE_VERTEX_BIT = 0x1;
+const uint VK_SHADER_STAGE_FRAGMENT_BIT = 0x10;
+const uint VK_SHADER_STAGE_COMPUTE_BIT = 0x20;
+const uint VK_SHADER_STAGE_TASK_BIT_EXT = 0x40;
+const uint VK_SHADER_STAGE_MESH_BIT_EXT = 0x80;
+const uint VK_SHADER_STAGE_RAYGEN_BIT_KHR = 0x100;
+const uint VK_SHADER_STAGE_ANY_HIT_BIT_KHR = 0x200;
+const uint VK_SHADER_STAGE_CLOSEST_HIT_BIT_KHR = 0x400;
+const uint VK_SHADER_STAGE_MISS_BIT_KHR = 0x800;
+const uint VK_SHADER_STAGE_INTERSECTION_BIT_KHR = 0x1000;
+const uint VK_SHADER_STAGE_CALLABLE_BIT_KHR = 0x2000;
+const uint VK_DESCRIPTOR_TYPE_SAMPLER = 0;
+const uint VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE = 2;
+const uint VK_DESCRIPTOR_TYPE_STORAGE_IMAGE = 3;
+const uint VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR = 1000150000;
+
+<* The reflection data of the entry point `entry` (architecture, section 8). `bindings` is in `allocator`.
+   @param [&in] compilation : "A compilation after lower_modules."
+   @param entry : "The index of an entry point in `compilation.program.functions`."
+   @param allocator : "Allocator for the bindings." *>
+fn c3sl::EntryReflection entry_reflection(Compilation* compilation, uint entry, Allocator allocator) {
+    ir::Module* program = &compilation.program;
+    ir::Function* function = program.functions.get_ref(entry);
+    c3sl::EntryReflection reflection = {
+        .stage               = stage_flag(function.stage),
+        .subgroup_operations = entry_subgroup_groups(program, entry),
+    };
+    switch (function.stage) {
+        case COMPUTE:
+        case TASK:
+        case MESH:
+            reflection.local_size = function.local_size;
+        default:
+            break;
+    }
+    foreach (&param : function.params) {
+        if (param.role == PUSH) reflection.push_size = program.types.get(param.type).size;
+    }
+    List{c3sl::ReflectedBinding} bindings;
+    bindings.tinit();
+    foreach (global : entry_globals(program, entry)) {
+        ir::Global* info = program.globals.get_ref(global);
+        switch (info.kind) {
+            case WORKGROUP:
+                reflection.workgroup_memory_size += program.types.get(info.type).size;
+            case RESOURCE:
+                bindings.push(reflected_binding(program.types, info));
+            default:
+                break;
+        }
+    }
+    sort::quicksort(bindings.array_view(), &compare_bindings);
+    if (bindings.len() > 0) {
+        reflection.bindings = alloc::alloc_array(allocator, c3sl::ReflectedBinding, bindings.len());
+        reflection.bindings[..] = bindings.array_view()[..];
+    }
+    BindingWriter writer = { .compilation = compilation, .types = program.types };
+    writer.modules.tinit();
+    writer.seen.tinit();
+    writer.checked.tinit();
+    reflection.needs_scalar_block_layout = writer.add_entry_point(entry);
+    reflection.layout_hash = writer.layout_hash();
+    return reflection;
+}
+
+<* The VkShaderStageFlagBits value of a stage. *>
+fn uint stage_flag(Stage stage) {
+    switch (stage) {
+        case VERTEX: return VK_SHADER_STAGE_VERTEX_BIT;
+        case FRAGMENT: return VK_SHADER_STAGE_FRAGMENT_BIT;
+        case COMPUTE: return VK_SHADER_STAGE_COMPUTE_BIT;
+        case TASK: return VK_SHADER_STAGE_TASK_BIT_EXT;
+        case MESH: return VK_SHADER_STAGE_MESH_BIT_EXT;
+        case RAY_GENERATION: return VK_SHADER_STAGE_RAYGEN_BIT_KHR;
+        case MISS: return VK_SHADER_STAGE_MISS_BIT_KHR;
+        case CLOSEST_HIT: return VK_SHADER_STAGE_CLOSEST_HIT_BIT_KHR;
+        case ANY_HIT: return VK_SHADER_STAGE_ANY_HIT_BIT_KHR;
+        case INTERSECTION: return VK_SHADER_STAGE_INTERSECTION_BIT_KHR;
+        case CALLABLE: return VK_SHADER_STAGE_CALLABLE_BIT_KHR;
+        case NONE: unreachable("a function that is not an entry point has no stage");
+    }
+}
+
+<* The module variables that the entry point `entry` and the functions that it calls use, in the temporary
+   allocator. *>
+fn uint[] entry_globals(ir::Module* program, uint entry) {
+    List{uint} reached;
+    reached.tinit();
+    collect_functions(program, entry, &reached);
+    List{uint} globals;
+    globals.tinit();
+    foreach (index : reached) {
+        foreach (&inst : program.functions.get_ref(index).insts) {
+            switch (inst.op) {
+                case GLOBAL_LOAD:
+                case GLOBAL_STORE:
+                case GLOBAL_ATOMIC:
+                case RESOURCE:
+                    if (!array::contains(globals.array_view(), inst.a)) globals.push(inst.a);
+                default:
+                    break;
+            }
+        }
+    }
+    return globals.array_view();
+}
+
+fn c3sl::ReflectedBinding reflected_binding(TypeTable* types, ir::Global* global) {
+    c3sl::ReflectedBinding binding = { .set = global.set, .binding = global.binding, .count = 1 };
+    TypeInfo* info = types.get(types.flat(global.type));
+    if (info.kind == ARRAY) {
+        binding.count = info.length;
+        info = types.get(types.flat(info.element));
+    }
+    switch (info.resource) {
+        case SAMPLER:
+            binding.descriptor_type = VK_DESCRIPTOR_TYPE_SAMPLER;
+        case IMAGE_2D:
+        case IMAGE_3D:
+            binding.descriptor_type = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+        case ACCELERATION_STRUCTURE:
+            binding.descriptor_type = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
+        case TEXTURE_2D:
+        case TEXTURE_3D:
+        case TEXTURE_CUBE:
+        case TEXTURE_2D_MS:
+            binding.descriptor_type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+        case NONE:
+            unreachable("the binding '%s' is not a resource", global.name);
+    }
+    return binding;
+}
+
+fn int compare_bindings(c3sl::ReflectedBinding* a, c3sl::ReflectedBinding* b) {
+    if (a.set != b.set) return a.set < b.set ? -1 : 1;
+    if (a.binding != b.binding) return a.binding < b.binding ? -1 : 1;
+    if (a.descriptor_type != b.descriptor_type) return a.descriptor_type < b.descriptor_type ? -1 : 1;
+    if (a.count != b.count) return a.count < b.count ? -1 : 1;
+    return 0;
+}
+
+fn int compare_text(String* a, String* b) => (*a).compare_to(*b);
+
+<* The layout hash of the structs in `checked`: the 64-bit FNV-1a hash of one text block for each struct, in
+   the order of their full names. A block has the full name and the size, then one line for each member with
+   its offset, its type, and its name (architecture, section 8). *>
+fn ulong BindingWriter.layout_hash(&self) {
+    List{String} blocks;
+    blocks.tinit();
+    foreach (checked : self.checked) {
+        DString block;
+        block.tinit();
+        block.appendf("%s %d\n", self.host_name(checked), self.types.get(checked).size);
+        foreach (member : self.types.members_of(checked)) {
+            block.appendf("  %d %s %s\n", member.offset, self.host_name(member.type), member.name);
+        }
+        blocks.push(block.str_view());
+    }
+    sort::quicksort(blocks.array_view(), &compare_text);
+    ulong hash = FNV_OFFSET_BASIS;
+    foreach (block : blocks) {
+        foreach (c : block) {
+            hash ^= c;
+            hash *= FNV_PRIME;
+        }
+    }
+    return hash;
+}

@@ -157,6 +157,8 @@ fn int run(Arguments* arguments) {
             .inputs      = arguments.inputs.array_view(),
             .search_dirs = arguments.search_dirs.array_view(),
             .features    = arguments.features.array_view(),
+            .profile     = arguments.profile,
+            .debug_lines = arguments.debug_lines,
         };
         failure = @catch(c3slc::find_modules(&compilation, &options));
         if (!failure) {
@@ -169,11 +171,11 @@ fn int run(Arguments* arguments) {
                 if (!failure && arguments.mode == DUMP_IR) {
                     failure = @catch(ir::write_module(&compilation.program, io::stdout()));
                 }
-                if (!failure && arguments.mode != DUMP_IR && arguments.profile == STD430) {
+                if (!failure && arguments.mode != DUMP_IR && options.profile == STD430) {
                     failure = @catch(c3slc::check_std430_profile(&compilation));
                 }
                 if (!failure && arguments.mode == COMPILE) {
-                    failure = @catch(c3slc::write_spirv(&compilation, arguments.output_dir, arguments.debug_lines));
+                    failure = @catch(c3slc::write_spirv(&compilation, arguments.output_dir, options.debug_lines));
                     if (!failure) failure = @catch(c3slc::write_bindings(&compilation, arguments.output_dir));
                 }
             }
@@ -181,20 +183,7 @@ fn int run(Arguments* arguments) {
     }
     (void)c3slc::write_diagnostics(io::stderr(), &compilation.sources, &compilation.diagnostics);
     if (failure) {
-        switch (failure) {
-            case c3slc::SOURCE_ERRORS:
-                break;
-            case c3slc::SOURCE_NOT_FOUND:
-                io::eprintfn("c3slc: no file '%s'", compilation.failed_path);
-            case c3slc::SEARCH_DIR_NOT_FOUND:
-                io::eprintfn("c3slc: no directory '%s'", compilation.failed_path);
-            default:
-                if (compilation.failed_path) {
-                    io::eprintfn("c3slc: cannot write '%s': %s", compilation.failed_path, failure);
-                } else {
-                    io::eprintfn("c3slc: %s", failure);
-                }
-        }
+        (void)c3slc::write_failure(io::stderr(), &compilation, failure);
         return EXIT_FAILURE;
     }
     return EXIT_SUCCESS;

@@ -1,0 +1,4 @@
+module reflection_error;
+fn void compute() @Compute @LocalSize(1, 1, 1) {
+    uint value = undeclared_name;
+}
