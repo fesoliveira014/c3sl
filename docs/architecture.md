@@ -663,6 +663,32 @@ Until then:
   layout test, and the `spirv-val` checks need no GPU and no `gpu.c3l`.
 - At parity, the branch becomes the migration of `gpu.c3l`.
 
+**State of the branch after phase 1 (2026-12-03).** The branch has one
+commit on top of `gpu.c3l` `dbb43613`:
+
+- The getting-started compute example uses a c3sl shader. Its shared types
+  are in `examples/getting_started/shaders/doubler.c3i`, and the host uses
+  the generated binding.
+- `test/c3sl` is a GPU test: a workgroup histogram with a zero-initialized
+  workgroup array, a pointer parameter, atomic operations on workgroup and
+  GPU memory, and a barrier. The result must match the CPU.
+- `create_device` requires and enables `shaderZeroInitializeWorkgroupMemory`
+  (the row of the table above). The `vk.xml` file of Vulkan SDK 1.4.357.0
+  lists it in the feature requirements of `VK_VERSION_1_3`.
+- `scripts/build_shaders.py` compiles the c3sl shaders with `c3slc`.
+
+Both programs pass on an NVIDIA GeForce RTX 4090 with the Vulkan validation
+layer on. Without the enable of `shaderZeroInitializeWorkgroupMemory`, the
+layer reports `VUID-RuntimeSpirv-shaderZeroInitializeWorkgroupMemory-06372`
+for the histogram, so the device change is necessary. The `vk_core` tests of
+`gpu.c3l` pass, except `device_context_submits_and_reads_back_before_teardown`,
+which fails on this machine with and without the branch change.
+
+The other rows of the table are not done yet. Host code casts
+`gpu::GpuAddress` to `c3sl::GpuAddress`, and no example needs
+`scalarBlockLayout` yet. The `gpu.c3l` document `docs/getting_started.md`
+still describes the GLSL shader.
+
 ## 11. Repository layout
 
 ```text
