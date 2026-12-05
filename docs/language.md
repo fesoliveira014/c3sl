@@ -1,6 +1,6 @@
 # c3sl language definition
 
-Status: implemented. c3sl v0.2.0 (2026-12-05) implements this definition.
+Status: implemented. c3sl v0.3.0 (2026-12-05) implements this definition.
 The companion document is the [architecture](architecture.md).
 
 Each section says whether a feature is in the first versions or is planned.
