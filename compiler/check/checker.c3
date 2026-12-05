@@ -497,6 +497,8 @@ fn TypeId Checker.named_type(&self, Context context, TypeRef ref, SourceSpan spa
     }
     TypeId matrix;
     if (self.std_matrix_named(context, ref, span, &matrix)) return matrix;
+    TypeId atomic;
+    if (self.std_atomic_named(context, ref, span, &atomic)) return atomic;
     uint symbol = self.lookup(context, ref.name, false);
     if (symbol == NO_SYMBOL) return POISON_TYPE;
     if (ref.args.count == 0 && context.generic != POISON_TYPE) {

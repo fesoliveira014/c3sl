@@ -69,7 +69,9 @@ struct DeclRef {
 
 <* One type. `element` is the element of a vector, an array, or a pointer, and the backing type of a typedef,
    an enum, a constdef, or a bitstruct. A struct made from a generic declaration has its arguments in
-   `TypeTable.args`. `is_gpu_ptr` marks a `GpuPtr` and a `GpuConstPtr`, and `is_read_only` a `GpuConstPtr`. *>
+   `TypeTable.args`. `is_gpu_ptr` marks a `GpuPtr` and a `GpuConstPtr`, and `is_read_only` a `GpuConstPtr`.
+   `is_atomic` marks `Atomic{Type}` of `std::atomic`: a struct with the one member `data`, of the type
+   `element`, that the table makes itself. *>
 struct TypeInfo {
     TypeKind kind;
     String name;
@@ -79,6 +81,7 @@ struct TypeInfo {
     bool is_inline;
     bool is_gpu_ptr;
     bool is_read_only;
+    bool is_atomic;
     ResourceKind resource;
     LayoutState state;
     TypeId element;
@@ -216,6 +219,28 @@ fn TypeId TypeTable.matrix(&self, TypeId scalar, uint count) {
         .state     = DONE,
         .element   = column,
         .length    = count,
+    });
+}
+
+<* The type `Atomic{value}` of `std::atomic` (language, section 17.3). C3 declares it as a struct with one
+   member `data`, so it has the layout of `value`. *>
+fn TypeId TypeTable.atomic(&self, TypeId value) {
+    foreach (index, &info : self.types) {
+        if (info.is_atomic && info.element == value) return (TypeId)index;
+    }
+    TypeInfo inner = *self.get(value);
+    uint first = (uint)self.members.len();
+    self.members.push({ .name = "data", .type = value });
+    return self.add({
+        .kind         = STRUCT,
+        .name         = self.own(string::tformat("Atomic{%s}", inner.name)),
+        .size         = inner.size,
+        .alignment    = inner.alignment,
+        .state        = DONE,
+        .element      = value,
+        .first_member = first,
+        .member_count = 1,
+        .is_atomic    = true,
     });
 }
 

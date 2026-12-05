@@ -210,6 +210,25 @@ fn void test_read_only_pointer_errors() @test {
     expect_check_error(ENTRY +++ "    p.store(1.0f);\n}", "has no method 'store'", "store");
 }
 
+fn void test_atomic_type_errors() @test {
+    const String ENTRY = "fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId)"
+        " @Compute @LocalSize(64, 1, 1) {\n";
+    expect_check_error("Atomic{double} total @Workgroup;", "not of 'double'", "Atomic{double}");
+    expect_check_error("Atomic total @Workgroup;", "takes 1 generic argument", "Atomic total");
+    expect_check_error(
+        "Atomic{uint} count @Workgroup;\n" +++ ENTRY +++ "    count.mul(2u);\n}", "compare-exchange loop", "mul");
+    expect_check_error(
+        "Atomic{float} total @Workgroup;\n" +++ ENTRY +++ "    total.xor(1.0f);\n}", "has no method 'xor'", "xor");
+    expect_check_error(
+        "Atomic{float} total @Workgroup;\n" +++ ENTRY +++ "    float e;\n    total.compare_exchange(&e, 1.0f);\n}",
+        "no atomic compare-exchange", "compare_exchange");
+    expect_check_error(
+        "Atomic{uint} count @Workgroup;\n" +++ ENTRY +++ "    count.add(1);\n}", "must have the type 'uint'", "1);");
+    expect_check_error(
+        "Atomic{uint} count @Workgroup;\n" +++ ENTRY +++ "    uint e;\n    count.compare_exchange(e, 1u);\n}",
+        "local pointer to a 'uint'", "e, 1u");
+}
+
 fn void test_graphics_entry_errors() @test {
     expect_check_error(
         "fn float[<4>] vertex(uint index @FrontFacing) @Vertex { return {}; }",

@@ -725,6 +725,8 @@ fn ValueId Lowerer.lower_call(&self, ExprId id, Expr expr, ExprFacts facts) {
             return self.emit({ .op = CONVERT, .type = facts.type, .a = (uint)self.lower_expr(callee.a) });
         case ATOMIC:
             return self.lower_atomic(args, AtomicKind::from_ordinal(facts.index), facts.type);
+        case ATOMIC_METHOD:
+            return self.lower_atomic_method(expr, facts);
         case BARRIER:
             self.emit({ .op = BARRIER, .type = check::VOID_TYPE, .a = facts.function, .b = facts.index });
             return NO_VALUE;
@@ -765,10 +767,56 @@ fn ValueId Lowerer.lower_call(&self, ExprId id, Expr expr, ExprFacts facts) {
    result; Vulkan does not accept an atomic instruction there. *>
 fn ValueId Lowerer.lower_atomic(&self, uint[] args, AtomicKind kind, TypeId result) {
     Place place = self.place((ExprId)args[0]);
-    self.fix_address(&place);
     uint count = kind == COMPARE_EXCHANGE ? 2 : kind == LOAD ? 0 : 1;
     uint[2] values;
     for (uint i = 0; i < count; i++) values[i] = (uint)self.lower_expr((ExprId)args[i + 1]);
+    return self.atomic_on_place(&place, kind, values[:count], result);
+}
+
+<* A method of `Atomic{Type}` (language, section 17.3): the atomic operation on its member `data`. A
+   compare-exchange compares with `*expected`, and stores the old value there when they differ; its result is
+   true when they are equal. *>
+fn ValueId Lowerer.lower_atomic_method(&self, Expr expr, ExprFacts facts) {
+    SyntaxTree* tree = self.tree();
+    Place base = self.place(tree.expr(expr.a).a);
+    TypeId value = self.types.get(base.type).element;
+    Place data = self.part_place(
+        base:     base,
+        type:     value,
+        index:    self.uint_constant(0),
+        constant: 0,
+        offset:   0,
+    );
+    AtomicKind kind = AtomicKind::from_ordinal(facts.index);
+    uint[] args = tree.ids(expr.list);
+    if (kind == COMPARE_EXCHANGE) {
+        Place expected = self.place((ExprId)args[0]);
+        ValueId compare = self.read(&expected);
+        uint[2] values = { (uint)compare, (uint)self.lower_expr((ExprId)args[1]) };
+        ValueId old = self.atomic_on_place(&data, kind, values[..], value);
+        ValueId equal = self.binary(
+            op:   EQ,
+            type: check::BOOL_TYPE,
+            a:    old,
+            b:    compare,
+        );
+        ValueId failed = self.emit({ .op = NOT, .type = check::BOOL_TYPE, .a = (uint)equal });
+        self.write_if(&expected, failed, old);
+        return equal;
+    }
+    uint[1] values;
+    uint count = kind == LOAD ? 0 : 1;
+    if (count == 1) values[0] = (uint)self.lower_expr((ExprId)args[0]);
+    return self.atomic_on_place(&data, kind, values[:count], facts.type);
+}
+
+<* The atomic operation `kind` on `place`, with the values `values` and the result type `result`: an atomic
+   instruction for GPU memory, a workgroup variable, and the task payload, and plain reads and writes for
+   memory of one invocation (language, section 16.3). *>
+fn ValueId Lowerer.atomic_on_place(&self, Place* place_ref, AtomicKind kind, uint[] values, TypeId result) {
+    Place place = *place_ref;
+    self.fix_address(&place);
+    uint count = (uint)values.len;
     if (place.kind == GPU) {
         Inst inst = { .op = GPU_ATOMIC, .type = result, .a = (uint)place.address, .b = (uint)kind.ordinal };
         return self.emit(inst, values[:count]);
@@ -789,7 +837,7 @@ fn ValueId Lowerer.lower_atomic(&self, uint[] args, AtomicKind kind, TypeId resu
         return self.emit(inst, operands.array_view());
     }
     ValueId old = self.read(&place);
-    ValueId value = (ValueId)values[0];
+    ValueId value = count > 0 ? (ValueId)values[0] : NO_VALUE;
     switch (kind) {
         case ADD:
         case SUB:

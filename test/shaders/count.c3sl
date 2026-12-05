@@ -1,0 +1,21 @@
+module shader_test::count;
+import c3sl, std::atomic, shader_test::counters;
+
+Atomic{uint} local_total @Workgroup;
+
+fn void compute(
+    CountPush push @Push,
+    uint[<3>] id @GlobalInvocationId,
+    uint index @LocalInvocationIndex,
+) @Compute @LocalSize(64, 1, 1) {
+    if (index == 0) local_total.store(0u);
+    c3sl::workgroup_barrier();
+    float value = push.values[id.x];
+    if (value > 0.0f) local_total.add(1u);
+    push.counters[0].weight.add(value);
+    c3sl::workgroup_barrier();
+    if (index != 0) return;
+    push.counters[0].visible.add(local_total.load());
+    uint expected = 0u;
+    if (!push.counters[0].visible.compare_exchange(&expected, 1u)) push.counters[0].plain = expected;
+}

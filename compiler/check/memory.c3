@@ -263,6 +263,123 @@ fn TypeId Checker.check_atomic(&self, Context context, ExprId id, AtomicKind kin
     return kind == STORE ? VOID_TYPE : target;
 }
 
+<* True when `ref` names `Atomic{Type}` of `std::atomic`, as `Atomic{uint}` or `std::atomic::types::Atomic{uint}`,
+   in a file that imports `std::atomic` (language, section 17.3). Then `result` is the type, or POISON_TYPE
+   after an error. *>
+fn bool Checker.std_atomic_named(&self, Context context, TypeRef ref, SourceSpan span, TypeId* result) {
+    SyntaxTree* tree = self.tree(context.file);
+    if (tree.text(ref.name.last) != "Atomic") return false;
+    if (ref.name.first != ref.name.last) {
+        String path = self.path_text(context.file, ref.name.first, (TokenIndex)((uint)ref.name.last - 2));
+        switch (path) {
+            case "types":
+            case "atomic::types":
+            case "std::atomic::types":
+                break;
+            default:
+                return false;
+        }
+    }
+    if (!self.imports_atomic(context.file)) return false;
+    *result = POISON_TYPE;
+    if (ref.args.count != 1) {
+        self.error(span, "'Atomic' takes 1 generic argument, the type of the value");
+        return true;
+    }
+    Expr* arg = tree.expr((ExprId)tree.ids(ref.args)[0]);
+    if (arg.kind != TYPE) {
+        self.error(span, "the generic argument of 'Atomic' is a type");
+        return true;
+    }
+    TypeId value = self.resolve_type(context, arg.type);
+    if (value == POISON_TYPE) return true;
+    TypeId flat = self.types.flat(value);
+    bool allowed = flat == INT_TYPE || flat == UINT_TYPE || flat == LONG_TYPE || flat == ULONG_TYPE;
+    if (!allowed && flat != FLOAT_TYPE) {
+        self.error(
+            span, "c3sl has 'Atomic' of 'int', 'uint', 'long', 'ulong', and 'float', not of '%s'",
+            self.types.name(value));
+        return true;
+    }
+    *result = self.types.atomic(value);
+    return true;
+}
+
+<* Check a call of a method of `Atomic{Type}` (language, section 17.3). The receiver is the atomic value or a
+   local pointer to it, and the method works on its member `data`, as the atomic functions of section 16.3
+   do. The arguments after the values, such as the memory ordering, have no effect. *>
+fn TypeId Checker.check_atomic_method(
+    &self, Context context, ExprId id, Expr expr, TypeId atomic, String name, SourceSpan span
+) {
+    TypeId value = self.types.get(atomic).element;
+    bool real = self.types.flat(value) == FLOAT_TYPE;
+    AtomicKind kind;
+    switch (name) {
+        case "load": kind = LOAD;
+        case "store": kind = STORE;
+        case "add": kind = ADD;
+        case "sub": kind = SUB;
+        case "min": kind = MIN;
+        case "max": kind = MAX;
+        case "and": kind = AND;
+        case "or": kind = OR;
+        case "xor": kind = XOR;
+        case "compare_exchange": kind = COMPARE_EXCHANGE;
+        case "mul":
+        case "div":
+        case "shl":
+        case "shr":
+        case "set":
+        case "clear":
+            self.error(span, "'%s' is not available in a shader: C3 builds it from a compare-exchange loop", name);
+            return POISON_TYPE;
+        default:
+            self.error(span, "'%s' has no method '%s'", self.types.name(atomic), name);
+            return POISON_TYPE;
+    }
+    if (real && (kind == AND || kind == OR || kind == XOR)) {
+        self.error(span, "'%s' has no method '%s', as in C3", self.types.name(atomic), name);
+        return POISON_TYPE;
+    }
+    if (real && kind == COMPARE_EXCHANGE) {
+        self.error(span, "a compare-exchange needs an integer: SPIR-V has no atomic compare-exchange on a 'float'");
+        return POISON_TYPE;
+    }
+    SyntaxTree* tree = self.tree(context.file);
+    uint[] args = tree.ids(expr.list);
+    uint values = kind == COMPARE_EXCHANGE ? 2 : kind == LOAD ? 0 : 1;
+    if (args.len < values) {
+        self.error(span, "'%s' needs %d arguments", name, values);
+        return POISON_TYPE;
+    }
+    foreach (arg : args) {
+        if (tree.expr((ExprId)arg).kind == NAMED_ARG) {
+            self.error(self.expr_span(context.file, (ExprId)arg), "c3sl does not support named arguments here");
+            return POISON_TYPE;
+        }
+    }
+    if (kind == COMPARE_EXCHANGE) {
+        ExprId expected = (ExprId)args[0];
+        self.current.pointer_allowed = true;
+        TypeId pointer = self.check_expr(context, expected);
+        if (pointer == POISON_TYPE) return POISON_TYPE;
+        if (self.types.kind(pointer) != POINTER || self.types.get(pointer).element != value) {
+            self.error(
+                self.expr_span(context.file, expected), "the first argument of 'compare_exchange' is a local "
+                "pointer to a '%s', such as '&expected'", self.types.name(value));
+            return POISON_TYPE;
+        }
+        if (!self.check_atomic_value(context, (ExprId)args[1], value)) return POISON_TYPE;
+    } else if (values == 1) {
+        if (!self.check_atomic_value(context, (ExprId)args[0], value)) return POISON_TYPE;
+    }
+    ExprFacts* facts = self.facts(context.file, id);
+    facts.operation = ATOMIC_METHOD;
+    facts.index = (uint)kind.ordinal;
+    if (kind == STORE) return VOID_TYPE;
+    return kind == COMPARE_EXCHANGE ? BOOL_TYPE : value;
+}
+
 <* The place of the target expression of an atomic operation, without parentheses and '&'. *>
 fn ExprId Checker.atomic_place(&self, uint file, ExprId place) {
     SyntaxTree* tree = self.tree(file);

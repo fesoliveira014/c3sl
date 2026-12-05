@@ -173,7 +173,7 @@ fn void BindingWriter.add_layout(&self, TypeId type) {
         case CONSTDEF:
             self.add_layout(info.element);
         case STRUCT:
-            if (info.is_gpu_ptr || array::contains(self.seen.array_view(), type)) return;
+            if (info.is_gpu_ptr || info.is_atomic || array::contains(self.seen.array_view(), type)) return;
             self.seen.push(type);
             Symbol* symbol = self.symbol_of(type);
             if (!self.source_path(symbol.decl.file).ends_with(".c3sl")) self.checked.push(type);
@@ -214,6 +214,10 @@ fn String BindingWriter.host_name(&self, TypeId type) {
         case ENUM:
         case CONSTDEF:
         case BITSTRUCT:
+            if (info.is_atomic) {
+                if (!array::contains(self.modules.array_view(), "std::atomic")) self.modules.push("std::atomic");
+                return string::tformat("std::atomic::types::Atomic{%s}", self.host_name(info.element));
+            }
             Symbol* symbol = self.symbol_of(type);
             String module_name = self.compilation.checker.modules[symbol.module_id].name;
             if (!array::contains(self.modules.array_view(), module_name)) self.modules.push(module_name);

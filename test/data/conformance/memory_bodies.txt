@@ -66,6 +66,26 @@ Image2d{uint} counts @Binding(0, 0); @@ uint[<4>] texel = counts.load({ 0, 0 });
 reject: Image2d{float} sums @Binding(0, 0); @@ f = sums.atomic_compare_exchange({ 0, 0 }, 0.0f, f); # SPIR-V has no compare-exchange on a float
 reject: Image2d{float} sums @Binding(0, 0); @@ f = sums.atomic_and({ 0, 0 }, f); # the bit operations need an integer image
 
+# The wrapper type Atomic{Type} (language, section 17.3)
+struct Counters { Atomic{uint} visible; Atomic{float} weight; uint plain; } @@ GpuPtr{Counters} k = { root.input.address }; u = k[0].visible.add(1u) + k[0].visible.load(); f = k[0].weight.add(0.5f); k[0].visible.store(u);
+struct Counters { Atomic{uint} visible; } @@ GpuPtr{Counters} k = { root.input.address }; uint expected = 3u; bool swapped = k[0].visible.compare_exchange(&expected, 4u); if (swapped) u = expected;
+Atomic{uint} count @Workgroup; @@ u = count.add(1u) + count.sub(1u) + count.min(u) + count.max(u) + count.and(u) + count.or(u) + count.xor(u);
+Atomic{int} count @Workgroup; @@ int expected = 0; bool ok = count.compare_exchange(&expected, i);
+Atomic{float} total @Workgroup; @@ f = total.add(f) + total.max(f) + total.sub(1.0f); total.store(0.0f);
+Atomic{ulong} big @Workgroup; @@ ulong old = big.add(1UL);
+Atomic{uint} counter; u = counter.add(2u) + counter.load(); uint e = 1u; bool b = counter.compare_exchange(&e, 5u);
+Atomic{uint} count @Workgroup; @@ Atomic{uint}* p = &count; u = p.add(1u) + p.load();
+Atomic{uint} count @Workgroup; @@ u = count.data; count.data = 4u;
+Atomic{uint} count @Workgroup; @@ u = count.add(1u, RELAXED);
+std::atomic::types::Atomic{uint} count @Workgroup; @@ u = count.add(1u);
+reject: struct Counters { Atomic{uint} visible; } @@ GpuConstPtr{Counters} k = { root.input.address }; u = k[0].visible.add(1u); # the element of a read-only pointer is a copy, so the atomic change is lost
+Atomic{float} total @Workgroup; @@ f = total.and(f);
+Atomic{uint} count @Workgroup; @@ count.set();
+reject: Atomic{uint} count @Workgroup; @@ u = count.mul(2u); # C3 builds it from a compare-exchange loop
+reject: Atomic{float} total @Workgroup; @@ float e = 0.0f; bool b = total.compare_exchange(&e, f); # SPIR-V has no compare-exchange on a float
+reject: Atomic{double} total @Workgroup; @@ d = total.add(d); # c3sl has Atomic of int, uint, long, ulong, and float
+reject: Atomic{char} small @Workgroup; @@ c = small.add((char)1); # c3sl has Atomic of int, uint, long, ulong, and float
+
 # Barriers
 c3sl::workgroup_barrier();
 c3sl::workgroup_barrier(WORKGROUP | BUFFER);

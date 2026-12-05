@@ -23,6 +23,7 @@ enum Operation {
     GPU_OFFSET,
     GPU_TO_CONST,
     ATOMIC,
+    ATOMIC_METHOD,
     BARRIER,
     DISCARD,
     DERIVATIVE,
@@ -2076,6 +2077,16 @@ fn TypeId Checker.check_method_call(&self, Context context, ExprId id, Expr expr
     if (receiver == POISON_TYPE) return POISON_TYPE;
     if (self.types.kind(receiver) == POINTER) {
         TypeId target = self.types.get(receiver).element;
+        if (self.types.get(target).is_atomic) {
+            return self.check_atomic_method(
+                context: context,
+                id:      id,
+                expr:    expr,
+                atomic:  target,
+                name:    name,
+                span:    span,
+            );
+        }
         if (self.types.kind(target) == RAY_QUERY) {
             return self.check_ray_query_method(
                 context: context,
@@ -2102,6 +2113,22 @@ fn TypeId Checker.check_method_call(&self, Context context, ExprId id, Expr expr
         return POISON_TYPE;
     }
     TypeInfo info = *self.types.get(receiver);
+    if (info.is_atomic) {
+        if (!self.is_addressable(context.file, callee.a)) {
+            self.error(
+                self.expr_span(context.file, callee.a),
+                "an atomic method needs a variable, an element, or a member that can be changed");
+            return POISON_TYPE;
+        }
+        return self.check_atomic_method(
+            context: context,
+            id:      id,
+            expr:    expr,
+            atomic:  receiver,
+            name:    name,
+            span:    span,
+        );
+    }
     TypeKind flat_kind = self.types.kind(self.types.flat(receiver));
     MathFunction math;
     if ((flat_kind == VECTOR || flat_kind == INTEGER || flat_kind == FLOAT) && math_method_named(name, &math)) {

@@ -1,0 +1,13 @@
+module shader_test::counters;
+import c3sl, std::atomic;
+
+struct Counters {
+    Atomic{uint} visible;
+    Atomic{float} weight;
+    uint plain;
+}
+
+struct CountPush {
+    GpuPtr{Counters} counters;
+    GpuPtr{float} values;
+}

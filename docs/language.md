@@ -1768,9 +1768,9 @@ Rules:
   does for GLSL. Use a barrier (section 16.4) where the order between
   invocations matters.
 - **Not available in a shader:** `atomic::fetch_mul`, `fetch_div`, and the two
-  shift functions, which C3 builds from a compare-exchange loop; the flag
-  functions; and the wrapper type `Atomic{Type}`. A shared struct keeps plain
-  integer members, so the host needs no atomic type to fill it.
+  shift functions, which C3 builds from a compare-exchange loop; and the flag
+  functions. The wrapper type `Atomic{Type}` has the same limits (section
+  17.3).
 - C3 0.8.6 has no public exchange function. `c3sl::atomic_exchange` fills the
   gap. It is a shader-only function.
 - **A plain read or write of shared memory stays legal.** But when two
@@ -2203,6 +2203,19 @@ bool swapped = counters.visible.compare_exchange(&expected, 4u);
 - `c3slc` knows the type by its path `std::atomic::types::Atomic`, as it
   knows the matrix types of `std::math`. It does not read the bodies of the
   C3 macros.
+
+**State.** Implemented. The file must import `std::atomic` or `std`. A
+method call on a local pointer to an `Atomic{Type}` works on the value that
+the pointer points to. An element of a read-only pointer (section 17.1) is a
+copy, so an atomic method on it is an error. `c3c` accepts that call, but
+the change would be lost. The generated binding names the type
+`std::atomic::types::Atomic{Type}` in the layout checks. The conformance
+cases in `test/data/conformance/memory_bodies.txt` call each method in GPU
+memory, in a workgroup variable, in a local variable, and through a local
+pointer. `test/shaders/count.c3sl` uses a shared struct with `Atomic`
+members, and its binding checks the size 12 and the offset 4 of `weight`.
+A task payload with an `Atomic{uint}` member was checked with `spirv-val`
+by hand. `spirv-val` accepts each one.
 
 ### 17.4 A check that every invocation reaches a workgroup barrier
 
