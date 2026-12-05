@@ -63,7 +63,96 @@ fn uint Writer.resource_variable(&self, uint index) {
     self.name(variable, global.name);
     self.interface_variables.push(variable);
     self.global_variables.set((sz)index, variable);
+    if (self.atomic_image_variables[(sz)index] != 0) self.alias_images(index);
     return variable;
+}
+
+<* The image type of the atomic methods of the image type `image`: the type with the format `R32ui`, `R32i`,
+   or `R32f` of its texel, which `OpImageTexelPointer` needs (language, section 17.2). *>
+fn uint Writer.atomic_image_type(&self, TypeId image) {
+    foreach (entry : self.atomic_image_types) {
+        if (entry.image == (uint)image) return entry.id;
+    }
+    TypeInfo info = *self.types.get(image);
+    TypeId texel = self.flat(info.element);
+    uint format = texel == check::FLOAT_TYPE ? IMAGE_FORMAT_R32F
+        : texel == check::INT_TYPE ? IMAGE_FORMAT_R32I : IMAGE_FORMAT_R32UI;
+    uint dim = info.resource == IMAGE_3D ? DIM_3D : DIM_2D;
+    uint texel_type = self.type_id(texel);
+    uint id = self.new_id();
+    emit(&self.globals, OP_TYPE_IMAGE, { id, texel_type, dim, 0, 0, 0, 2, format });
+    self.atomic_image_types.push({ (uint)image, id });
+    return id;
+}
+
+<* The second variable of the image module variable `index`, with the set and the binding of the first one and
+   the image type with a format. *>
+fn uint Writer.atomic_image_variable(&self, uint index) {
+    if (self.atomic_image_variables[(sz)index] != 0) return self.atomic_image_variables[(sz)index];
+    ir::Global global = self.program.globals[(sz)index];
+    TypeInfo info = *self.types.get(global.type);
+    uint type;
+    if (info.kind == ARRAY) {
+        uint element = self.atomic_image_type(info.element);
+        type = self.new_id();
+        if (info.length == 0) {
+            emit(&self.globals, OP_TYPE_RUNTIME_ARRAY, { type, element });
+            self.add_capability(CAPABILITY_RUNTIME_DESCRIPTOR_ARRAY);
+        } else {
+            emit(&self.globals, OP_TYPE_ARRAY, { type, element, self.uint_constant(info.length) });
+        }
+    } else {
+        type = self.atomic_image_type(global.type);
+    }
+    uint variable = self.new_id();
+    uint pointer = self.pointer_id(STORAGE_CLASS_UNIFORM_CONSTANT, type);
+    emit(&self.globals, OP_VARIABLE, { pointer, variable, STORAGE_CLASS_UNIFORM_CONSTANT });
+    emit(&self.decorations, OP_DECORATE, { variable, DECORATION_DESCRIPTOR_SET, global.set });
+    emit(&self.decorations, OP_DECORATE, { variable, DECORATION_BINDING, global.binding });
+    self.name(variable, string::tformat("%s_atomic", global.name));
+    self.interface_variables.push(variable);
+    self.atomic_image_variables.set((sz)index, variable);
+    if (self.global_variables[(sz)index] != 0) self.alias_images(index);
+    return variable;
+}
+
+<* Decorate both variables of the image module variable `index` `Aliased`, as the Vulkan specification asks
+   for two variables with one set and binding (chapter "Shader Interfaces"). *>
+fn void Writer.alias_images(&self, uint index) {
+    emit(&self.decorations, OP_DECORATE, { self.global_variables[(sz)index], DECORATION_ALIASED });
+    emit(&self.decorations, OP_DECORATE, { self.atomic_image_variables[(sz)index], DECORATION_ALIASED });
+}
+
+<* An atomic method of an image: `OpImageTexelPointer` on the second variable of the image, then the atomic
+   instruction on that texel (language, section 17.2). `inst` holds the variable in `b` and the index in `c`,
+   as the lowering writes them; `args` holds NO_VALUE, the coordinate, and the values. *>
+fn uint Writer.image_atomic(&self, Inst* inst, uint[] args) {
+    AtomicKind kind = AtomicKind::from_ordinal((inst.a >> 8) & 0xFF);
+    bool non_uniform = (inst.a & ir::IMAGE_ATOMIC_NON_UNIFORM) != 0;
+    ir::Global global = self.program.globals[(sz)inst.b];
+    TypeId image = self.types.resource_of(global.type);
+    TypeId texel = self.flat(self.types.get(image).element);
+    uint image_pointer = self.atomic_image_variable(inst.b);
+    if (inst.c != (uint)ir::NO_VALUE) {
+        uint pointer_type = self.pointer_id(STORAGE_CLASS_UNIFORM_CONSTANT, self.atomic_image_type(image));
+        image_pointer = self.op(OP_ACCESS_CHAIN, pointer_type, { image_pointer, self.value((ValueId)inst.c) });
+    }
+    uint texel_pointer_type = self.pointer_id(STORAGE_CLASS_IMAGE, self.type_id(texel));
+    uint[3] operands = { image_pointer, self.value((ValueId)args[1]), self.uint_constant(0) };
+    uint texel_pointer = self.op(OP_IMAGE_TEXEL_POINTER, texel_pointer_type, operands[..]);
+    if (non_uniform) {
+        self.non_uniform(image_pointer);
+        self.non_uniform(texel_pointer);
+        self.add_capability(CAPABILITY_SHADER_NON_UNIFORM);
+        self.add_capability(CAPABILITY_STORAGE_IMAGE_ARRAY_NON_UNIFORM_INDEXING);
+    }
+    return self.atomic(
+        kind:    kind,
+        memory:  IMAGE,
+        pointer: texel_pointer,
+        type:    texel,
+        values:  args[2..],
+    );
 }
 
 fn void Writer.non_uniform(&self, uint id) {
@@ -112,10 +201,12 @@ fn uint Writer.sampled_image(&self, uint[] args, bool depth) {
 
 <* A built-in method of a resource (language, section 9). `args` holds the resource, then the arguments. *>
 fn uint Writer.resource_method(&self, Inst* inst, uint[] args) {
+    ResourceMethod method = ResourceMethod::from_ordinal(inst.a & 0xFF);
+    if (method == ATOMIC) return self.image_atomic(inst, args);
     uint result = self.type_id(inst.type);
     uint resource = self.value((ValueId)args[0]);
     ResourceKind kind = self.types.get(self.function.type_of((ValueId)args[0])).resource;
-    switch (ResourceMethod::from_ordinal(inst.a)) {
+    switch (method) {
         case SAMPLE:
             uint sampled = self.sampled_image(args, false);
             return self.op(OP_IMAGE_SAMPLE_IMPLICIT_LOD, result, { sampled, self.value((ValueId)args[2]) });
@@ -150,5 +241,7 @@ fn uint Writer.resource_method(&self, Inst* inst, uint[] args) {
             self.add_capability(CAPABILITY_STORAGE_IMAGE_WRITE_WITHOUT_FORMAT);
             emit(&self.code, OP_IMAGE_WRITE, { resource, self.value((ValueId)args[1]), self.value((ValueId)args[2]) });
             return 0;
+        case ATOMIC:
+            unreachable("image_atomic writes the atomic methods");
     }
 }

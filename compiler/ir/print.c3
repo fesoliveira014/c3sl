@@ -225,7 +225,7 @@ fn void? write_inst(Module* program, Function* function, ValueId id, OutStream o
         case SUBGROUP:
             io::fprintf(out, " %s form %d", SubgroupFunction::from_ordinal(inst.a), inst.b)!;
         case RESOURCE_METHOD:
-            io::fprintf(out, " %s", ResourceMethod::from_ordinal(inst.a))!;
+            io::fprintf(out, " %s", ResourceMethod::from_ordinal(inst.a & 0xFF))!;
         case RAY_QUERY_METHOD:
             io::fprintf(out, " %s", RayQueryMethod::from_ordinal(inst.a))!;
         case RAY_FUNCTION:

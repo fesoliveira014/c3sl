@@ -234,17 +234,24 @@ fn TypeId Checker.check_atomic(&self, Context context, ExprId id, AtomicKind kin
         target = self.types.get(pointer).element;
     }
     TypeId flat = self.types.flat(target);
-    if (flat != INT_TYPE && flat != UINT_TYPE && flat != LONG_TYPE && flat != ULONG_TYPE) {
-        ExprId place = first;
-        Expr* expr = tree.expr(place);
-        while (expr.kind == PAREN || (expr.kind == UNARY && expr.op == AMP)) {
-            place = expr.a;
-            expr = tree.expr(place);
-        }
+    bool integer = flat == INT_TYPE || flat == UINT_TYPE || flat == LONG_TYPE || flat == ULONG_TYPE;
+    if (!integer && flat != FLOAT_TYPE) {
         self.error(
-            self.expr_span(context.file, place),
-            "c3sl has atomic operations only on 'int', 'uint', 'long', and 'ulong', not on '%s'",
+            self.expr_span(context.file, self.atomic_place(context.file, first)),
+            "c3sl has atomic operations only on 'int', 'uint', 'long', 'ulong', and 'float', not on '%s'",
             self.types.name(target));
+        return POISON_TYPE;
+    }
+    if (flat == FLOAT_TYPE && kind == COMPARE_EXCHANGE) {
+        self.error(
+            self.expr_span(context.file, self.atomic_place(context.file, first)),
+            "a compare-exchange needs an integer: SPIR-V has no atomic compare-exchange on a 'float'");
+        return POISON_TYPE;
+    }
+    if (flat == FLOAT_TYPE && (kind == AND || kind == OR || kind == XOR)) {
+        self.error(
+            self.expr_span(context.file, self.atomic_place(context.file, first)),
+            "the bit operations need an integer, not a 'float'");
         return POISON_TYPE;
     }
     for (uint i = 1; i <= values; i++) {
@@ -254,6 +261,17 @@ fn TypeId Checker.check_atomic(&self, Context context, ExprId id, AtomicKind kin
     facts.operation = ATOMIC;
     facts.index = (uint)kind.ordinal;
     return kind == STORE ? VOID_TYPE : target;
+}
+
+<* The place of the target expression of an atomic operation, without parentheses and '&'. *>
+fn ExprId Checker.atomic_place(&self, uint file, ExprId place) {
+    SyntaxTree* tree = self.tree(file);
+    Expr* expr = tree.expr(place);
+    while (expr.kind == PAREN || (expr.kind == UNARY && expr.op == AMP)) {
+        place = expr.a;
+        expr = tree.expr(place);
+    }
+    return place;
 }
 
 <* Check that a local pointer is only where language section 4.5 allows it: as the whole type of a variable

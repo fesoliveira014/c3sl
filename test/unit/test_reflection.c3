@@ -89,6 +89,25 @@ fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compu
     assert(!features.shader_buffer_int64_atomics && !features.shader_int16 && !features.ray_query);
 }
 
+fn void test_reflection_of_float_and_texel_atomics() @test {
+    c3sl::EntryReflection reflection = reflect_shader(`
+Image2d{float} sums @Binding(1, 3);
+float peak @Workgroup;
+fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {
+    DoublerRoot root = push.root.load();
+    float value = root.input[id.x];
+    atomic::fetch_add(&root.output[0], value);
+    atomic::fetch_max(&peak, value);
+    sums.atomic_exchange({ (int)id.x, 0 }, value);
+}`);
+    assert(reflection.bindings.len == 1, "%d", reflection.bindings.len);
+    assert(binding_is(reflection.bindings[0], set: 1, binding: 3, count: 1, descriptor_type: 3));
+    c3sl::DeviceFeatures features = reflection.features;
+    assert(features.shader_buffer_float32_atomic_add && !features.shader_buffer_float32_atomics);
+    assert(features.shader_shared_float32_atomic_min_max && !features.shader_shared_float32_atomic_add);
+    assert(features.shader_image_float32_atomics && !features.shader_image_float32_atomic_add);
+}
+
 fn void test_binding_lists_the_device_features_by_name() @test {
     Compilation compilation = check_text(string::tformat("%s%s", CHECK_PREFIX, `
 fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {

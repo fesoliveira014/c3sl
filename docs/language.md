@@ -1718,7 +1718,7 @@ points never share a module variable.
 
 ### 16.3 Atomic operations
 
-An atomic operation reads and changes one integer in one step. No other
+An atomic operation reads and changes one number in one step. No other
 invocation can see a state between the read and the write. c3sl uses the
 atomic operations of the C3 standard library, so the code is valid C3 and has
 the same meaning on the host:
@@ -1737,7 +1737,8 @@ the same meaning on the host:
 The `atomic::` functions are in `std::atomic`, so the shader file imports
 `std::atomic`, as in C3. The first argument is a local
 pointer (section 4.5). The two `@` macros take the place itself. The place is
-one `int` or `uint`: a variable, an array element, or a struct member.
+one `int`, `uint`, `long`, `ulong`, or `float`: a variable, an array element,
+or a struct member. A `float` has its own rules (section 17.2).
 
 ```c3
 uint slot = atomic::fetch_add(&root.draw[0].instance_count, 1u);   // one member in GPU memory
@@ -1756,8 +1757,8 @@ Rules:
   load and store. The result is the same.
 - **`long` and `ulong` need an optional device feature**:
   `shaderBufferInt64Atomics` for memory in a buffer, and
-  `shaderSharedInt64Atomics` for a workgroup variable. No other type is
-  atomic in the first versions.
+  `shaderSharedInt64Atomics` for a workgroup variable. A `float` needs the
+  features of section 17.2. The images have atomic methods (section 17.2).
 - **The value has the type of the target.** C3 0.8.6 rejects
   `atomic::fetch_add(&count, 1)` when `count` is a `uint`. Write `1u`.
 - **The ordering argument has no effect.** The C3 functions take an optional
@@ -2148,6 +2149,17 @@ fn Texel Image2d.atomic_compare_exchange(self, int[<2>] coord, Texel compare, Te
 - The image format must support atomic operations
   (`VK_FORMAT_FEATURE_STORAGE_IMAGE_ATOMIC_BIT`). That is a rule for the
   host code, not for `c3slc`.
+
+**State.** Implemented. The second image variable has the name of the
+first with the suffix `_atomic`. When an entry point uses both variables,
+both get `Aliased`. An entry point that only calls the atomic methods has
+the second variable only. An element of an image array with an index that
+is not a constant is `NonUniform`, as for the other image methods. The
+reflection data lists the binding once, and lists the `float` features
+(section 14). The conformance cases in
+`test/data/conformance/memory_bodies.txt` call each function and method,
+with GPU memory, a workgroup variable, an image, an image array, and an
+image that is both read and changed. `spirv-val` accepts each one.
 
 ### 17.3 The wrapper type `Atomic{Type}`
 

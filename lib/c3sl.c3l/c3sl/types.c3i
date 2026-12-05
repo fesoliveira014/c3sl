@@ -71,10 +71,28 @@ fn int[<2>]   Texture2dMs.size(self) @feat(C3SL);
 fn Texel[<4>] Image2d.load(self, int[<2>] coord) @feat(C3SL);
 fn void       Image2d.store(self, int[<2>] coord, Texel[<4>] value) @feat(C3SL);
 fn int[<2>]   Image2d.size(self) @feat(C3SL);
+fn Texel      Image2d.atomic_add(self, int[<2>] coord, Texel value) @feat(C3SL);
+fn Texel      Image2d.atomic_sub(self, int[<2>] coord, Texel value) @feat(C3SL);
+fn Texel      Image2d.atomic_min(self, int[<2>] coord, Texel value) @feat(C3SL);
+fn Texel      Image2d.atomic_max(self, int[<2>] coord, Texel value) @feat(C3SL);
+fn Texel      Image2d.atomic_and(self, int[<2>] coord, Texel value) @feat(C3SL);
+fn Texel      Image2d.atomic_or(self, int[<2>] coord, Texel value) @feat(C3SL);
+fn Texel      Image2d.atomic_xor(self, int[<2>] coord, Texel value) @feat(C3SL);
+fn Texel      Image2d.atomic_exchange(self, int[<2>] coord, Texel value) @feat(C3SL);
+fn Texel      Image2d.atomic_compare_exchange(self, int[<2>] coord, Texel compare, Texel value) @feat(C3SL);
 
 fn Texel[<4>] Image3d.load(self, int[<3>] coord) @feat(C3SL);
 fn void       Image3d.store(self, int[<3>] coord, Texel[<4>] value) @feat(C3SL);
 fn int[<3>]   Image3d.size(self) @feat(C3SL);
+fn Texel      Image3d.atomic_add(self, int[<3>] coord, Texel value) @feat(C3SL);
+fn Texel      Image3d.atomic_sub(self, int[<3>] coord, Texel value) @feat(C3SL);
+fn Texel      Image3d.atomic_min(self, int[<3>] coord, Texel value) @feat(C3SL);
+fn Texel      Image3d.atomic_max(self, int[<3>] coord, Texel value) @feat(C3SL);
+fn Texel      Image3d.atomic_and(self, int[<3>] coord, Texel value) @feat(C3SL);
+fn Texel      Image3d.atomic_or(self, int[<3>] coord, Texel value) @feat(C3SL);
+fn Texel      Image3d.atomic_xor(self, int[<3>] coord, Texel value) @feat(C3SL);
+fn Texel      Image3d.atomic_exchange(self, int[<3>] coord, Texel value) @feat(C3SL);
+fn Texel      Image3d.atomic_compare_exchange(self, int[<3>] coord, Texel compare, Texel value) @feat(C3SL);
 
 fn void              RayQuery.init(
     &self,

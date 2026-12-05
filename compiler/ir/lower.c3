@@ -1314,6 +1314,12 @@ fn void Lowerer.write(&self, Place* place, ValueId value) {
    `a`, the index in `b` or NO_VALUE, and 1 in `c` when the index is not a constant. Such an index can differ
    between invocations, so the access is non-uniform (language, section 9). *>
 fn ValueId Lowerer.lower_resource(&self, ExprId id) {
+    Inst inst = self.resource_inst(id);
+    return self.emit(inst);
+}
+
+<* The RESOURCE instruction of the resource expression `id`, without emitting it. *>
+fn Inst Lowerer.resource_inst(&self, ExprId id) {
     Expr expr = *self.tree().expr(id);
     while (expr.kind == PAREN) {
         id = expr.a;
@@ -1324,19 +1330,30 @@ fn ValueId Lowerer.lower_resource(&self, ExprId id) {
         uint global = self.facts(expr.a).index;
         ValueId index = self.lower_expr(expr.b);
         bool constant = self.checker.constant_of(self.file, expr.b) != null;
-        return self.emit({ .op = RESOURCE, .type = type, .a = global, .b = (uint)index, .c = constant ? 0 : 1 });
+        return { .op = RESOURCE, .type = type, .a = global, .b = (uint)index, .c = constant ? 0 : 1 };
     }
-    return self.emit({ .op = RESOURCE, .type = type, .a = self.facts(id).index, .b = (uint)NO_VALUE });
+    return { .op = RESOURCE, .type = type, .a = self.facts(id).index, .b = (uint)NO_VALUE };
 }
 
 <* A built-in method of a resource. The arguments are the resource, then the method arguments in the order
-   of the parameters. *>
+   of the parameters. An atomic method of an image needs the variable and not a loaded image, so its first
+   argument is NO_VALUE, and `b` and `c` have the variable and the index of its RESOURCE instruction, and
+   IMAGE_ATOMIC_NON_UNIFORM in `a` stands for its `c` (language, section 17.2). *>
 fn ValueId Lowerer.lower_resource_method(&self, Expr expr, ExprFacts facts) {
     SyntaxTree* tree = self.tree();
     FunctionInfo method = self.checker.functions[facts.function];
+    Inst inst = { .op = RESOURCE_METHOD, .type = facts.type, .a = facts.index };
     List{uint} values;
     values.tinit();
-    values.push((uint)self.lower_resource(tree.expr(expr.a).a));
+    if (ResourceMethod::from_ordinal(facts.index & 0xFF) == ATOMIC) {
+        Inst resource = self.resource_inst(tree.expr(expr.a).a);
+        inst.b = resource.a;
+        inst.c = resource.b;
+        if (resource.c == 1) inst.a |= IMAGE_ATOMIC_NON_UNIFORM;
+        values.push((uint)NO_VALUE);
+    } else {
+        values.push((uint)self.lower_resource(tree.expr(expr.a).a));
+    }
     for (uint i = 1; i < method.params_count; i++) values.push((uint)NO_VALUE);
     foreach (position, arg : tree.ids(expr.list)) {
         Expr item = *tree.expr((ExprId)arg);
@@ -1344,7 +1361,7 @@ fn ValueId Lowerer.lower_resource_method(&self, Expr expr, ExprFacts facts) {
         ExprId value = item.kind == NAMED_ARG ? item.a : (ExprId)arg;
         values.set(param + 1, (uint)self.lower_expr(value));
     }
-    return self.emit({ .op = RESOURCE_METHOD, .type = facts.type, .a = facts.index }, values.array_view());
+    return self.emit(inst, values.array_view());
 }
 
 <* A method of a ray query. The receiver is a `RayQuery` slot, or the target of a pointer to one. The

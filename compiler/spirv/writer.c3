@@ -82,6 +82,8 @@ struct Writer {
     uint entry;
     uint push_variable;
     List{uint} global_variables;
+    List{uint} atomic_image_variables;
+    List{SampledImageType} atomic_image_types;
     List{uint} mesh_variables;
     List{uint} mesh_members;
     List{String} extensions;
@@ -160,6 +162,9 @@ fn void Writer.init_lists(&self) {
     self.slot_variables.tinit();
     self.global_variables.tinit();
     foreach (g : self.program.globals) self.global_variables.push(0);
+    self.atomic_image_variables.tinit();
+    foreach (g : self.program.globals) self.atomic_image_variables.push(0);
+    self.atomic_image_types.tinit();
     self.mesh_variables.tinit();
     self.mesh_members.tinit();
     foreach (p : self.program.mesh_parts) {
@@ -1250,6 +1255,8 @@ fn uint Writer.atomic(&self, AtomicKind kind, AtomicMemory memory, uint pointer,
             self.features.shader_buffer_int64_atomics = true;
         }
     }
+    bool real = self.component_kind(type) == FLOAT;
+    if (real) self.note_float_atomic(kind, memory);
     bool signed = self.component_signed(type);
     uint scope = self.uint_constant(SCOPE_DEVICE);
     uint relaxed = self.uint_constant(0);
@@ -1267,6 +1274,12 @@ fn uint Writer.atomic(&self, AtomicKind kind, AtomicMemory memory, uint pointer,
         default:
             break;
     }
+    if (real && kind != EXCHANGE) {
+        uint value = self.value((ValueId)values[0]);
+        if (kind == SUB) value = self.op(OP_F_NEGATE, result_type, { value });
+        ushort op = kind == MIN ? OP_ATOMIC_F_MIN_EXT : kind == MAX ? OP_ATOMIC_F_MAX_EXT : OP_ATOMIC_F_ADD_EXT;
+        return self.op(op, result_type, { pointer, scope, relaxed, value });
+    }
     ushort op;
     switch (kind) {
         case ADD: op = OP_ATOMIC_I_ADD;
@@ -1279,6 +1292,37 @@ fn uint Writer.atomic(&self, AtomicKind kind, AtomicMemory memory, uint pointer,
         default: op = OP_ATOMIC_EXCHANGE;
     }
     return self.op(op, result_type, { pointer, scope, relaxed, self.value((ValueId)values[0]) });
+}
+
+<* Declare what an atomic operation `kind` on a `float` in `memory` needs: the capability and the extension of
+   an add or of a minimum or maximum, and the device feature (language, section 17.2). *>
+fn void Writer.note_float_atomic(&self, AtomicKind kind, AtomicMemory memory) {
+    switch (kind) {
+        case ADD:
+        case SUB:
+            self.add_capability(CAPABILITY_ATOMIC_FLOAT32_ADD_EXT);
+            self.add_extension("SPV_EXT_shader_atomic_float_add");
+            switch (memory) {
+                case BUFFER: self.features.shader_buffer_float32_atomic_add = true;
+                case SHARED: self.features.shader_shared_float32_atomic_add = true;
+                case IMAGE: self.features.shader_image_float32_atomic_add = true;
+            }
+        case MIN:
+        case MAX:
+            self.add_capability(CAPABILITY_ATOMIC_FLOAT32_MIN_MAX_EXT);
+            self.add_extension("SPV_EXT_shader_atomic_float_min_max");
+            switch (memory) {
+                case BUFFER: self.features.shader_buffer_float32_atomic_min_max = true;
+                case SHARED: self.features.shader_shared_float32_atomic_min_max = true;
+                case IMAGE: self.features.shader_image_float32_atomic_min_max = true;
+            }
+        default:
+            switch (memory) {
+                case BUFFER: self.features.shader_buffer_float32_atomics = true;
+                case SHARED: self.features.shader_shared_float32_atomics = true;
+                case IMAGE: self.features.shader_image_float32_atomics = true;
+            }
+    }
 }
 
 <* The type of the target of an atomic instruction: its result, or the stored value for STORE. *>

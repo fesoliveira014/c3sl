@@ -2,7 +2,8 @@ module c3slc::check;
 import std::collections::list;
 import c3slc::syntax @public;
 
-<* The built-in methods of the resource types. The support library declares their signatures. *>
+<* The built-in methods of the resource types. The support library declares their signatures. ATOMIC is the
+   atomic methods of the image types; `ExprFacts.index` has their AtomicKind in bits 8 to 15. *>
 enum ResourceMethod {
     SAMPLE,
     SAMPLE_LOD,
@@ -12,6 +13,24 @@ enum ResourceMethod {
     SIZE,
     LOAD,
     STORE,
+    ATOMIC,
+}
+
+<* The AtomicKind of an atomic method of an image, such as `atomic_add`. False for another name. *>
+fn bool image_atomic_named(String name, AtomicKind* kind) {
+    switch (name) {
+        case "atomic_add": *kind = ADD;
+        case "atomic_sub": *kind = SUB;
+        case "atomic_min": *kind = MIN;
+        case "atomic_max": *kind = MAX;
+        case "atomic_and": *kind = AND;
+        case "atomic_or": *kind = OR;
+        case "atomic_xor": *kind = XOR;
+        case "atomic_exchange": *kind = EXCHANGE;
+        case "atomic_compare_exchange": *kind = COMPARE_EXCHANGE;
+        default: return false;
+    }
+    return true;
 }
 
 fn ResourceKind resource_named(String name) {
@@ -116,6 +135,22 @@ fn TypeId Checker.check_resource_method(
 ) {
     String name = self.symbols[symbol].name;
     ResourceMethod method;
+    AtomicKind atomic;
+    if (image_atomic_named(name, &atomic)) {
+        method = ATOMIC;
+        TypeId texel = self.types.flat(self.types.get(receiver).element);
+        if (texel != INT_TYPE && texel != UINT_TYPE && texel != FLOAT_TYPE) {
+            self.error(span, "an atomic method needs an image of 'int', 'uint', or 'float', not '%s'",
+                self.types.name(receiver));
+            return POISON_TYPE;
+        }
+        bool bits = atomic == AND || atomic == OR || atomic == XOR;
+        if (texel == FLOAT_TYPE && (bits || atomic == COMPARE_EXCHANGE)) {
+            self.error(span, "'%s' needs an image of 'int' or 'uint': SPIR-V has no such atomic operation on a "
+                "'float'", name);
+            return POISON_TYPE;
+        }
+    }
     switch (name) {
         case "sample": method = SAMPLE;
         case "sample_lod": method = SAMPLE_LOD;
@@ -126,6 +161,7 @@ fn TypeId Checker.check_resource_method(
         case "load": method = LOAD;
         case "store": method = STORE;
         default:
+            if (method == ATOMIC) break;
             self.error(span, "the method '%s' is not supported yet", name);
             return POISON_TYPE;
     }
@@ -147,6 +183,7 @@ fn TypeId Checker.check_resource_method(
     facts.operation = RESOURCE_METHOD;
     facts.function = function;
     facts.index = (uint)method.ordinal;
+    if (method == ATOMIC) facts.index |= (uint)atomic.ordinal << 8;
     if (method == SAMPLE || method == SAMPLE_COMPARE) self.note_fragment_use(name);
     return self.functions[function].result;
 }

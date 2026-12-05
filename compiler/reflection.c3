@@ -109,6 +109,9 @@ fn uint[] entry_globals(ir::Module* program, uint entry) {
                 case GLOBAL_ATOMIC:
                 case RESOURCE:
                     if (!array::contains(globals.array_view(), inst.a)) globals.push(inst.a);
+                case RESOURCE_METHOD:
+                    bool atomic = ResourceMethod::from_ordinal(inst.a & 0xFF) == ATOMIC;
+                    if (atomic && !array::contains(globals.array_view(), inst.b)) globals.push(inst.b);
                 default:
                     break;
             }

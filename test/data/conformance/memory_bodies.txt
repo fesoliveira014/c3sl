@@ -40,9 +40,31 @@ tlocal uint seed; @@ uint old = atomic::fetch_add(&seed, 1u);
 uint old = atomic::fetch_add(&u, 3u); old = atomic::fetch_min(&u, 2u); old = mem::compare_exchange(&u, 2u, 5u);
 uint old = atomic::fetch_add(&uv.x, 1u);
 int x = 4; int old = atomic::fetch_max(&x, i);
-reject: atomic::fetch_add(&f, 1.0f); # c3sl has atomic operations only on int, uint, long, and ulong
-reject: char k; atomic::fetch_add(&k, (char)1); # c3sl has atomic operations only on int, uint, long, and ulong
+reject: d = atomic::fetch_add(&d, 1.0); # c3sl has atomic operations only on int, uint, long, ulong, and float
+reject: char k; atomic::fetch_add(&k, (char)1); # c3sl has atomic operations only on int, uint, long, ulong, and float
 reject: uint old = atomic::fetch_mul(&u, 2u); # computed with a compare-exchange loop in C3
+
+# Atomic operations on float values (language, section 17.2)
+f = atomic::fetch_add(&root.output[u], 1.5f) + atomic::fetch_sub(&root.output[u], f);
+f = atomic::fetch_min(&root.output[u], f) + atomic::fetch_max(&root.output[0], 2.0f);
+f = c3sl::atomic_exchange(&root.output[u], f); f = @atomic_load(root.output[u]); @atomic_store(root.output[1], f);
+float total @Workgroup; @@ f = atomic::fetch_add(&total, f) + atomic::fetch_sub(&total, 0.5f);
+float[8] peaks @Workgroup; @@ f = atomic::fetch_max(&peaks[u % 8], f) + atomic::fetch_min(&peaks[0], f);
+float total @Workgroup; @@ f = c3sl::atomic_exchange(&total, f) + @atomic_load(total); @atomic_store(total, 0.0f);
+f = atomic::fetch_add(&f, 2.0f) + atomic::fetch_max(&fv.y, f);
+f = atomic::fetch_and(&root.output[u], 1.0f);
+reject: f = mem::compare_exchange(&root.output[u], 0.0f, 1.0f); # SPIR-V has no compare-exchange on a float
+reject: float total @Workgroup; @@ f = mem::compare_exchange(&total, 0.0f, f); # SPIR-V has no compare-exchange on a float
+
+# Atomic operations on texels (language, section 17.2)
+Image2d{uint} counts @Binding(0, 0); @@ u = counts.atomic_add({ 1, 2 }, 1u) + counts.atomic_max({ 0, 0 }, u);
+Image2d{uint} counts @Binding(0, 0); @@ u = counts.atomic_sub({ 1, 2 }, 1u) & counts.atomic_and({ 0, 1 }, u) | counts.atomic_or({ 1, 1 }, 2u) ^ counts.atomic_xor({ 2, 2 }, 4u);
+Image3d{int} cells @Binding(0, 0); @@ i = cells.atomic_min({ 1, 2, 3 }, i) + cells.atomic_exchange({ 0, 0, 0 }, 5) + cells.atomic_compare_exchange({ 0, 0, 0 }, 5, 6);
+Image2d{uint}[] heap @Binding(0, 1); @@ u = heap[u].atomic_add({ 0, 0 }, 1u) + heap[2].atomic_max({ 0, 0 }, u);
+Image2d{float} sums @Binding(0, 0); @@ f = sums.atomic_add({ 0, 0 }, f) + sums.atomic_sub({ 1, 0 }, 1.0f) + sums.atomic_max({ 0, 1 }, f) + sums.atomic_exchange({ 1, 1 }, f);
+Image2d{uint} counts @Binding(0, 0); @@ uint[<4>] texel = counts.load({ 0, 0 }); u = counts.atomic_add({ 0, 0 }, texel.x);
+reject: Image2d{float} sums @Binding(0, 0); @@ f = sums.atomic_compare_exchange({ 0, 0 }, 0.0f, f); # SPIR-V has no compare-exchange on a float
+reject: Image2d{float} sums @Binding(0, 0); @@ f = sums.atomic_and({ 0, 0 }, f); # the bit operations need an integer image
 
 # Barriers
 c3sl::workgroup_barrier();

@@ -159,7 +159,12 @@ fn void test_memory_errors() @test {
     expect_check_error("uint bins @Workgroup = 3;", "cannot have an initializer", "3;");
     expect_check_error("tlocal uint seed @Workgroup;", "both 'tlocal' and '@Workgroup'", "seed @");
     expect_check_error(
-        ENTRY +++ "    float x = 1;\n    atomic::fetch_add(&x, 1.0f);\n}", "only on 'int', 'uint'", "x, 1.0f");
+        ENTRY +++ "    double x = 1;\n    atomic::fetch_add(&x, 1.0);\n}", "only on 'int', 'uint'", "x, 1.0");
+    expect_check_error(
+        ENTRY +++ "    float x;\n    mem::compare_exchange(&x, 0.0f, 1.0f);\n}", "no atomic compare-exchange", "x, 0");
+    expect_check_error(
+        "Image2d{float} sums @Binding(0, 0);\n" +++ ENTRY +++ "    sums.atomic_or({ 0, 0 }, 1.0f);\n}",
+        "needs an image of 'int' or 'uint'", "atomic_or");
     expect_check_error(ENTRY +++ "    uint x;\n    atomic::fetch_add(&x, 1);\n}", "must have the type 'uint'", "1);");
     expect_check_error(ENTRY +++ "    uint x;\n    atomic::fetch_add(x, 1u);\n}", "such as '&bins[i]'", "x, 1u");
     expect_check_error(ENTRY +++ "    uint x;\n    atomic::fetch_mul(&x, 2u);\n}", "not available", "fetch_mul");
