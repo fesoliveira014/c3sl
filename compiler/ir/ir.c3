@@ -24,6 +24,8 @@ const uint IMAGE_ATOMIC_NON_UNIFORM = 0x10000;
    values. The type is the result, or void for STORE.
    BARRIER: a = 1 for `workgroup_barrier`, 2 for `subgroup_barrier`, 0 for `memory_barrier`; b = the
    BarrierMemory bits.
+   ARRAY_LENGTH: a = the module variable of a storage buffer that holds an array without a length; the type is
+   uint.
    MESH_OUTPUTS: a, b = the vertex and the primitive count. EMIT_MESH_TASKS: a, b, c = the group counts; it
    ends the invocation.
    SLOT_POINTER: a = slot; the type is the type of the slot. An argument of a CALL uses it to pass the slot to
@@ -50,6 +52,7 @@ enum Op {
     GPU_STORE,
     GPU_ATOMIC,
     GLOBAL_ATOMIC,
+    ARRAY_LENGTH,
     BARRIER,
     DISCARD,
     MESH_OUTPUTS,
@@ -186,10 +189,12 @@ struct Param {
 }
 
 <* A type that a function reads or writes in GPU memory. `indexed` is true when the function selects an
-   element of an array of it, as in `ptr[i]`. *>
+   element of an array of it, as in `ptr[i]`. `uniform` is true for the type of a uniform buffer, which has the
+   layout rules of a uniform buffer (language, section 9.1). *>
 struct GpuUse {
     TypeId type;
     bool indexed;
+    bool uniform;
 }
 
 <* One function. Index 0 of `insts`, `items`, and `blocks` is unused, so 0 can mean "none". `gpu_uses`

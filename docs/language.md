@@ -493,6 +493,9 @@ beside `store(value)`. The index operators do the indexed access.
     `Type::alignment` of the pointee type.
 - **In GPU memory** a `GpuPtr` is one unsigned 64-bit integer. The push
   constant block therefore stays flat.
+- **A load or a store through a `GpuPtr` needs the `bufferDeviceAddress`
+  feature.** A shader that reaches its data through buffer bindings only
+  (section 9.1) does not need it.
 - A record with a plain `GpuAddress` member still works. A shader makes a
   pointer from it: `GpuPtr{Material} materials = { root.materials_gpu };`.
 - **`GpuConstPtr{Type}`** has the same layout and the read operations only:
@@ -521,6 +524,7 @@ A local pointer can point to these kinds of memory:
 | A `@Workgroup` module variable (section 16.2) | `&bins[i]` | The invocations of one workgroup |
 | The task payload (section 8.4) | `&payload.count` | The invocations of one task workgroup |
 | GPU memory, through a `GpuPtr` (section 4.4) | `&ptr[i]`, `&ptr[i].count` | Every invocation that has the address, and the host |
+| A storage buffer (section 9.1) | `&totals.alive`, `&sprites[i].age` | Every invocation that has the binding, and the host |
 
 The type of a local pointer does not name the kind of memory. One function
 serves every kind:
@@ -614,7 +618,7 @@ checks the C3 layout against those restrictions. It never changes the layout.
 | Profile | Accepts | Device requirement |
 |---|---|---|
 | `scalar` (default) | Every member whose offset is a multiple of its scalar alignment. Every C3 struct without `@packed` passes. | The `scalarBlockLayout` feature, but only for an entry point that uses a type that does not pass the `std430` rules |
-| `std430` | Only layouts that the default Vulkan rules allow: a 2-element vector at a multiple of 2 elements, a 3- or 4-element vector at a multiple of 4 elements, a struct or an array at a multiple of its largest member alignment, and no member inside the tail padding of the previous struct, array, or matrix. | None |
+| `std430` | Only layouts that the default Vulkan rules allow: a 2-element vector at a multiple of 2 elements, a 3- or 4-element vector at a multiple of 4 elements, a struct or an array at a multiple of its largest member alignment, and no member inside the tail padding of the previous struct, array, or matrix. A vector can also be at a multiple of its component size when it does not cross a 16-byte boundary, as the relaxed block layout of Vulkan 1.1 allows. A uniform buffer has stricter rules (section 9.1). | None, apart from `uniformBufferStandardLayout` for some uniform buffers (section 9.1) |
 
 The profile is a compiler option for the whole build: `--profile scalar` or
 `--profile std430`. The default is `scalar`. Use `std430` for a project that
@@ -732,7 +736,7 @@ C3 requires that the name of a user attribute starts with an uppercase letter.
 | Attribute | On | Meaning |
 |---|---|---|
 | `@Binding(set, binding)` | A global variable | A resource at that descriptor set and binding |
-| `@Uniform`, `@Storage` | A global variable | A buffer binding of that kind. `c3slc` does not support them yet; data goes through a `GpuPtr`. |
+| `@Uniform`, `@Storage` | A global variable with `@Binding` | A uniform or a storage buffer binding (section 9.1) |
 | `@Workgroup` | A global variable | One copy of the variable for each workgroup. Its invocations share it (section 16.2). |
 | `@Std430` | A struct | Always check this struct with the `std430` rules |
 
@@ -1340,6 +1344,136 @@ the module.
 not reach. A compute shader that imports such a module and never samples a
 texture does not declare the texture bindings.
 
+### 9.1 Buffer bindings
+
+A *buffer binding* is a module variable with `@Binding(set, binding)` and
+`@Uniform` or `@Storage`. The shader reads the buffer through the
+descriptor at that set and binding, not through a GPU address. A shader that
+reaches its data only through buffer bindings needs neither the
+`bufferDeviceAddress` feature nor `shaderInt64`. So it suits a host library
+that does not use buffer device addresses. The two forms can be in one
+shader: a `GpuPtr` and a buffer binding read the same GPU memory.
+
+This is the start of `test/shaders/buffers.c3sl`. The shared file
+`test/shaders/frame.c3i` declares `Frame`, `Sprite`, and `Totals`, and
+`scripts/check_shaders.py` checks both files with `c3c`:
+
+```c3
+module shader_test::buffers;
+import std::atomic, c3sl, shader_test::frame;
+
+Frame    frame   @Binding(0, 0) @Uniform;
+Sprite[] sprites @Binding(0, 1) @Storage;
+Totals   totals  @Binding(0, 2) @Storage;
+
+fn void count(uint* counter) {
+    atomic::fetch_add(counter, 1u);
+}
+
+fn void update(uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(frame::GROUP_SIZE, 1, 1) {
+    uint index = id.x;
+    if (index >= frame.particle_count || index >= sprites.len) return;
+    Sprite sprite = sprites[index];
+    sprite.position += sprite.velocity * frame.delta_time;
+    sprite.age += frame.delta_time;
+    sprites[index] = sprite;
+    if (sprite.age > 4.0f) {
+        count(&totals.expired);
+    } else {
+        count(&totals.alive);
+    }
+}
+```
+
+| Declaration | Descriptor type | The shader can |
+|---|---|---|
+| `Type name @Binding(set, binding) @Uniform;` | `VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER` | Read |
+| `Type name @Binding(set, binding) @Storage;` | `VK_DESCRIPTOR_TYPE_STORAGE_BUFFER` | Read, write, use atomic operations, and take local pointers |
+| `Type[] name @Binding(set, binding) @Storage;` | `VK_DESCRIPTOR_TYPE_STORAGE_BUFFER` | The same for each element, and read the length with `.len` |
+
+`c3slc` applies these rules to buffer bindings:
+
+- **The type is data.** It is any type that can be in GPU memory (section
+  4.1): a number, a vector, a matrix, an array, or a struct. A `bool` is an
+  error, as in a `GpuPtr`. A struct can have `GpuPtr` members.
+- **A buffer has a binding and nothing else.** A buffer without
+  `@Binding(set, binding)` is an error. A buffer has no initializer, and it is
+  not `tlocal`.
+- **A uniform buffer is read-only.** An assignment to a part of it, an atomic
+  operation on it, and `&` on it are errors. `c3c` accepts them, because for
+  C3 the variable is an ordinary global variable.
+- **A whole buffer is one value.** `Frame copy = frame;` reads the whole
+  buffer, and `totals = copy;` writes the whole buffer. A read or a write of
+  one member or one element accesses only that part, as for a `GpuPtr`
+  (section 4.4).
+- **An array without a length** is written as a slice, `Type[]`. Only a
+  storage buffer can hold one. The shader can index it, as in
+  `sprites[index]`, and read its length with `.len`. Another use, such as
+  `foreach` or a copy of the whole array, is an error. `.len` is the SPIR-V
+  instruction `OpArrayLength`. In c3sl `.len` is a `uint`. In C3 it is a
+  `usz`, so `uint n = sprites.len;` is an error for `c3c`: write
+  `(uint)sprites.len`. A comparison, as in `index >= sprites.len`, is valid
+  in both.
+- **A storage buffer takes atomic operations and local pointers.** Its parts
+  are targets of the atomic operations of section 16.3 and of local pointers
+  (section 4.5), as `count(&totals.alive)` shows. An array of buffers is not
+  available.
+- **The host aligns the range that it binds.** Vulkan requires that the
+  offset of a uniform buffer range is a multiple of
+  `minUniformBufferOffsetAlignment`, and the offset of a storage buffer range
+  a multiple of `minStorageBufferOffsetAlignment`
+  (VUID-VkWriteDescriptorSet-descriptorType-00327 and -00328).
+
+**Layout.** The buffer has the C3 layout of its type, as GPU memory has
+(section 5). A storage buffer has the rules of GPU memory: an array without a
+length is indexed, so its element is checked as the element of `ptr[i]`.
+Vulkan has stricter rules for a uniform buffer. `c3slc` checks the type of a
+uniform buffer at three levels:
+
+| The type passes | The device needs | Reflection data |
+|---|---|---|
+| The std140 rules: also a struct, an array, and a matrix at a multiple of 16 bytes, and an array element and a matrix column that take a multiple of 16 bytes | Nothing | Nothing |
+| The std430 rules of section 5.2, but not the std140 rules | `uniformBufferStandardLayout` | `features.uniform_buffer_standard_layout` |
+| Neither | `scalarBlockLayout` | `needs_scalar_block_layout` |
+
+Vulkan 1.2 requires that each device supports `uniformBufferStandardLayout`
+(the `VK_VERSION_1_2` block of `vk.xml`), but a host must still enable it. So
+the `std430` profile accepts a uniform buffer that needs it, and it rejects a
+uniform buffer that needs `scalarBlockLayout`. All three levels follow the
+relaxed block layout of Vulkan 1.1: a vector can be at a multiple of its
+component size when it does not cross a 16-byte boundary.
+`scripts/check_layouts.py` compiles 18 struct layouts in a uniform buffer and
+in a storage buffer. For each one it runs `spirv-val --target-env vulkan1.3`
+without a layout option, with `--uniform-buffer-standard-layout`, and with
+`--scalar-block-layout`. The feature that `spirv-val` needs is the feature in
+the reflection data for all 36 cases.
+
+**SPIR-V.** The type of the buffer is the one member, at offset 0, of a
+struct with the `Block` decoration. So a shared struct does not get `Block`,
+and a `GpuPtr` can also point to it. The variable is in the `Uniform` or
+`StorageBuffer` storage class, with the `DescriptorSet` and `Binding`
+decorations. A part of the buffer is loaded and stored in the C3 layout, as
+GPU memory is (architecture, section 5). `spirv-val` accepts the SPIR-V of
+`test/shaders/buffers.c3sl` for Vulkan 1.3 without a layout option.
+
+**Writes in the vertex and fragment stages.** Vulkan requires that each
+storage buffer of a fragment shader has the `NonWritable` decoration when
+the device does not enable `fragmentStoresAndAtomics`, and the same for a
+vertex shader and `vertexPipelineStoresAndAtomics`
+(VUID-RuntimeSpirv-NonWritable-06340 and -06341). So `c3slc` decorates a
+storage buffer with `NonWritable` in each entry point that does not write it
+or change it with an atomic operation. When a vertex or a fragment entry point
+writes a storage buffer, the reflection data lists the feature (section 14).
+
+**No device address without a `GpuPtr`.** The capability
+`PhysicalStorageBufferAddresses` needs the `bufferDeviceAddress` feature
+(`vk.xml`). `c3slc` declares it, and uses the `PhysicalStorageBuffer64`
+addressing model, only in an entry point that reads or writes through a
+`GpuPtr`. Every other entry point uses the `Logical` addressing model. A
+`GpuPtr` that the shader only copies, as a member of the push block or of a
+buffer, needs nothing. The reflection data lists the feature as
+`features.buffer_device_address` (section 14).
+
 ## 10. Functions
 
 - A function is `fn ReturnType name(parameters)`, with a block body or the
@@ -1492,7 +1626,7 @@ Expressions follow C3:
 | Recursion, function pointers | Allowed | Errors |
 | Optionals, faults, `any`, interfaces, strings, heap allocation | Available | Not available |
 | Unions | Available | Not available |
-| `usz`, `sz` | 64-bit integers | Not available. The `.len` of an array is a `uint` constant, and the index of `foreach` is a `uint` by default (section 11). |
+| `usz`, `sz` | 64-bit integers | Not available. The `.len` of an array is a `uint` constant, and the index of `foreach` is a `uint` by default (section 11). The `.len` of the array without a length of a storage buffer is a `uint` value, where C3 gives a `usz` (section 9.1). |
 | `tlocal` variables | One copy for each thread | One copy for each invocation (section 16.1) |
 | Other mutable global variables | One copy for the program. All threads share it. | Legal only with `@Workgroup`: one copy for each workgroup, and its invocations share it (section 16.2) |
 | The ordering argument of an atomic operation | Selects the memory ordering | No effect (section 16.3) |
@@ -1619,10 +1753,14 @@ one optional Vulkan feature, with the Vulkan name in snake case:
 | `geometry_shader` | is a fragment shader that reads `@PrimitiveId` |
 | `runtime_descriptor_array` | uses a resource array without a length |
 | `ray_query` | uses a `RayQuery` |
+| `buffer_device_address` | reads or writes through a `GpuPtr` (section 9.1) |
+| `vertex_pipeline_stores_and_atomics`, `fragment_stores_and_atomics` | is a vertex or a fragment entry point that writes a storage buffer (section 9.1) |
+| `uniform_buffer_standard_layout` | has a uniform buffer whose type passes the std430 rules but not the std140 rules (section 9.1) |
 
-The members come from the SPIR-V capabilities that the file declares, and
+Most members come from the SPIR-V capabilities that the file declares, and
 the mapping comes from the `spirvcapability` elements of `vk.xml` of the
-Vulkan SDK 1.4.357. The atomic members also depend on the kind of memory,
+Vulkan SDK 1.4.357. The last two rows come from the buffer bindings and
+from Vulkan rules that no capability states (section 9.1). The atomic members also depend on the kind of memory,
 because one SPIR-V capability, such as `Int64Atomics`, stands for several
 features. The stage features, such as `meshShader`, are not in the list:
 the `stage` of the reflection data implies them.
@@ -1753,7 +1891,8 @@ Rules:
 - **A member in GPU memory needs no byte offset.** `&ptr[i].member` is the
   address of that member. `c3slc` takes the offset from the C3 layout.
 - **The kind of memory selects the code.** On a workgroup variable, on the
-  task payload, and on GPU memory, `c3slc` writes a SPIR-V atomic instruction.
+  task payload, on GPU memory, and on a storage buffer, `c3slc` writes a SPIR-V
+  atomic instruction.
   All other memory is visible to one invocation only, and Vulkan does not
   accept an atomic instruction there. For that memory `c3slc` writes a plain
   load and store. The result is the same.
@@ -2349,8 +2488,9 @@ calls the three functions in a compute and a fragment entry point, and
 
 ### 17.6 Shaders for devices without `shaderInt64`
 
-A `GpuPtr` holds a 64-bit address, so every c3sl shader declares the
-`Int64` capability. Vulkan 1.3 does not require `shaderInt64`. This build
+A `GpuPtr` holds a 64-bit address, so every c3sl shader that uses one
+declares the `Int64` capability. A shader that uses buffer bindings
+(section 9.1) and no 64-bit value needs neither this build nor the feature. Vulkan 1.3 does not require `shaderInt64`. This build
 is for devices without the feature; the main user, `gpu.c3l`, requires it.
 
 **The request.** A build removes the feature from its list (section 14)

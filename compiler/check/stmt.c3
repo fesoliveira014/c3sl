@@ -147,14 +147,15 @@ struct ScopeEntry {
 
 <* The function body that the checker is in. `calls` collects the functions that it calls. `pointer_allowed`
    is set just before an expression is checked in a place where a local pointer is allowed (language,
-   section 4.5); check_expr moves it to `pointer_here` for that one expression. `resource_allowed` and
-   `ray_query_allowed` work in the same way for a resource and a ray query (language, sections 9 and
-   8.6). *>
+   section 4.5); check_expr moves it to `pointer_here` for that one expression. `resource_allowed`,
+   `ray_query_allowed`, and `runtime_array_allowed` work in the same way for a resource, a ray query, and the
+   array without a length of a storage buffer (language, sections 9, 8.6, and 9.1). *>
 struct FunctionState {
     bool active;
     bool pointer_allowed;
     bool pointer_here;
     bool resource_allowed;
+    bool runtime_array_allowed;
     bool ray_query_allowed;
     bool ray_query_here;
     uint function;

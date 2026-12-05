@@ -109,22 +109,89 @@ fn uint Checker.read_resource_global(&self, uint symbol, Decl decl, Tag* binding
         self.error(self.expr_span(context.file, decl.value), "a resource cannot have an initializer");
         return 0;
     }
-    ConstValue set = self.list_element(binding.value, 0);
-    ConstValue slot = self.list_element(binding.value, 1);
-    if (set.kind != INT || slot.kind != INT || set.integer < 0 || slot.integer < 0 || set.integer > uint::max ||
-        slot.integer > uint::max) {
-        self.error(binding.span, "'@Binding(set, binding)' needs two integers of 0 or more");
-        return 0;
-    }
+    uint[2] numbers;
+    if (!self.binding_numbers(binding, &numbers)) return 0;
     self.globals.push({
         .symbol  = symbol,
         .name    = name,
         .type    = type,
         .kind    = RESOURCE,
-        .set     = (uint)set.integer,
-        .binding = (uint)slot.integer,
+        .set     = numbers[0],
+        .binding = numbers[1],
     });
     return (uint)self.globals.len();
+}
+
+<* Read the set and the binding of `@Binding(set, binding)` into `numbers`. False after an error. *>
+fn bool Checker.binding_numbers(&self, Tag* binding, uint[2]* numbers) {
+    ConstValue set = self.list_element(binding.value, 0);
+    ConstValue slot = self.list_element(binding.value, 1);
+    if (set.kind != INT || slot.kind != INT || set.integer < 0 || slot.integer < 0 || set.integer > uint::max ||
+        slot.integer > uint::max) {
+        self.error(binding.span, "'@Binding(set, binding)' needs two integers of 0 or more");
+        return false;
+    }
+    *numbers = { (uint)set.integer, (uint)slot.integer };
+    return true;
+}
+
+<* Read a module variable with `@Uniform` or `@Storage`: a buffer binding (language, section 9.1). Its type is
+   data that can be in GPU memory. A storage buffer can also hold an array without a length, written as a
+   slice. The result is an index + 1 into `globals`, or 0 after an error. *>
+fn uint Checker.read_buffer_global(&self, uint symbol, Decl decl, Tag* binding, Tag* buffer, SourceSpan span) {
+    Context context = self.decl_context(self.symbols[symbol].decl);
+    String name = self.symbols[symbol].name;
+    bool storage = buffer.value.kind == STRING && buffer.value.text == "storage";
+    String attribute = storage ? "@Storage" : "@Uniform";
+    if (!binding) {
+        self.error(span, "the buffer '%s' needs '@Binding(set, binding)' beside '%s'", name, attribute);
+        return 0;
+    }
+    if (decl.flags.is_tlocal || decl.flags.is_extern) {
+        self.error(span, "the buffer '%s' cannot be '%s'", name, decl.flags.is_tlocal ? "tlocal" : "extern");
+        return 0;
+    }
+    if (decl.type == syntax::NO_TYPE) {
+        self.error(span, "the buffer '%s' needs a type", name);
+        return 0;
+    }
+    if (decl.value != syntax::NO_EXPR) {
+        self.error(self.expr_span(context.file, decl.value), "a buffer cannot have an initializer");
+        return 0;
+    }
+    TypeRef ref = *self.tree(context.file).type(decl.type);
+    TypeId type;
+    if (ref.kind == SLICE) {
+        if (!storage) {
+            self.error(
+                span, "a uniform buffer cannot hold an array without a length; use '@Storage', or give the length");
+            return 0;
+        }
+        TypeId element = self.resolve_type(context, ref.inner);
+        if (element == POISON_TYPE || !self.check_gpu_type(element, span)) return 0;
+        type = self.types.array(element, 0);
+    } else {
+        type = self.resolve_type(context, decl.type);
+        if (type == POISON_TYPE || !self.check_gpu_type(type, span)) return 0;
+    }
+    uint[2] numbers;
+    if (!self.binding_numbers(binding, &numbers)) return 0;
+    self.globals.push({
+        .symbol  = symbol,
+        .name    = name,
+        .type    = type,
+        .kind    = storage ? GlobalKind.STORAGE_BUFFER : GlobalKind.UNIFORM_BUFFER,
+        .set     = numbers[0],
+        .binding = numbers[1],
+    });
+    return (uint)self.globals.len();
+}
+
+<* True when `type` is the array without a length of a storage buffer: an array of length 0 of data, not of
+   resources. *>
+fn bool TypeTable.is_runtime_array(&self, TypeId type) {
+    TypeInfo* info = self.get(type);
+    return info.kind == ARRAY && info.length == 0 && self.kind(info.element) != RESOURCE;
 }
 
 <* Check a call of a built-in method of a resource, such as `texture.sample(sampler, uv)`. `symbol` is the

@@ -28,6 +28,7 @@ c3c test unit                         # compiler library tests
 c3c test support                      # host side of the support library
 python3 scripts/check_shaders.py      # the test shaders pass the C3 type checker
 python3 scripts/check_conformance.py  # c3slc and c3c agree; spirv-val accepts the SPIR-V
+python3 scripts/check_layouts.py      # the layout features of buffers agree with spirv-val
 ```
 
 Compile a shader:

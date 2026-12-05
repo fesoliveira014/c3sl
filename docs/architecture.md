@@ -310,6 +310,15 @@ decisions, so the SPIR-V writer does not see them:
   set and binding. `RESOURCE` loads a resource or an element of an array of
   them, and marks a non-uniform index. `RESOURCE_METHOD` is a built-in
   method of a resource, such as `sample`.
+- A buffer binding (language, section 9.1) is a global of the kind
+  `UNIFORM_BUFFER` or `STORAGE_BUFFER`, with its set and binding. A read, a
+  write, and an atomic operation use `GLOBAL_LOAD`, `GLOBAL_STORE`, and
+  `GLOBAL_ATOMIC`, as for a workgroup variable, and a local pointer to a part
+  of a storage buffer has the target form of a module variable. `.len` of
+  the array without a length of a storage buffer is `ARRAY_LENGTH`. The type
+  of each buffer is in `Function.gpu_uses`, so the layout checks and the
+  profiles see it. The type of a uniform buffer is marked, because it has
+  its own rules.
 - `MATH` is a math function that has one SPIR-V instruction (language,
   section 13). The lowering writes the other math functions, such as
   `lerp`, with plain operations.
@@ -347,10 +356,16 @@ A load or a store in GPU memory converts the address with
 `OpConvertUToPtr`. It has the `Aligned` operand with the alignment that the
 checker knows for that address.
 
-Every module uses the `PhysicalStorageBuffer64` addressing model. The
-`VK_VERSION_1_3` block of `vk.xml` requires the `bufferDeviceAddress`
-feature, so this costs nothing. A `GpuPtr` is a 64-bit integer, so most
-modules also declare the `Int64` capability. Vulkan 1.3 does not require
+A module that reads or writes through a `GpuPtr` uses the
+`PhysicalStorageBuffer64` addressing model and declares the
+`PhysicalStorageBufferAddresses` capability, which needs the
+`bufferDeviceAddress` feature. The `VK_VERSION_1_3` block of `vk.xml`
+requires that each device supports the feature, but a host must still enable
+it. So every other module uses the `Logical` addressing model, and a shader
+that uses buffer bindings only (language, section 9.1) needs no
+`bufferDeviceAddress`. The writer declares the capability with the first
+pointer type in `PhysicalStorageBuffer`. A `GpuPtr` is a 64-bit integer, so
+most modules that use one also declare the `Int64` capability. Vulkan 1.3 does not require
 `shaderInt64`. A build with `--without shaderInt64` writes
 the form for devices without that feature (language definition, section
 17.6): an address is a `uint[<2>]`, and `OpBitcast` makes the pointer.
@@ -564,8 +579,9 @@ fn bool EntryReflection.push_is_aligned(&self, char[] push);
   a length. `descriptor_type` is a `VkDescriptorType` value: `SAMPLER` (0)
   for a sampler, `SAMPLED_IMAGE` (2) for a texture, `STORAGE_IMAGE` (3) for
   an image, and `ACCELERATION_STRUCTURE_KHR` (1000150000) for an
-  acceleration structure. The values come from `vulkan_core.h` of the
-  Vulkan SDK 1.4.357.
+  acceleration structure, `UNIFORM_BUFFER` (6) for a uniform buffer, and
+  `STORAGE_BUFFER` (7) for a storage buffer. The values come from
+  `vulkan_core.h` of the Vulkan SDK 1.4.357.
 - `push_pointers` has one element for each `GpuPtr` and `GpuConstPtr` in
   the push block, also in a nested struct or an array, in the order of the
   offset. `offset` is the byte offset of the pointer in the push block.
@@ -798,6 +814,10 @@ pipelines. To run every c3sl shader, a host library does these things:
 | Take the SPIR-V bytes and the entry point name of each stage from the binding (section 8). | Every shader |
 | Enable `scalarBlockLayout` when the device has it. Refuse an entry point whose constant `<ENTRY>_NEEDS_SCALAR_BLOCK_LAYOUT` is `true` on a device without it. SPIR-V has no capability for this feature, so the SPIR-V does not show it. | The `scalar` validation profile |
 | Enable `shaderZeroInitializeWorkgroupMemory`. The `VK_VERSION_1_3` feature requirements of `vk.xml` include it, so every Vulkan 1.3 device has it. SPIR-V has no capability for it either. Without it, the validation layer reports `VUID-RuntimeSpirv-shaderZeroInitializeWorkgroupMemory-06372`. | A `@Workgroup` variable without `@noinit` |
+| Enable `bufferDeviceAddress`, and put the address of each buffer in the push block or in GPU memory. Only an entry point with `features.buffer_device_address` set needs it. | A load or a store through a `GpuPtr` |
+| Create a descriptor set layout from the `bindings` of the reflection data, and bind each buffer range at an offset that is a multiple of `minUniformBufferOffsetAlignment` or `minStorageBufferOffsetAlignment`. | Buffer bindings and resources (language, sections 9 and 9.1) |
+| Enable `uniformBufferStandardLayout`, which the `VK_VERSION_1_2` block of `vk.xml` requires of every device. | A uniform buffer with `features.uniform_buffer_standard_layout` set |
+| Enable `vertexPipelineStoresAndAtomics` or `fragmentStoresAndAtomics` when the device has it. | A vertex or a fragment entry point that writes a storage buffer |
 | Enable `shaderInt64` when the device has it. For a device without it, build with `--without shaderInt64` (language, section 17.6). | `GpuPtr` and the 64-bit integer types |
 | Enable `shaderBufferInt64Atomics` and `shaderSharedInt64Atomics` when the device has them. | Atomic operations on `long` and `ulong` |
 | Compare the constant `<ENTRY>_SUBGROUP_OPERATIONS`, or the subgroup capabilities of the SPIR-V, and the stage with the groups and the stages that `VkPhysicalDeviceSubgroupProperties` reports. | Subgroup operations |
@@ -863,18 +883,25 @@ when it has code.
   cases for bitstruct fields, `math_bodies.txt` the cases for the
   `std::math` subset, `subgroup_bodies.txt` the cases for the subgroup
   operations, `const_pointer_bodies.txt` the cases for `GpuConstPtr`, and
-  `address_bodies.txt` the cases for the operations on a `GpuAddress`. The
+  `address_bodies.txt` the cases for the operations on a `GpuAddress`, and
+  `buffer_bodies.txt` the cases for uniform and storage buffers. The
   script compiles each accepted case a second time with
   `--without shaderInt64` (language definition, section 17.6).
   The cases are compute bodies, so a vertex or fragment feature has its test
   shader in `test/shaders`, such as `quad.c3sl`. `subgroups.c3sl` has the
   quad operations in a fragment entry point.
+- **Layout rules of buffers.** `scripts/check_layouts.py` compiles a list of
+  struct layouts in a uniform and in a storage buffer. For each one, the
+  layout feature in the reflection data (nothing,
+  `uniformBufferStandardLayout`, or `scalarBlockLayout`) must be the first
+  option with which `spirv-val` accepts the SPIR-V (language definition,
+  section 9.1).
 - **Continuous integration.** `.github/workflows/ci.yml` runs on Linux for
   each push to `main`, each tag, and each pull request. It installs `c3c`
   0.8.6 and the Vulkan SDK 1.4.357.0, for `spirv-val`. Then it builds
   `c3slc` and runs the unit tests, the support tests,
-  `scripts/check_shaders.py`, and `scripts/check_conformance.py`. It needs
-  no GPU.
+  `scripts/check_shaders.py`, `scripts/check_conformance.py`, and
+  `scripts/check_layouts.py`. It needs no GPU.
 
 ## 13. Roadmap
 
@@ -911,10 +938,35 @@ deferred until Shokado has physical pointers and push constants.
 | 13 | Tests on a GPU | c3sl is self-contained: its tests need no GPU and no host library. The main user, `gpu.c3l`, is the real application test: it runs c3sl shaders in its GPU tests. | Confirmed on 2026-12-03. Changed on 2026-12-04. The migration of `gpu.c3l` that it planned was merged on 2026-12-05. |
 | 14 | Run-time compile | The compiler library is `lib/c3slc.c3l`. A host library can keep its run-time compile behind a feature flag, so a program without the flag does not link the compiler. `c3slc` writes the reflection data in the binding (decision 5), and the host can compare it with the SPIR-V. A reload compares the layout hash of the new entry point with the hash in the binding, and fails when they differ. | Confirmed on 2026-12-04. A reload that starts to use another shared struct also fails, and that is accepted: the `.c3i` files define the ABI, most shaders use it as it is, and new data usually comes with a new struct, which needs a rebuild in any case. |
 | 15 | How a host library gets c3sl | The c3sl repository is public, under the MIT license. A host library pins it as a git submodule. Git tags mark the releases of c3sl. A host needs the support library `c3sl.c3l` for its shared files, and `c3slc` for its shaders. | Confirmed on 2026-12-04. The first tag, `v0.1.0`, is from 2026-12-05. |
+| 16 | Buffer bindings | `@Binding(set, binding)` with `@Uniform` or `@Storage` on a module variable of data makes a uniform or a storage buffer binding. A storage buffer can hold an array without a length (language definition, section 9.1). A module that does not read or write through a `GpuPtr` uses the `Logical` addressing model, so it needs no `bufferDeviceAddress`. The reflection data lists that feature, the store features of the vertex and fragment stages, and `uniformBufferStandardLayout`. | Confirmed on 2026-12-05 at the owner's request, so that a project can use c3sl without buffer device addresses. The details were chosen in the owner's absence and are in the notes below. |
 
 The confirmations of decisions 1 to 12 are from 2026-12-02. On 2026-12-05,
 with the owner's agreement, decisions 1, 6, 7, 8, 13, 14, and 15 were
 reworded without the details of `gpu.c3l`. No decision changed.
+
+Notes on decision 16, the choices made in the owner's absence on 2026-12-05:
+
+- The syntax is the one that the attribute table of the language definition
+  already reserved: `@Uniform` and `@Storage` next to `@Binding`.
+- The type of a buffer is the one member of a `Block` struct. So the shared
+  struct never gets the `Block` decoration, and a `GpuPtr` can still point
+  to it.
+- A uniform buffer is read-only, and only a storage buffer holds an array
+  without a length. SPIR-V and Vulkan have these limits.
+- `.len` gives a `uint`, as `.len` of a fixed array does, because c3sl has no
+  `usz`. C3 gives a `usz`, so a shader writes `(uint)items.len` for a
+  variable.
+- The three new layout and store features are members of
+  `c3sl::DeviceFeatures`, not separate fields as `needs_scalar_block_layout`
+  is. So the reflection data keeps one place for the features.
+- The `std430` rules now follow the relaxed block layout of Vulkan 1.1 for
+  vectors. Before, `c3slc` reported `scalarBlockLayout`, or an error with the
+  `std430` profile, for some layouts that Vulkan 1.3 accepts without it.
+  `scripts/check_layouts.py` checks the new rule with `spirv-val`.
+- Not done: arrays of buffers, dynamic buffer offsets, and a `NonWritable`
+  decoration on a storage image that an entry point does not write. A
+  storage image in a vertex or a fragment shader has the same Vulkan rule as
+  a storage buffer, so it is the next item to do.
 
 Notes on decision 1:
 

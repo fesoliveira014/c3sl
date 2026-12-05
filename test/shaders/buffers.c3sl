@@ -1,0 +1,33 @@
+module shader_test::buffers;
+import std::atomic, c3sl, shader_test::frame;
+
+Frame    frame   @Binding(0, 0) @Uniform;
+Sprite[] sprites @Binding(0, 1) @Storage;
+Totals   totals  @Binding(0, 2) @Storage;
+
+fn void count(uint* counter) {
+    atomic::fetch_add(counter, 1u);
+}
+
+fn void update(uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(frame::GROUP_SIZE, 1, 1) {
+    uint index = id.x;
+    if (index >= frame.particle_count || index >= sprites.len) return;
+    Sprite sprite = sprites[index];
+    sprite.position += sprite.velocity * frame.delta_time;
+    sprite.age += frame.delta_time;
+    sprites[index] = sprite;
+    if (sprite.age > 4.0f) {
+        count(&totals.expired);
+    } else {
+        count(&totals.alive);
+    }
+}
+
+fn Vec4f vertex(uint index @VertexIndex) @Vertex {
+    Vec3f position = sprites[index].position;
+    return frame.view_projection * (Vec4f){ position.x, position.y, position.z, 1.0f };
+}
+
+fn Vec4f fragment() @Fragment {
+    return frame.tint * (float)totals.alive;
+}

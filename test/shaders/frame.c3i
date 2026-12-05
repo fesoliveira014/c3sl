@@ -1,0 +1,23 @@
+module shader_test::frame;
+import c3sl;
+
+const uint GROUP_SIZE = 64;
+
+struct Frame {
+    Mat4f view_projection;
+    Vec4f tint;
+    float delta_time;
+    uint particle_count;
+}
+
+struct Sprite {
+    Vec3f position;
+    float age;
+    Vec3f velocity;
+    uint hits;
+}
+
+struct Totals {
+    uint alive;
+    uint expired;
+}

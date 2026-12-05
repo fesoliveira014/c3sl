@@ -12,8 +12,11 @@ fn String std430_text(String text, String name, bool indexed = false) {
 fn void test_std430_rules() @test {
     assert(std430_text("struct Rec { float[<3>] v; float f; }", "Rec").len == 0);
     assert(std430_text("struct Rec { float[<3>] v; float f; }", "Rec", true).len == 0);
-    assert(std430_text("struct Rec { float f; float[<2>] v; }", "Rec").contains("'Rec.v' is at offset 4"));
-    assert(std430_text("struct Rec { float f; float[<3>] v; }", "Rec").contains("multiple of 16"));
+    assert(std430_text("struct Rec { float f; float[<2>] v; }", "Rec").len == 0);
+    assert(std430_text("struct Rec { float f; float[<3>] v; }", "Rec").len == 0);
+    assert(std430_text("struct Rec { float[3] f; float[<2>] v; }", "Rec").contains("'Rec.v' is at offset 12"));
+    assert(std430_text("struct Rec { float[2] f; float[<3>] v; }", "Rec").contains("multiple of 16"));
+    assert(std430_text("struct Rec { float f; float[<4>] v; }", "Rec").contains("multiple of 16"));
     assert(std430_text("struct Rec { float[<3>][2] v; }", "Rec").contains("steps by 12 bytes"));
     assert(std430_text("struct Rec { float[<3>] v; }", "Rec", true).contains("'GpuPtr{Rec}' steps by 12 bytes"));
     String tail = std430_text("struct Part { float[<3>] v; } struct Rec { Part inner; float f; }", "Rec");
@@ -61,7 +64,7 @@ fn void other(DoublerPush push @Push, uint lane @SubgroupInvocationId) @Compute 
 
 fn void test_std430_attribute() @test {
     const String USE = "\nfn void compute(DoublerPush push @Push) @Compute @LocalSize(1, 1, 1) { Rec r; }";
-    expect_check_error("struct Rec @Std430 { float f; float[<3>] v; }" +++ USE, "has '@Std430', but 'Rec.v'", "v;");
+    expect_check_error("struct Rec @Std430 { float[2] f; float[<3>] v; float[3] w; }" +++ USE, "has '@Std430', but 'Rec.v'", "v;");
     expect_check_error("struct Rec @Std430 { float[<3>] v; }" +++ USE, "'GpuPtr{Rec}' steps by 12", "Rec @");
     Compilation compilation = check_text(CHECK_PREFIX +++ "struct Rec @Std430 { float[<3>] v; float f; }" +++ USE);
     defer c3slc::destroy_compilation(&compilation);

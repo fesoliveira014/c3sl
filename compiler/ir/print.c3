@@ -202,6 +202,7 @@ fn void? write_inst(Module* program, Function* function, ValueId id, OutStream o
         case STORE:
             io::fprintf(out, " slot %d, %%%d", inst.a, inst.b)!;
         case GLOBAL_LOAD:
+        case ARRAY_LENGTH:
             io::fprintf(out, " global %d", inst.a)!;
         case SLOT_POINTER:
             io::fprintf(out, " slot %d", inst.a)!;

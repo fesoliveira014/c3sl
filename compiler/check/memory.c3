@@ -4,7 +4,8 @@ import c3slc, c3slc::syntax @public;
 
 const ulong BARRIER_MEMORY_BITS = 0x40 | 0x100 | 0x800;
 
-<* The kind of a module variable. MESH_OUTPUT and TASK_PAYLOAD are parameters of a mesh or a task entry point
+<* The kind of a module variable. UNIFORM_BUFFER and STORAGE_BUFFER are buffer bindings (language, section
+   9.1). MESH_OUTPUT and TASK_PAYLOAD are parameters of a mesh or a task entry point
    (language, section 8.4). The kinds from RAY_PAYLOAD are the data of the ray tracing stages (language,
    section 8.5): RAY_PAYLOAD and CALLABLE_DATA are local variables whose address goes to `trace_ray` or
    `execute_callable`, and the others are parameters of an entry point. *>
@@ -12,6 +13,8 @@ enum GlobalKind {
     TLOCAL,
     WORKGROUP,
     RESOURCE,
+    UNIFORM_BUFFER,
+    STORAGE_BUFFER,
     MESH_OUTPUT,
     TASK_PAYLOAD,
     RAY_PAYLOAD,
@@ -77,11 +80,9 @@ fn uint Checker.read_global(&self, uint symbol, Decl decl, SourceSpan span) {
     String name = self.symbols[symbol].name;
     AttributeSet attributes = self.read_attributes(context, decl.attributes);
     Tag* binding = self.find_tag(attributes, "c3sl.binding");
+    Tag* buffer = self.find_tag(attributes, "c3sl.buffer");
+    if (buffer) return self.read_buffer_global(symbol, decl, binding, buffer, span);
     if (binding) return self.read_resource_global(symbol, decl, binding, span);
-    if (self.find_tag(attributes, "c3sl.buffer")) {
-        self.error(span, "c3sl has no uniform or storage buffer bindings; data goes through a 'GpuPtr'");
-        return 0;
-    }
     Tag* storage = self.find_tag(attributes, "c3sl.storage");
     bool workgroup = storage && storage.value.kind == STRING && storage.value.text == "workgroup";
     if (decl.flags.is_extern) {

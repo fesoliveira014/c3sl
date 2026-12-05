@@ -1,5 +1,6 @@
 # Layout attributes (language, section 5.2). Text before "@@" goes before the entry point.
 struct Rec @Std430 { float[<3>] v; float f; } @@ Rec r;
 struct Rec @Std430 { uint a; uint b; float[<2>] c; } @@ Rec r;
-reject: struct Rec @Std430 { float f; float[<3>] v; } @@ Rec r; # '@Std430' asks for the std430 rules
+struct Rec @Std430 { float f; float[<3>] v; } @@ Rec r;
+reject: struct Rec @Std430 { float[2] f; float[<3>] v; float[3] w; } @@ Rec r; # the vector crosses a 16-byte boundary
 reject: struct Rec @Std430 { float[<3>] v; } @@ Rec r; # '@Std430' asks for a size that is a multiple of 16

@@ -1,0 +1,36 @@
+# Uniform and storage buffer bindings (language, section 9.1). Text before "@@" goes before the entry point.
+
+# Uniform buffers
+struct Frame { float time; uint count; } Frame frame @Binding(0, 0) @Uniform; @@ f = frame.time; u = frame.count;
+struct Frame { float time; uint count; } Frame frame @Binding(0, 0) @Uniform; @@ Frame copy = frame; u = copy.count;
+float[<4>] tint @Binding(0, 0) @Uniform; @@ fv = tint.xyz;
+struct View { Mat4f view; float[<4>] tint; } View view @Binding(0, 0) @Uniform; @@ float[<4>] p = view.view * view.tint;
+struct Table { uint[8] values; } Table table @Binding(0, 0) @Uniform; @@ u = table.values[u % 8];
+reject: struct Frame { float time; uint count; } Frame frame @Binding(0, 0) @Uniform; @@ frame.count = u; # a uniform buffer is read-only
+reject: struct Frame { float time; uint count; } Frame frame @Binding(0, 0) @Uniform; @@ atomic::fetch_add(&frame.count, 1u); # a uniform buffer is read-only
+reject: float[] weights @Binding(0, 0) @Uniform; @@ f = weights[0]; # only a storage buffer holds an array without a length
+
+# Storage buffers
+struct Counters { uint alive; uint dead; } Counters counters @Binding(0, 0) @Storage; @@ counters.alive += 1; u = counters.dead;
+struct Counters { uint alive; uint dead; } Counters counters @Binding(0, 0) @Storage; @@ Counters copy = counters; counters = copy;
+uint total @Binding(0, 0) @Storage; @@ total = total + u;
+float[] weights @Binding(0, 0) @Storage; @@ if (u < weights.len) weights[u] *= 2.0f;
+float[] weights @Binding(0, 0) @Storage; @@ for (uint k = 0; k < weights.len; k++) f += weights[k];
+struct Particle { float[<3>] position; float age; } Particle[] particles @Binding(0, 0) @Storage; @@ particles[u].position.y -= f; particles[u].age = 0.0f;
+struct Particle { float[<3>] position; float age; } Particle[] particles @Binding(0, 0) @Storage; @@ Particle p = particles[u]; p.age += f; particles[u] = p;
+float[] a @Binding(0, 0) @Storage; float[] b @Binding(0, 1) @Storage; @@ b[u] = a[u] + a[u + 1];
+GpuPtr{float}[] tables @Binding(0, 0) @Storage; @@ f = tables[u][0];
+reject: float[] weights @Binding(0, 0) @Storage; @@ foreach (w : weights) f += w; # the array can only be indexed
+reject: float[] weights @Binding(0, 0) @Storage; @@ float[] copy = weights; # the array can only be indexed
+reject: uint total @Storage; @@ total = u; # a buffer needs @Binding
+reject: uint total @Binding(0, 0) @Storage = 3; @@ total = u; # a buffer has no initializer
+reject: tlocal uint total @Binding(0, 0) @Storage; @@ total = u; # a buffer is not tlocal
+
+# Atomic operations and local pointers in a storage buffer
+uint total @Binding(0, 0) @Storage; @@ uint old = atomic::fetch_add(&total, 1u);
+uint[] bins @Binding(0, 0) @Storage; @@ atomic::fetch_add(&bins[u % 64], 1u); u = @atomic_load(bins[0]);
+struct Cell { float weight; uint hits; } Cell[] cells @Binding(0, 0) @Storage; @@ atomic::fetch_max(&cells[u].hits, u);
+float[] totals @Binding(0, 0) @Storage; @@ f = atomic::fetch_add(&totals[u], 1.5f);
+struct Counters { Atomic{uint} visible; uint plain; } Counters counters @Binding(0, 0) @Storage; @@ u = counters.visible.add(1u);
+uint[] bins @Binding(0, 0) @Storage; fn void bump(uint* bin) { atomic::fetch_add(bin, 1u); } @@ bump(&bins[u]); bump(&bins[0]);
+uint[] bins @Binding(0, 0) @Storage; fn void clear(uint* bin) { *bin = 0; } @@ clear(&bins[u]);

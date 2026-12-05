@@ -184,7 +184,9 @@ fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compu
     assert_no_check_errors(&compilation);
     c3slc::lower_modules(&compilation)!!;
     String text = c3slc::binding_text(&compilation, "case_shader");
-    assert(text.contains("    .features                  = { .shader_int64 = true },\n"), "%s", text);
+    assert(
+        text.contains("    .features                  = { .shader_int64 = true, .buffer_device_address = true },\n"),
+        "%s", text);
 }
 
 fn void test_binding_has_the_reflection_constant() @test {

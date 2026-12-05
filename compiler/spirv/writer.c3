@@ -124,7 +124,6 @@ fn uint[] write_entry_point(
     Writer writer = { .program = program, .types = program.types, .next_id = 1, .sources = sources };
     writer.init_lists();
     writer.add_capability(CAPABILITY_SHADER);
-    writer.add_capability(CAPABILITY_PHYSICAL_STORAGE_BUFFER_ADDRESSES);
     List{uint} order;
     order.tinit();
     writer.collect_calls(entry, &order);
@@ -271,6 +270,7 @@ fn void Writer.add_capability(&self, uint capability) {
         case CAPABILITY_GEOMETRY: self.features.geometry_shader = true;
         case CAPABILITY_RUNTIME_DESCRIPTOR_ARRAY: self.features.runtime_descriptor_array = true;
         case CAPABILITY_RAY_QUERY_KHR: self.features.ray_query = true;
+        case CAPABILITY_PHYSICAL_STORAGE_BUFFER_ADDRESSES: self.features.buffer_device_address = true;
         default: break;
     }
 }
@@ -469,10 +469,14 @@ fn void Writer.decorate_matrix(&self, uint structure, uint index, TypeId type) {
     emit(&self.decorations, OP_MEMBER_DECORATE, { structure, index, DECORATION_MATRIX_STRIDE, stride });
 }
 
+<* A pointer type. A pointer into GPU memory adds the capability PhysicalStorageBufferAddresses, which needs the
+   bufferDeviceAddress feature: a module without one uses the Logical addressing model (architecture, section
+   5). *>
 fn uint Writer.pointer_id(&self, uint storage, uint pointee) {
     foreach (entry : self.pointers) {
         if (entry.storage == storage && entry.pointee == pointee) return entry.id;
     }
+    if (storage == STORAGE_CLASS_PHYSICAL_STORAGE_BUFFER) self.add_capability(CAPABILITY_PHYSICAL_STORAGE_BUFFER_ADDRESSES);
     uint id = self.new_id();
     emit(&self.globals, OP_TYPE_POINTER, { id, storage, pointee });
     self.pointers.push({ storage, pointee, id });
@@ -501,25 +505,32 @@ fn uint Writer.function_type_id(&self, uint result, uint[] params) {
     return id;
 }
 
-<* Add the capabilities that 8-bit and 16-bit values in GPU memory or in the push block need. *>
-fn void Writer.note_storage(&self, TypeId type, bool push) {
+<* Add the capabilities that 8-bit and 16-bit values need in the storage class `storage`: GPU memory, a
+   storage buffer, a uniform buffer, or the push block. *>
+fn void Writer.note_storage(&self, TypeId type, uint storage) {
     type = self.flat(type);
     TypeInfo info = *self.types.get(type);
     switch (info.kind) {
         case INTEGER:
         case FLOAT:
-            if (info.size == 1) {
-                self.add_capability(push ? CAPABILITY_STORAGE_PUSH_CONSTANT8 : CAPABILITY_STORAGE_BUFFER8_BIT_ACCESS);
-            }
-            if (info.size == 2) {
-                self.add_capability(push ? CAPABILITY_STORAGE_PUSH_CONSTANT16 : CAPABILITY_STORAGE_BUFFER16_BIT_ACCESS);
+            if (info.size != 1 && info.size != 2) break;
+            bool narrow = info.size == 1;
+            switch (storage) {
+                case STORAGE_CLASS_PUSH_CONSTANT:
+                    self.add_capability(narrow ? CAPABILITY_STORAGE_PUSH_CONSTANT8 : CAPABILITY_STORAGE_PUSH_CONSTANT16);
+                case STORAGE_CLASS_UNIFORM:
+                    self.add_capability(
+                        narrow ? CAPABILITY_UNIFORM_AND_STORAGE_BUFFER8_BIT_ACCESS
+                               : CAPABILITY_UNIFORM_AND_STORAGE_BUFFER16_BIT_ACCESS);
+                default:
+                    self.add_capability(narrow ? CAPABILITY_STORAGE_BUFFER8_BIT_ACCESS : CAPABILITY_STORAGE_BUFFER16_BIT_ACCESS);
             }
         case VECTOR:
         case ARRAY:
         case MATRIX:
-            self.note_storage(info.element, push);
+            self.note_storage(info.element, storage);
         case STRUCT:
-            foreach (member : self.types.members_of(type)) self.note_storage(member.type, push);
+            foreach (member : self.types.members_of(type)) self.note_storage(member.type, storage);
         default:
             break;
     }
@@ -851,11 +862,19 @@ fn void Writer.write_inst(&self, ValueId id) {
                 result = self.mesh_output(inst.a, inst.type, args, 0);
                 break;
             }
+            if (is_buffer(self.program.globals[(sz)inst.a].kind)) {
+                result = self.buffer_load(inst.a, inst.type, args);
+                break;
+            }
             uint pointer = self.global_pointer(inst.a, inst.type, args);
             result = self.op(OP_LOAD, self.type_id(inst.type), { pointer });
         case GLOBAL_STORE:
             if (self.program.globals[(sz)inst.a].kind == MESH_OUTPUT) {
                 self.mesh_output(inst.a, f.type_of((ValueId)inst.b), args, self.value((ValueId)inst.b));
+                break;
+            }
+            if (is_buffer(self.program.globals[(sz)inst.a].kind)) {
+                self.buffer_store(inst.a, f.type_of((ValueId)inst.b), args, self.value((ValueId)inst.b));
                 break;
             }
             uint pointer = self.global_pointer(inst.a, f.type_of((ValueId)inst.b), args);
@@ -874,14 +893,19 @@ fn void Writer.write_inst(&self, ValueId id) {
         case GLOBAL_ATOMIC:
             uint[] values = args[inst.c..];
             TypeId type = self.atomic_type(&inst, values);
-            uint pointer = self.global_pointer(inst.a, type, args[:inst.c]);
+            bool buffer = self.program.globals[(sz)inst.a].kind == STORAGE_BUFFER;
+            uint pointer = buffer
+                ? self.buffer_pointer(inst.a, type, args[:inst.c])
+                : self.global_pointer(inst.a, type, args[:inst.c]);
             result = self.atomic(
                 kind:    AtomicKind::from_ordinal(inst.b),
-                memory:  SHARED,
+                memory:  buffer ? AtomicMemory.BUFFER : AtomicMemory.SHARED,
                 pointer: pointer,
                 type:    type,
                 values:  values,
             );
+        case ARRAY_LENGTH:
+            result = self.array_length(inst.a);
         case SLOT_POINTER:
             result = self.slot_variables[(sz)inst.a];
         case RESOURCE:
@@ -926,7 +950,7 @@ fn void Writer.write_inst(&self, ValueId id) {
                 emit(&self.code, OP_MEMORY_BARRIER, { self.uint_constant(SCOPE_DEVICE), semantics });
             }
         case GPU_LOAD:
-            self.note_storage(inst.type, false);
+            self.note_storage(inst.type, STORAGE_CLASS_PHYSICAL_STORAGE_BUFFER);
             uint layout = inst.c == 1 ? self.read_only_type(inst.type) : self.type_id(inst.type, true);
             uint pointer_type = self.pointer_id(STORAGE_CLASS_PHYSICAL_STORAGE_BUFFER, layout);
             uint pointer = self.address_pointer(pointer_type, self.value((ValueId)inst.a));
@@ -934,7 +958,7 @@ fn void Writer.write_inst(&self, ValueId id) {
             if (self.is_composite(inst.type)) result = self.op(OP_COPY_LOGICAL, self.type_id(inst.type), { result });
         case GPU_STORE:
             TypeId type = f.type_of((ValueId)inst.b);
-            self.note_storage(type, false);
+            self.note_storage(type, STORAGE_CLASS_PHYSICAL_STORAGE_BUFFER);
             uint layout = self.type_id(type, true);
             uint value = self.value((ValueId)inst.b);
             if (self.is_composite(type)) value = self.op(OP_COPY_LOGICAL, layout, { value });
@@ -1232,6 +1256,7 @@ fn uint Writer.global_variable(&self, uint index) {
     if (self.global_variables[(sz)index] != 0) return self.global_variables[(sz)index];
     ir::Global global = self.program.globals[(sz)index];
     if (global.kind == RESOURCE) return self.resource_variable(index);
+    if (is_buffer(global.kind)) return self.buffer_variable(index);
     bool private = global.kind == TLOCAL;
     uint storage = global_storage(global.kind);
     uint pointer = self.pointer_id(storage, self.type_id(global.type));
@@ -1650,7 +1675,7 @@ fn void Writer.flatten_push(&self, TypeId type, uint offset) {
 
 fn void Writer.declare_push_block(&self, TypeId type, String name) {
     self.flatten_push(type, 0);
-    self.note_storage(type, true);
+    self.note_storage(type, STORAGE_CLASS_PUSH_CONSTANT);
     List{uint} operands;
     operands.tinit();
     operands.push(0);
@@ -1706,7 +1731,9 @@ fn uint[] Writer.assemble(&self, uint entry) {
     if (self.glsl_std != 0) {
         emit_with_string(section: &words, op: OP_EXT_INST_IMPORT, before: { self.glsl_std }, text: "GLSL.std.450");
     }
-    emit(&words, OP_MEMORY_MODEL, { ADDRESSING_MODEL_PHYSICAL_STORAGE_BUFFER64, MEMORY_MODEL_GLSL450 });
+    bool addresses = array::contains(self.capabilities.array_view(), CAPABILITY_PHYSICAL_STORAGE_BUFFER_ADDRESSES);
+    uint addressing = addresses ? ADDRESSING_MODEL_PHYSICAL_STORAGE_BUFFER64 : ADDRESSING_MODEL_LOGICAL;
+    emit(&words, OP_MEMORY_MODEL, { addressing, MEMORY_MODEL_GLSL450 });
     uint id = self.function_ids[(sz)entry];
     uint model = EXECUTION_MODEL_GL_COMPUTE;
     if (f.stage == VERTEX) model = EXECUTION_MODEL_VERTEX;

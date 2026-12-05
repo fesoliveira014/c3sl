@@ -15,7 +15,7 @@ fn void entry_uses(ir::Module* program, uint entry, List{GpuUse}* uses) {
     reached.tinit();
     collect_functions(program, entry, &reached);
     foreach (&param : program.functions.get_ref(entry).params) {
-        if (param.role == PUSH) add_use(uses, { param.type, false });
+        if (param.role == PUSH) add_use(uses, { .type = param.type });
     }
     foreach (index : reached) {
         foreach (use : program.functions.get_ref(index).gpu_uses) add_use(uses, use);
@@ -53,7 +53,7 @@ fn uint entry_subgroup_groups(ir::Module* program, uint entry) {
 
 fn void add_use(List{GpuUse}* uses, GpuUse use) {
     foreach (&old : uses) {
-        if (old.type != use.type) continue;
+        if (old.type != use.type || old.uniform != use.uniform) continue;
         old.indexed |= use.indexed;
         return;
     }

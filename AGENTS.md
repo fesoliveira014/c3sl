@@ -102,6 +102,8 @@ python3 scripts/check_shaders.py    # every test shader passes the C3 type check
                                     # (build c3slc first)
 python3 scripts/check_conformance.py  # c3slc and c3c agree on each case; spirv-val accepts the SPIR-V,
                                       # also without shaderInt64 (build c3slc first; spirv-val on PATH)
+python3 scripts/check_layouts.py    # the layout features of uniform and storage buffers agree with spirv-val
+                                    # (build c3slc first; spirv-val on PATH)
 ```
 
 `c3c` reads only files that end in `.c3` or `.c3i`. So

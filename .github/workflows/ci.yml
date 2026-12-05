@@ -74,3 +74,6 @@ jobs:
 
       - name: Conformance with c3c and spirv-val
         run: python3 scripts/check_conformance.py
+
+      - name: Buffer layouts agree with spirv-val
+        run: python3 scripts/check_layouts.py

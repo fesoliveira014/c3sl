@@ -212,6 +212,7 @@ fn Exits Uniformity.walk_inst(&self, Item item, Control control) {
     switch (inst.op) {
         case CONSTANT:
         case ZERO:
+        case ARRAY_LENGTH:
         case MESH_OUTPUTS:
         case GPU_STORE:
             break;

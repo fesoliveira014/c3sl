@@ -21,6 +21,8 @@ const uint VK_SHADER_STAGE_CALLABLE_BIT_KHR = 0x2000;
 const uint VK_DESCRIPTOR_TYPE_SAMPLER = 0;
 const uint VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE = 2;
 const uint VK_DESCRIPTOR_TYPE_STORAGE_IMAGE = 3;
+const uint VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER = 6;
+const uint VK_DESCRIPTOR_TYPE_STORAGE_BUFFER = 7;
 const uint VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR = 1000150000;
 
 <* The reflection data of the entry point `entry` (architecture, section 8). `bindings` and `push_pointers` are in
@@ -63,6 +65,16 @@ fn c3sl::EntryReflection entry_reflection(Compilation* compilation, uint entry, 
                 reflection.workgroup_memory_size += program.types.get(info.type).size;
             case RESOURCE:
                 bindings.push(reflected_binding(program.types, info));
+            case UNIFORM_BUFFER:
+            case STORAGE_BUFFER:
+                bindings.push({
+                    .set             = info.set,
+                    .binding         = info.binding,
+                    .count           = 1,
+                    .descriptor_type = info.kind == UNIFORM_BUFFER
+                        ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
+                        : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                });
             default:
                 break;
         }
@@ -81,7 +93,22 @@ fn c3sl::EntryReflection entry_reflection(Compilation* compilation, uint entry, 
         spirv::write_entry_point(program, entry, features: &reflection.features);
     };
     reflection.layout_hash = writer.layout_hash();
+    reflection.features.uniform_buffer_standard_layout = needs_uniform_standard_layout(program, entry);
     return reflection;
+}
+
+<* True when a uniform buffer of the entry point `entry` has a type that passes the std430 rules but not the
+   std140 rules, so the device must enable uniformBufferStandardLayout (language, section 9.1). A type that
+   does not pass the std430 rules needs scalarBlockLayout instead, which covers uniform buffers too. *>
+fn bool needs_uniform_standard_layout(ir::Module* program, uint entry) {
+    List{GpuUse} uses;
+    uses.tinit();
+    entry_uses(program, entry, &uses);
+    foreach (use : uses) {
+        if (!use.uniform || program.types.std430_problem(use.type).message.len > 0) continue;
+        if (program.types.std430_problem(use.type, uniform: true).message.len > 0) return true;
+    }
+    return false;
 }
 
 <* Append to `pointers` each `GpuPtr` and `GpuConstPtr` in a push parameter of type `type` at `offset`, in the
@@ -156,6 +183,7 @@ fn uint[] entry_globals(ir::Module* program, uint entry) {
                 case GLOBAL_LOAD:
                 case GLOBAL_STORE:
                 case GLOBAL_ATOMIC:
+                case ARRAY_LENGTH:
                 case RESOURCE:
                     if (!array::contains(globals.array_view(), inst.a)) globals.push(inst.a);
                 case RESOURCE_METHOD:

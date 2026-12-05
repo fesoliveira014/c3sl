@@ -498,6 +498,10 @@ fn ValueId Lowerer.lower_value(&self, ExprId id, ExprFacts facts) {
         case NAME:
         case MEMBER:
         case INDEX:
+            if (facts.operation == ARRAY_LENGTH) {
+                Place buffer = self.place(expr.a);
+                return self.emit({ .op = ARRAY_LENGTH, .type = facts.type, .a = (uint)buffer.slot });
+            }
             if (self.types.kind(facts.type) == RESOURCE) return self.lower_resource(id);
             if (facts.ref == BIT_FIELD) return self.lower_bit_field(expr, facts);
             Place place = self.place(id);
@@ -823,7 +827,7 @@ fn ValueId Lowerer.atomic_on_place(&self, Place* place_ref, AtomicKind kind, uin
         return self.emit(inst, values[:count]);
     }
     GlobalKind global_kind = place.kind == GLOBAL ? self.program.globals[(sz)place.slot].kind : TLOCAL;
-    if (global_kind == WORKGROUP || global_kind == TASK_PAYLOAD) {
+    if (global_kind == WORKGROUP || global_kind == TASK_PAYLOAD || global_kind == STORAGE_BUFFER) {
         List{uint} operands;
         operands.tinit();
         foreach (step : place.path[:place.path_count]) operands.push(step);
@@ -1110,7 +1114,10 @@ fn Place Lowerer.place(&self, ExprId id) {
         case PAREN:
             return self.place(expr.a);
         case NAME:
-            if (facts.ref == GLOBAL) return { .kind = GLOBAL, .type = facts.type, .slot = (SlotId)facts.index };
+            if (facts.ref == GLOBAL) {
+                self.note_buffer_use(facts.index);
+                return { .kind = GLOBAL, .type = facts.type, .slot = (SlotId)facts.index };
+            }
             if (facts.ref != LOCAL) break;
             uint local = facts.index - self.info.locals_start;
             if (self.types.kind(facts.type) == POINTER || self.pointers[(sz)local].kind == GLOBAL) {
@@ -1174,13 +1181,25 @@ fn Place Lowerer.place(&self, ExprId id) {
     return { .kind = VALUE, .type = facts.target, .value = self.lower_expr(id) };
 }
 
-fn void Lowerer.note_gpu_use(&self, TypeId type, bool indexed) {
+fn void Lowerer.note_gpu_use(&self, TypeId type, bool indexed, bool uniform = false) {
     foreach (&use : self.current().gpu_uses) {
-        if (use.type != type) continue;
+        if (use.type != type || use.uniform != uniform) continue;
         use.indexed |= indexed;
         return;
     }
-    self.current().gpu_uses.push({ type, indexed });
+    self.current().gpu_uses.push({ type, indexed, uniform });
+}
+
+<* Note the type of the module variable `global` as a use of GPU memory when it is a buffer binding. An array
+   without a length is the use of its element, with an index. *>
+fn void Lowerer.note_buffer_use(&self, uint global) {
+    ir::Global* info = self.program.globals.get_ref((sz)global);
+    if (info.kind != UNIFORM_BUFFER && info.kind != STORAGE_BUFFER) return;
+    if (self.types.is_runtime_array(info.type)) {
+        self.note_gpu_use(self.types.get(info.type).element, true);
+        return;
+    }
+    self.note_gpu_use(info.type, false, info.kind == UNIFORM_BUFFER);
 }
 
 <* The part `index` of a struct, an array, or a vector place, with the type `type`. `constant` is the index

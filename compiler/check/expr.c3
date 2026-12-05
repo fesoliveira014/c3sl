@@ -34,6 +34,7 @@ enum Operation {
     SUBGROUP,
     MESH_OUTPUTS,
     EMIT_MESH_TASKS,
+    ARRAY_LENGTH,
 }
 
 <* What the checker knows about one expression. `type` is the type of the expression; `target` is the type
@@ -177,6 +178,8 @@ fn TypeId Checker.check_expr(&self, Context context, ExprId id, TypeId expected 
     self.current.pointer_here = pointer_allowed;
     bool resource_allowed = self.current.resource_allowed;
     self.current.resource_allowed = false;
+    bool runtime_array_allowed = self.current.runtime_array_allowed;
+    self.current.runtime_array_allowed = false;
     bool ray_query_allowed = self.current.ray_query_allowed;
     self.current.ray_query_allowed = false;
     self.current.ray_query_here = ray_query_allowed;
@@ -196,6 +199,12 @@ fn TypeId Checker.check_expr(&self, Context context, ExprId id, TypeId expected 
         self.error(
             self.expr_span(context.file, id), "a resource can only call one of its methods, as in "
             "'texture.sample(sampler, uv)', or be the sampler argument of one (language, section 9)");
+        return POISON_TYPE;
+    }
+    if (type != POISON_TYPE && !runtime_array_allowed && self.types.is_runtime_array(type)) {
+        self.error(
+            self.expr_span(context.file, id), "the array without a length of a storage buffer can only be "
+            "indexed, as in 'items[i]', or give its length with '.len' (language, section 9.1)");
         return POISON_TYPE;
     }
     if (type != POISON_TYPE && !ray_query_allowed && self.types.kind(type) == RAY_QUERY) {
@@ -383,7 +392,8 @@ fn TypeId Checker.check_name(&self, Context context, ExprId id, Expr expr, TypeI
             ExprFacts* facts = self.facts(context.file, id);
             facts.ref = GLOBAL;
             facts.index = global - 1;
-            facts.assignable = self.globals[(sz)global - 1].kind != RESOURCE;
+            GlobalKind kind = self.globals[(sz)global - 1].kind;
+            facts.assignable = kind != RESOURCE && kind != UNIFORM_BUFFER;
             return self.globals[(sz)global - 1].type;
         case FUNCTION:
             self.error(
@@ -797,6 +807,14 @@ fn TypeId Checker.check_unary(&self, Context context, ExprId id, Expr expr, Type
                         "address", self.types.name(read_only));
                     return POISON_TYPE;
                 }
+                uint uniform = self.uniform_buffer_root(context.file, expr.a);
+                if (uniform != 0) {
+                    self.error(
+                        self.expr_span(context.file, expr.a), "the uniform buffer '%s' is read-only, so its parts "
+                        "have no address; a buffer that the shader changes is '@Storage'",
+                        self.globals[(sz)uniform - 1].name);
+                    return POISON_TYPE;
+                }
                 self.error(
                     self.expr_span(context.file, expr.a),
                     "'&' needs a variable, an element, a member, or one component that can be changed");
@@ -863,6 +881,19 @@ fn TypeId Checker.read_only_pointer(&self, uint file, ExprId id) {
     }
 }
 
+<* The uniform buffer, as an index + 1 into `globals`, that holds the place `id`, such as `frame.count`, or 0. *>
+fn uint Checker.uniform_buffer_root(&self, uint file, ExprId id) {
+    SyntaxTree* tree = self.tree(file);
+    while (true) {
+        Expr* part = tree.expr(id);
+        if (part.kind != MEMBER && part.kind != INDEX && part.kind != PAREN) break;
+        id = part.a;
+    }
+    ExprFacts* facts = self.facts(file, id);
+    if (facts.ref != GLOBAL || self.globals[(sz)facts.index].kind != UNIFORM_BUFFER) return 0;
+    return facts.index + 1;
+}
+
 fn bool Checker.require_assignable(&self, Context context, ExprId id) {
     ExprFacts* facts = self.facts(context.file, id);
     if (facts.assignable) return true;
@@ -881,7 +912,12 @@ fn bool Checker.require_assignable(&self, Context context, ExprId id) {
     }
     ExprFacts* root_facts = self.facts(context.file, root);
     uint global = root_facts.ref == LOCAL ? self.locals[root_facts.index].global : 0;
-    if (global != 0 && self.globals[(sz)global - 1].kind == TASK_PAYLOAD) {
+    uint uniform = self.uniform_buffer_root(context.file, id);
+    if (uniform != 0) {
+        self.error(
+            span, "the uniform buffer '%s' is read-only; a buffer that the shader changes is '@Storage'",
+            self.globals[(sz)uniform - 1].name);
+    } else if (global != 0 && self.globals[(sz)global - 1].kind == TASK_PAYLOAD) {
         self.error(span, "a mesh shader cannot change the task payload '%s'", self.locals[root_facts.index].name);
     } else if (global != 0 && self.globals[(sz)global - 1].kind == HIT_ATTRIBUTE) {
         self.error(
@@ -1450,9 +1486,18 @@ fn TypeId Checker.check_member(&self, Context context, ExprId id, Expr expr) {
         }
     }
     self.current.pointer_allowed = true;
+    self.current.runtime_array_allowed = true;
     TypeId base = self.check_expr(context, expr.a);
     if (base == POISON_TYPE) return POISON_TYPE;
     ExprFacts base_facts = *self.facts(context.file, expr.a);
+    if (self.types.is_runtime_array(base)) {
+        if (name != "len") {
+            self.error(span, "the array without a length of a storage buffer has only '.len'");
+            return POISON_TYPE;
+        }
+        self.facts(context.file, id).operation = ARRAY_LENGTH;
+        return UINT_TYPE;
+    }
     if (self.types.kind(base) == POINTER) {
         base = self.types.get(base).element;
         base_facts.assignable = true;
@@ -1570,6 +1615,7 @@ fn TypeId Checker.check_index(&self, Context context, ExprId id, Expr expr) {
     SyntaxTree* tree = self.tree(context.file);
     SourceSpan span = tree.span(expr.token);
     self.current.resource_allowed = true;
+    self.current.runtime_array_allowed = true;
     TypeId base = self.check_expr(context, expr.a);
     Expr index_expr = *tree.expr(expr.b);
     if (index_expr.kind == UNARY && index_expr.op == CARET) {

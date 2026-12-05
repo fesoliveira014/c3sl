@@ -28,6 +28,10 @@ bitstruct DeviceFeatures : uint {
     bool geometry_shader;
     bool runtime_descriptor_array;
     bool ray_query;
+    bool buffer_device_address;
+    bool vertex_pipeline_stores_and_atomics;
+    bool fragment_stores_and_atomics;
+    bool uniform_buffer_standard_layout;
 }
 
 <* One `@Binding` variable that an entry point uses. `count` is the length of a resource array, 1 for one
