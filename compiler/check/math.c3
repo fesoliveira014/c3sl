@@ -207,7 +207,6 @@ fn bool Checker.math_named(&self, Context context, Name name, MathFunction* func
         case "max": *function = MAX;
         case "clamp": *function = CLAMP;
         case "fma": *function = FMA;
-        case "lerp": *function = LERP;
         case "sinh": *function = SINH;
         case "cosh": *function = COSH;
         case "tanh": *function = TANH;

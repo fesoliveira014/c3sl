@@ -405,6 +405,8 @@ fn void test_math_errors() @test {
     expect_check_error(HEAD +++ OPEN +++ "float x = 1.0f; float y = x.dot(x); }", "a method of a vector", "x.dot");
     expect_check_error(OPEN +++ "float x = math::sqrt(2.0f); }", "not declared in a visible module", "sqrt(");
     expect_check_error(
+        HEAD +++ OPEN +++ "float x = math::lerp(1.0f, 2.0f, 0.5f); }", "not declared in a visible module", "lerp(");
+    expect_check_error(
         HEAD +++ OPEN +++ "float[<2>] v; v = math::fma(v, { 1, 1 }, v); }", "an untyped list cannot be", "{ 1, 1 }");
     const String LOCALS = "double d = 1.0; float f; float[<3>] v; bool[<2>] m;\n";
     expect_check_error(HEAD +++ OPEN +++ LOCALS +++ "d = math::sin(d); }", "takes no 64-bit float", "d); }");

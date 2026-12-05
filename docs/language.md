@@ -1521,7 +1521,7 @@ meaning, so a shared function can call them on both sides:
   `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh`, `exp`, `exp2`, `ln`,
   `log2`, `log(x, base)`, `pow`, `sqrt`, `sqr`, `hypot`, `abs`, `sign`,
   `floor`, `ceil`, `trunc`, `round`, `roundeven`, `min`, `max`, `clamp`,
-  `fma`, `lerp`, `deg_to_rad`, `rad_to_deg`, and `select`. `min` and `max`
+  `fma`, `deg_to_rad`, `rad_to_deg`, and `select`. `min` and `max`
   take two arguments. As in C3, `atan2`, `asinh`, `acosh`, and `atanh` take
   a scalar, and `select(mask, then_value, else_value)` takes two vectors of
   the same type and a `bool` vector of the same length;
@@ -1559,12 +1559,14 @@ a `double` argument is an error. The other functions also take `double`.
 `c3slc` writes most functions as one GLSL.std.450 instruction, such as
 `Sin` or `FClamp`, and `.dot` and `.popcount` as `OpDot` and `OpBitCount`.
 `select` is `OpSelect`. The others keep the meaning of their C3 macros:
-`lerp` is `x + (y - x) * amount`, `log(x, base)` is `ln(x) / ln(base)`,
+`.lerp` is `x + (y - x) * amount`, `log(x, base)` is `ln(x) / ln(base)`,
 `deg_to_rad(x)` is `x * (PI / 180)` and `rad_to_deg(x)` is
 `x * (180 / PI)`, with the factor rounded to the type of `x`, `sqr(x)` is
 `x * x`, `hypot(x, y)` is `sqrt(sqr(x) + sqr(y))`, `saturate` is a clamp to
 0 and 1, and `.sum`, `.product`, `.min`, and `.max` combine the elements in
 order. `copysign` and the other names of `std::math` are host-only.
+`math::lerp` is `@private` in C3 0.8.6, so `c3c` and `c3slc` both reject a
+call of it. The vector method `.lerp` has the same meaning.
 `test/shaders/math.c3sl` calls each function, and `spirv-val` accepts its
 SPIR-V.
 

@@ -11,6 +11,9 @@ import std::math; @@ f = math::deg_to_rad(f) + math::rad_to_deg(f);
 import std::math; @@ fv = math::deg_to_rad(fv) + math::rad_to_deg(fv);
 import std::math; @@ d = math::deg_to_rad(d);
 import std::math; @@ f = math::hypot(f, 3.0f) + math::sqr(f);
+# math::lerp is @private in C3 0.8.6, so both compilers reject it; the method .lerp is public.
+import std::math; @@ f = math::lerp(f, 2.0f, 0.5f);
+import std::math; @@ fv = fv.lerp(fv * 2, 0.5f);
 import std::math; @@ fv = math::sqr(fv) + math::hypot(fv, fv);
 import std::math; @@ i = math::sqr(i);
 import std::math; @@ d = math::sqr(d) + math::hypot(d, d);
