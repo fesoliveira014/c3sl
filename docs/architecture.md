@@ -1000,14 +1000,23 @@ when it has code.
   for generic functions, `compile_time_bodies.txt` the cases for the
   compile-time forms and the constant lists, `bitstruct_bodies.txt` the
   cases for bitstruct fields, `math_bodies.txt` the cases for the
-  `std::math` subset, and `subgroup_bodies.txt` the cases for the subgroup
-  operations.
+  `std::math` subset, `subgroup_bodies.txt` the cases for the subgroup
+  operations, `const_pointer_bodies.txt` the cases for `GpuConstPtr`, and
+  `address_bodies.txt` the cases for the operations on a `GpuAddress`. The
+  script compiles each accepted case a second time with
+  `--without shaderInt64` (language definition, section 17.6).
   The cases are compute bodies, so a vertex or fragment feature has its test
   shader in `test/shaders`, such as `quad.c3sl`. `subgroups.c3sl` has the
   quad operations in a fragment entry point.
 - **Shared memory.** A test shader with a workgroup variable, an atomic
   operation, and a barrier runs with more than one workgroup. The result must
   match the result that the host computes.
+- **Continuous integration.** `.github/workflows/ci.yml` runs on Linux for
+  each push to `main`, each tag, and each pull request. It installs `c3c`
+  0.8.6 and the Vulkan SDK 1.4.357.0, for `spirv-val`. Then it builds
+  `c3slc` and runs the unit tests, the support tests,
+  `scripts/check_shaders.py`, and `scripts/check_conformance.py`. It needs
+  no GPU.
 
 ## 13. Roadmap
 

@@ -1,0 +1,76 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  C3C_VERSION: "0.8.6"
+  VULKAN_SDK_VERSION: "1.4.357.0"
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache c3c
+        uses: actions/cache@v4
+        with:
+          path: ~/tools/c3
+          key: c3c-linux-${{ env.C3C_VERSION }}
+
+      - name: Install c3c
+        run: |
+          if [ ! -x ~/tools/c3/c3c ]; then
+            mkdir -p ~/tools
+            curl -fsSL -o /tmp/c3.tar.gz \
+              "https://github.com/c3lang/c3c/releases/download/v${C3C_VERSION}/c3-linux.tar.gz"
+            tar -xzf /tmp/c3.tar.gz -C ~/tools
+          fi
+          echo "$HOME/tools/c3" >> "$GITHUB_PATH"
+
+      - name: Cache Vulkan SDK
+        uses: actions/cache@v4
+        with:
+          path: ~/tools/vulkan
+          key: vulkan-linux-${{ env.VULKAN_SDK_VERSION }}
+
+      # The conformance check needs spirv-val of the same SDK as the documents.
+      - name: Install Vulkan SDK
+        run: |
+          if [ ! -x ~/tools/vulkan/x86_64/bin/spirv-val ]; then
+            sudo apt-get update -q
+            sudo apt-get install -y xz-utils
+            mkdir -p ~/tools/vulkan
+            curl -fsSL -o /tmp/vulkan-sdk.tar.xz \
+              "https://sdk.lunarg.com/sdk/download/${VULKAN_SDK_VERSION}/linux/vulkan_sdk.tar.xz"
+            tar -xJf /tmp/vulkan-sdk.tar.xz -C ~/tools/vulkan --strip-components=1
+          fi
+          echo "$HOME/tools/vulkan/x86_64/bin" >> "$GITHUB_PATH"
+
+      - name: Check the tool versions
+        run: |
+          c3c --version | grep -F "$C3C_VERSION"
+          spirv-val --version
+
+      - name: Build c3slc
+        run: c3c build c3slc
+
+      - name: Unit tests
+        run: |
+          c3c test unit
+          c3c test support
+
+      - name: Test shaders pass the C3 type checker
+        run: python3 scripts/check_shaders.py
+
+      - name: Conformance with c3c and spirv-val
+        run: python3 scripts/check_conformance.py
