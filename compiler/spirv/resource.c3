@@ -52,7 +52,8 @@ fn uint Writer.sampled_image_type(&self, uint image) {
     return id;
 }
 
-<* A `UniformConstant` variable at its descriptor set and binding. *>
+<* A `UniformConstant` variable at its descriptor set and binding. A storage image is `NonWritable` when the
+   entry point does not change it, as a storage buffer is. *>
 fn uint Writer.resource_variable(&self, uint index) {
     ir::Global global = self.program.globals[(sz)index];
     uint pointer = self.pointer_id(STORAGE_CLASS_UNIFORM_CONSTANT, self.type_id(global.type));
@@ -60,11 +61,19 @@ fn uint Writer.resource_variable(&self, uint index) {
     emit(&self.globals, OP_VARIABLE, { pointer, variable, STORAGE_CLASS_UNIFORM_CONSTANT });
     emit(&self.decorations, OP_DECORATE, { variable, DECORATION_DESCRIPTOR_SET, global.set });
     emit(&self.decorations, OP_DECORATE, { variable, DECORATION_BINDING, global.binding });
+    if (self.is_storage_image(global.type)) self.decorate_writes(index, variable);
     self.name(variable, global.name);
     self.interface_variables.push(variable);
     self.global_variables.set((sz)index, variable);
     if (self.atomic_image_variables[(sz)index] != 0) self.alias_images(index);
     return variable;
+}
+
+fn bool Writer.is_storage_image(&self, TypeId type) {
+    TypeId resource = self.types.resource_of(type);
+    if (resource == check::POISON_TYPE) return false;
+    ResourceKind kind = self.types.get(resource).resource;
+    return kind == IMAGE_2D || kind == IMAGE_3D;
 }
 
 <* The image type of the atomic methods of the image type `image`: the type with the format `R32ui`, `R32i`,
@@ -109,6 +118,7 @@ fn uint Writer.atomic_image_variable(&self, uint index) {
     emit(&self.globals, OP_VARIABLE, { pointer, variable, STORAGE_CLASS_UNIFORM_CONSTANT });
     emit(&self.decorations, OP_DECORATE, { variable, DECORATION_DESCRIPTOR_SET, global.set });
     emit(&self.decorations, OP_DECORATE, { variable, DECORATION_BINDING, global.binding });
+    self.decorate_writes(index, variable);
     self.name(variable, string::tformat("%s_atomic", global.name));
     self.interface_variables.push(variable);
     self.atomic_image_variables.set((sz)index, variable);

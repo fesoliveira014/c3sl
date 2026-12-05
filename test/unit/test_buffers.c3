@@ -67,6 +67,36 @@ fn float[<4>] fragment() @Fragment {
     assert(count_decorations(words, spirv::DECORATION_NON_WRITABLE) == 2);
 }
 
+const String IMAGES = `
+Image2d{float}    picture @Binding(0, 0);
+Image2d{uint}     counts  @Binding(0, 1);
+Image2d{float}[4] layers  @Binding(0, 2);
+`;
+
+fn void test_a_storage_image_that_is_only_read_is_non_writable() @test {
+    uint[] words = spirv_text(IMAGES +++ `
+fn float[<4>] fragment() @Fragment {
+    return picture.load({ 1, 2 }) + layers[1].load({ 0, 0 }) + (float)counts.load({ 0, 0 }).x;
+}`, "fragment");
+    assert(count_decorations(words, spirv::DECORATION_NON_WRITABLE) == 3);
+}
+
+fn void test_a_storage_image_that_is_changed_is_writable() @test {
+    uint[] words = spirv_text(IMAGES +++ `
+fn void compute(uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(1, 1, 1) {
+    counts.atomic_add({ 0, 0 }, 1u);
+    uint[<4>] c = counts.load({ 1, 1 });
+    layers[id.x % 4].store({ 0, 0 }, { 1.0f, 1.0f, 1.0f, 1.0f });
+}`);
+    assert(count_decorations(words, spirv::DECORATION_NON_WRITABLE) == 0);
+    c3sl::EntryReflection reflection = reflect_shader(IMAGES +++ `
+fn float[<4>] vertex() @Vertex {
+    picture.store({ 1, 2 }, { 1.0f, 0.0f, 0.0f, 1.0f });
+    return layers[2].load({ 0, 0 });
+}`);
+    assert(reflection.features.vertex_pipeline_stores_and_atomics);
+}
+
 fn void test_reflection_of_buffer_bindings() @test {
     c3sl::EntryReflection reflection = reflect_shader(BUFFERS +++ `
 fn void compute(uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {

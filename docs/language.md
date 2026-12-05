@@ -1457,13 +1457,16 @@ GPU memory is (architecture, section 5). `spirv-val` accepts the SPIR-V of
 `test/shaders/buffers.c3sl` for Vulkan 1.3 without a layout option.
 
 **Writes in the vertex and fragment stages.** Vulkan requires that each
-storage buffer of a fragment shader has the `NonWritable` decoration when
-the device does not enable `fragmentStoresAndAtomics`, and the same for a
-vertex shader and `vertexPipelineStoresAndAtomics`
-(VUID-RuntimeSpirv-NonWritable-06340 and -06341). So `c3slc` decorates a
-storage buffer with `NonWritable` in each entry point that does not write it
-or change it with an atomic operation. When a vertex or a fragment entry point
-writes a storage buffer, the reflection data lists the feature (section 14).
+storage buffer and each storage image of a fragment shader has the
+`NonWritable` decoration when the device does not enable
+`fragmentStoresAndAtomics`, and the same for a vertex shader and
+`vertexPipelineStoresAndAtomics` (VUID-RuntimeSpirv-NonWritable-06340 and
+-06341). So `c3slc` decorates a storage buffer with `NonWritable` in each
+entry point that does not write it or change it with an atomic operation.
+It does the same for an image (section 9) that the entry point does not
+change with `store` or an atomic method. When a vertex or a fragment entry
+point changes a storage buffer or an image, the reflection data lists the
+feature (section 14).
 
 **No device address without a `GpuPtr`.** The capability
 `PhysicalStorageBufferAddresses` needs the `bufferDeviceAddress` feature
@@ -1754,7 +1757,7 @@ one optional Vulkan feature, with the Vulkan name in snake case:
 | `runtime_descriptor_array` | uses a resource array without a length |
 | `ray_query` | uses a `RayQuery` |
 | `buffer_device_address` | reads or writes through a `GpuPtr` (section 9.1) |
-| `vertex_pipeline_stores_and_atomics`, `fragment_stores_and_atomics` | is a vertex or a fragment entry point that writes a storage buffer (section 9.1) |
+| `vertex_pipeline_stores_and_atomics`, `fragment_stores_and_atomics` | is a vertex or a fragment entry point that changes a storage buffer or an image (section 9.1) |
 | `uniform_buffer_standard_layout` | has a uniform buffer whose type passes the std430 rules but not the std140 rules (section 9.1) |
 
 Most members come from the SPIR-V capabilities that the file declares, and

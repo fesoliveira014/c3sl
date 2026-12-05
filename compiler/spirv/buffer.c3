@@ -8,10 +8,7 @@ fn uint buffer_storage(GlobalKind kind) => kind == UNIFORM_BUFFER ? STORAGE_CLAS
 
 <* The variable of a buffer binding (language, section 9.1): a `Block` struct whose one member, at offset 0, has
    the type of the buffer in the C3 layout, in the `StorageBuffer` or `Uniform` storage class. The wrapper
-   struct keeps the `Block` decoration off the shared struct, which a `GpuPtr` can also point to. A storage
-   buffer that the entry point does not write is `NonWritable`, because Vulkan requires it in a vertex or a
-   fragment entry point without vertexPipelineStoresAndAtomics or fragmentStoresAndAtomics
-   (VUID-RuntimeSpirv-NonWritable-06340 and 06341). A write in such an entry point lists that feature. *>
+   struct keeps the `Block` decoration off the shared struct, which a `GpuPtr` can also point to. *>
 fn uint Writer.buffer_variable(&self, uint index) {
     ir::Global global = self.program.globals[(sz)index];
     uint storage = buffer_storage(global.kind);
@@ -35,36 +32,52 @@ fn uint Writer.buffer_variable(&self, uint index) {
     emit(&self.globals, OP_VARIABLE, { self.pointer_id(storage, block), variable, storage });
     emit(&self.decorations, OP_DECORATE, { variable, DECORATION_DESCRIPTOR_SET, global.set });
     emit(&self.decorations, OP_DECORATE, { variable, DECORATION_BINDING, global.binding });
-    if (global.kind == STORAGE_BUFFER) {
-        Stage stage = self.program.functions[(sz)self.entry].stage;
-        if (!self.writes_global(index)) {
-            emit(&self.decorations, OP_DECORATE, { variable, DECORATION_NON_WRITABLE });
-        } else if (stage == VERTEX) {
-            self.features.vertex_pipeline_stores_and_atomics = true;
-        } else if (stage == FRAGMENT) {
-            self.features.fragment_stores_and_atomics = true;
-        }
-    }
+    if (global.kind == STORAGE_BUFFER) self.decorate_writes(index, variable);
     self.name(variable, global.name);
     self.interface_variables.push(variable);
     self.global_variables.set((sz)index, variable);
     return variable;
 }
 
-<* True when the entry point, or a function that it calls, stores to the module variable `global` or changes it
-   with an atomic operation. *>
+<* True when the entry point, or a function that it calls, changes the module variable `global`: a store or an
+   atomic operation that is not a load, on a storage buffer; or the `store` method or an atomic method, on an
+   image. *>
 fn bool Writer.writes_global(&self, uint global) {
     List{uint} order;
     order.tinit();
     self.collect_calls(self.entry, &order);
     foreach (index : order) {
-        foreach (&inst : self.program.functions[(sz)index].insts) {
-            if (inst.a != global) continue;
-            if (inst.op == GLOBAL_STORE) return true;
-            if (inst.op == GLOBAL_ATOMIC && AtomicKind::from_ordinal(inst.b) != LOAD) return true;
+        ir::Function* function = self.program.functions.get_ref((sz)index);
+        foreach (&inst : function.insts) {
+            switch (inst.op) {
+                case GLOBAL_STORE:
+                    if (inst.a == global) return true;
+                case GLOBAL_ATOMIC:
+                    if (inst.a == global && AtomicKind::from_ordinal(inst.b) != LOAD) return true;
+                case RESOURCE_METHOD:
+                    ResourceMethod method = ResourceMethod::from_ordinal(inst.a & 0xFF);
+                    if (method == ATOMIC && inst.b == global) return true;
+                    if (method == STORE && function.inst((ValueId)function.args_of(inst)[0]).a == global) return true;
+                default:
+                    break;
+            }
         }
     }
     return false;
+}
+
+<* Decorate the storage buffer or the storage image `global`, whose variable is `variable`, `NonWritable` when
+   the entry point does not change it. Vulkan requires the decoration on each of them in a vertex or a fragment
+   entry point without vertexPipelineStoresAndAtomics or fragmentStoresAndAtomics
+   (VUID-RuntimeSpirv-NonWritable-06340 and 06341). A change in such an entry point lists that feature. *>
+fn void Writer.decorate_writes(&self, uint global, uint variable) {
+    if (!self.writes_global(global)) {
+        emit(&self.decorations, OP_DECORATE, { variable, DECORATION_NON_WRITABLE });
+        return;
+    }
+    Stage stage = self.program.functions[(sz)self.entry].stage;
+    if (stage == VERTEX) self.features.vertex_pipeline_stores_and_atomics = true;
+    if (stage == FRAGMENT) self.features.fragment_stores_and_atomics = true;
 }
 
 <* A pointer to the part `path` of the buffer `global`, which has the type `type` in the C3 layout. The first

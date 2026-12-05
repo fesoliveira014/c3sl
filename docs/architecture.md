@@ -817,7 +817,7 @@ pipelines. To run every c3sl shader, a host library does these things:
 | Enable `bufferDeviceAddress`, and put the address of each buffer in the push block or in GPU memory. Only an entry point with `features.buffer_device_address` set needs it. | A load or a store through a `GpuPtr` |
 | Create a descriptor set layout from the `bindings` of the reflection data, and bind each buffer range at an offset that is a multiple of `minUniformBufferOffsetAlignment` or `minStorageBufferOffsetAlignment`. | Buffer bindings and resources (language, sections 9 and 9.1) |
 | Enable `uniformBufferStandardLayout`, which the `VK_VERSION_1_2` block of `vk.xml` requires of every device. | A uniform buffer with `features.uniform_buffer_standard_layout` set |
-| Enable `vertexPipelineStoresAndAtomics` or `fragmentStoresAndAtomics` when the device has it. | A vertex or a fragment entry point that writes a storage buffer |
+| Enable `vertexPipelineStoresAndAtomics` or `fragmentStoresAndAtomics` when the device has it. | A vertex or a fragment entry point that changes a storage buffer or an image |
 | Enable `shaderInt64` when the device has it. For a device without it, build with `--without shaderInt64` (language, section 17.6). | `GpuPtr` and the 64-bit integer types |
 | Enable `shaderBufferInt64Atomics` and `shaderSharedInt64Atomics` when the device has them. | Atomic operations on `long` and `ulong` |
 | Compare the constant `<ENTRY>_SUBGROUP_OPERATIONS`, or the subgroup capabilities of the SPIR-V, and the stage with the groups and the stages that `VkPhysicalDeviceSubgroupProperties` reports. | Subgroup operations |
@@ -963,10 +963,10 @@ Notes on decision 16, the choices made in the owner's absence on 2026-12-05:
   vectors. Before, `c3slc` reported `scalarBlockLayout`, or an error with the
   `std430` profile, for some layouts that Vulkan 1.3 accepts without it.
   `scripts/check_layouts.py` checks the new rule with `spirv-val`.
-- Not done: arrays of buffers, dynamic buffer offsets, and a `NonWritable`
-  decoration on a storage image that an entry point does not write. A
-  storage image in a vertex or a fragment shader has the same Vulkan rule as
-  a storage buffer, so it is the next item to do.
+- A storage image has the same Vulkan rule as a storage buffer in a vertex
+  or a fragment shader. So it also gets `NonWritable` when the entry point
+  does not change it, and a change lists the store feature.
+- Not done: arrays of buffers, dynamic buffer offsets.
 
 Notes on decision 1:
 
