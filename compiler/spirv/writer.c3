@@ -69,6 +69,8 @@ struct Writer {
     List{uint} plain_types;
     List{uint} explicit_types;
     List{uint} read_only_types;
+    List{WideConstant} wide_constants;
+    uint pair_struct;
     List{PointerType} pointers;
     List{ConstantEntry} constants;
     List{FunctionType} function_types;
@@ -148,6 +150,7 @@ fn void Writer.init_lists(&self) {
     self.plain_types.tinit();
     self.explicit_types.tinit();
     self.read_only_types.tinit();
+    self.wide_constants.tinit();
     self.pointers.tinit();
     self.constants.tinit();
     self.function_types.tinit();
@@ -381,6 +384,10 @@ fn uint Writer.type_id(&self, TypeId type, bool explicit_layout = false) {
             id = self.new_id();
             emit(&self.globals, OP_TYPE_BOOL, { id });
         case INTEGER:
+            if (info.size == 8 && self.program.narrow_addresses) {
+                id = self.halves_type();
+                break;
+            }
             id = self.new_id();
             uint width = info.size * 8;
             if (width == 8) self.add_capability(CAPABILITY_INT8);
@@ -543,6 +550,7 @@ fn uint Writer.constant_id(&self, TypeId type, ConstValue value) {
             bits = value.boolean ? 1 : 0;
         case INTEGER:
             bits = (ulong)value.integer;
+            if (info.size == 8 && self.program.narrow_addresses) return self.wide_constant(bits);
             if (info.size < 8) bits &= ((ulong)1 << (info.size * 8)) - 1;
         case FLOAT:
             switch (info.size) {
@@ -855,7 +863,7 @@ fn void Writer.write_inst(&self, ValueId id) {
         case GPU_ATOMIC:
             TypeId type = self.atomic_type(&inst, args);
             uint pointer_type = self.pointer_id(STORAGE_CLASS_PHYSICAL_STORAGE_BUFFER, self.type_id(type));
-            uint pointer = self.op(OP_CONVERT_U_TO_PTR, pointer_type, { self.value((ValueId)inst.a) });
+            uint pointer = self.address_pointer(pointer_type, self.value((ValueId)inst.a));
             result = self.atomic(
                 kind:    AtomicKind::from_ordinal(inst.b),
                 memory:  BUFFER,
@@ -921,7 +929,7 @@ fn void Writer.write_inst(&self, ValueId id) {
             self.note_storage(inst.type, false);
             uint layout = inst.c == 1 ? self.read_only_type(inst.type) : self.type_id(inst.type, true);
             uint pointer_type = self.pointer_id(STORAGE_CLASS_PHYSICAL_STORAGE_BUFFER, layout);
-            uint pointer = self.op(OP_CONVERT_U_TO_PTR, pointer_type, { self.value((ValueId)inst.a) });
+            uint pointer = self.address_pointer(pointer_type, self.value((ValueId)inst.a));
             result = self.op(OP_LOAD, layout, { pointer, MEMORY_ACCESS_ALIGNED, inst.b });
             if (self.is_composite(inst.type)) result = self.op(OP_COPY_LOGICAL, self.type_id(inst.type), { result });
         case GPU_STORE:
@@ -931,7 +939,7 @@ fn void Writer.write_inst(&self, ValueId id) {
             uint value = self.value((ValueId)inst.b);
             if (self.is_composite(type)) value = self.op(OP_COPY_LOGICAL, layout, { value });
             uint pointer_type = self.pointer_id(STORAGE_CLASS_PHYSICAL_STORAGE_BUFFER, layout);
-            uint pointer = self.op(OP_CONVERT_U_TO_PTR, pointer_type, { self.value((ValueId)inst.a) });
+            uint pointer = self.address_pointer(pointer_type, self.value((ValueId)inst.a));
             emit(&self.code, OP_STORE, { pointer, value, MEMORY_ACCESS_ALIGNED, inst.c });
         case ADD:
         case SUB:
@@ -947,6 +955,20 @@ fn void Writer.write_inst(&self, ValueId id) {
                 result = self.matrix_arithmetic(&inst);
                 break;
             }
+            if (self.is_wide(inst.type)) {
+                uint a = self.value((ValueId)inst.a);
+                uint b = self.value((ValueId)inst.b);
+                switch (inst.op) {
+                    case ADD:
+                    case SUB:
+                        result = self.wide_add(inst.op, a, b);
+                    case MUL:
+                        result = self.wide_mul(a, b);
+                    default:
+                        unreachable("the checker allows only '+' and '-' on a 64-bit value without shaderInt64");
+                }
+                break;
+            }
             result = self.op(self.arithmetic_op(inst.op, inst.type), self.type_id(inst.type),
                 { self.value((ValueId)inst.a), self.value((ValueId)inst.b) });
         case EQ:
@@ -955,6 +977,10 @@ fn void Writer.write_inst(&self, ValueId id) {
         case LE:
         case GT:
         case GE:
+            if (self.is_wide(f.type_of((ValueId)inst.a))) {
+                result = self.wide_compare(inst.op, self.value((ValueId)inst.a), self.value((ValueId)inst.b));
+                break;
+            }
             result = self.comparison(inst.op, (ValueId)inst.a, (ValueId)inst.b, inst.type);
         case NEG:
             if (self.types.kind(self.flat(inst.type)) == MATRIX) {
@@ -1413,6 +1439,7 @@ fn TypeId Writer.integer_type(&self, uint bytes, bool signed, uint length) {
 <* Convert a value between two numeric or bool types with the same number of components, or between an array
    and a vector with the same elements. *>
 fn uint Writer.convert(&self, uint value, TypeId from, TypeId to) {
+    if (self.is_wide(from) || self.is_wide(to)) return self.wide_convert(value, from, to);
     uint target = self.type_id(to);
     if (self.type_id(from) == target) return value;
     TypeInfo source = *self.types.get(self.flat(from));

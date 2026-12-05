@@ -1627,8 +1627,10 @@ features. The stage features, such as `meshShader`, are not in the list:
 the `stage` of the reflection data implies them.
 
 The default build allows every feature. The host compares the list with the
-device before it creates a pipeline. Two features have their own fields,
-because they are not SPIR-V capabilities:
+device before it creates a pipeline. The option `--without shaderInt64`
+removes `shaderInt64` from the features that the build allows (section
+17.6). It is the only feature that a build can remove. Two features have
+their own fields, because they are not SPIR-V capabilities:
 
 - Subgroup operations (section 16.6) are device properties in Vulkan, not
   features. `subgroup_operations` lists the operation groups that an entry
@@ -2356,11 +2358,18 @@ with the option `--without shaderInt64`. In that build `c3slc` writes the
   subtract the carry on the high half.
 - `==` and `!=` between two addresses compare both halves. A test against
   zero is the common case.
-- `p[i]` and `p.offset(i)` use `OpPtrAccessChain`, as before, and need no
-  64-bit arithmetic.
+- `p[i]` and `p.offset(i)` compute the address of the element: the index
+  times the size of the element, added to the address. The 32-bit form
+  computes the product with `OpUMulExtended` on the low halves, and adds
+  the cross products of the halves to the high half. (The first version of
+  this design said that these use `OpPtrAccessChain`. They did not, in
+  either form.)
+- A conversion from an integer of 32 bits or less to a `GpuAddress` extends
+  the value with zeros, or with the sign bit for a signed integer.
 - Any other `long` or `ulong` value is an error that names `shaderInt64`: a
   variable, an arithmetic operation other than the ones above, a conversion,
-  and a 64-bit atomic operation.
+  and a 64-bit atomic operation. A constant expression is not an error,
+  because it makes no 64-bit value in the SPIR-V.
 - The SPIR-V module does not declare `Int64`, and the feature list of the
   entry points does not have `shaderInt64`.
 
@@ -2373,3 +2382,27 @@ makes a pointer with `OpBitcast`, and reads a `float` through
 **Tests.** The conformance script runs the cases that use `GpuPtr` a second
 time with `--without shaderInt64`. Each result passes `spirv-val` and has no
 `Int64` capability, or is an error that names `shaderInt64`.
+
+**State.** Implemented. `CompileOptions.without_int64` is the same option
+for the compiler library. The checker gives the errors
+(`compiler/check/narrow.c3`), and the writer computes each 64-bit integer
+of the IR as a `uint[<2>]` (`compiler/spirv/narrow.c3`). In that build a
+64-bit integer is always an address, because the checker allows no other
+one. `+` and `-` use `OpIAddCarry` and `OpISubBorrow`, and `==` and `!=`
+use `OpAll` and `OpAny` on the two halves. A struct in GPU memory with a
+`long` or `ulong` member keeps its C3 layout: the member is a `uint[<2>]`,
+and a read of the member is an error. A vector of 64-bit integers is an
+error, also in a struct, because SPIR-V has no vector of `uint[<2>]`.
+
+The matrix methods `column`, `row`, `set_column`, and `set_row` take a `usz`
+in C3. Their index is less than 4, so the IR keeps an index of 32 bits or
+less at 32 bits, in both builds.
+
+The conformance script compiles every accepted case a second time.
+`test/data/conformance/address_bodies.txt` has the address operations.
+All accepted cases pass: 396 compile without `Int64`, and 32 give the error.
+`spirv-val` checks only that the SPIR-V is valid: no test runs the 32-bit
+arithmetic on a GPU, as c3sl tests need no GPU. Of the 53 shaders of
+`gpu.c3l`, 36 compile without `Int64`. Most of the others convert an
+address to `ulong` to compare it with zero; `address == (GpuAddress)0` is
+the form that the 32-bit build accepts.

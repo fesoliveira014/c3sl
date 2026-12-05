@@ -8,13 +8,15 @@ const String VERSION = "0.1.0";
 faultdef SEARCH_DIR_NOT_FOUND, SOURCE_ERRORS;
 
 <* The inputs of a compilation. `profile` and `debug_lines` are used by compile_shaders; the command line
-   passes them to its own steps. *>
+   passes them to its own steps. `without_int64` asks for shaders that run without the device feature
+   shaderInt64 (language, section 17.6). *>
 struct CompileOptions {
     String[] inputs;
     String[] search_dirs;
     String[] features;
     LayoutProfile profile;
     bool debug_lines;
+    bool without_int64;
 }
 
 struct Compilation {
@@ -24,6 +26,7 @@ struct Compilation {
     List{SourceId} files;
     List{SyntaxTree} trees;
     String[] features;
+    bool without_int64;
     Checker checker;
     bool has_checker;
     ir::Module program;
@@ -67,6 +70,7 @@ fn void destroy_compilation(Compilation* compilation) {
    @return "Nothing, or one of the faults above." *>
 fn void? find_modules(Compilation* compilation, CompileOptions* options) {
     compilation.features = options.features;
+    compilation.without_int64 = options.without_int64;
     foreach (input : options.inputs) {
         SourceId? source = load_source(&compilation.sources, input);
         if (catch excuse = source) {
@@ -126,12 +130,13 @@ fn void? parse_modules(Compilation* compilation) {
    @return "Nothing; SOURCE_ERRORS when the checker reports an error." *>
 fn void? check_modules(Compilation* compilation) {
     check::init_checker(
-        checker:     &compilation.checker,
-        allocator:   compilation.allocator,
-        sources:     &compilation.sources,
-        diagnostics: &compilation.diagnostics,
-        trees:       compilation.trees.array_view(),
-        features:    compilation.features,
+        checker:       &compilation.checker,
+        allocator:     compilation.allocator,
+        sources:       &compilation.sources,
+        diagnostics:   &compilation.diagnostics,
+        trees:         compilation.trees.array_view(),
+        features:      compilation.features,
+        without_int64: compilation.without_int64,
     );
     compilation.has_checker = true;
     @pool() {
@@ -147,6 +152,7 @@ fn void? check_modules(Compilation* compilation) {
    @return "Nothing; SOURCE_ERRORS when the lowering reports an error." *>
 fn void? lower_modules(Compilation* compilation) {
     compilation.program = ir::lower_program(&compilation.checker, compilation.allocator);
+    compilation.program.narrow_addresses = compilation.without_int64;
     compilation.has_program = true;
     if (compilation.diagnostics.error_count > 0) return SOURCE_ERRORS~;
     ir::check_barriers(&compilation.program, &compilation.diagnostics);

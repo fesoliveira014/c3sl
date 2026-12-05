@@ -117,8 +117,8 @@ c3c test unit --test-filter <name>  # one test
 c3c test support                    # host side of the support library
 python3 scripts/check_shaders.py    # every test shader passes the C3 type checker; the bindings compile
                                     # (build c3slc first)
-python3 scripts/check_conformance.py  # c3slc and c3c agree on each case; spirv-val accepts the SPIR-V
-                                      # (build c3slc first; spirv-val must be on PATH)
+python3 scripts/check_conformance.py  # c3slc and c3c agree on each case; spirv-val accepts the SPIR-V,
+                                      # also without shaderInt64 (build c3slc first; spirv-val on PATH)
 ```
 
 `c3c` reads only files that end in `.c3` or `.c3i`. So
@@ -134,6 +134,7 @@ build/c3slc -o build -I lib/c3sl.c3l -I test/shaders test/shaders/doubler.c3sl
 build/c3slc -g -o build -I lib/c3sl.c3l -I test/shaders test/shaders/doubler.c3sl   # with source lines
 build/c3slc --check -I lib/c3sl.c3l -I test/shaders test/shaders/doubler.c3sl
 build/c3slc --check --profile std430 -I lib/c3sl.c3l -I test/shaders test/shaders/histogram.c3sl
+build/c3slc --check --without shaderInt64 -I lib/c3sl.c3l -I test/shaders test/shaders/doubler.c3sl
 build/c3slc --check -D FAST_WEIGHTS -I lib/c3sl.c3l -I test/shaders test/shaders/compile_time.c3sl
 build/c3slc --check -I lib/c3sl.c3l -I test/shaders test/shaders/shared_random.c3sl test/shaders/random.c3
 build/c3slc --dump-ir -I lib/c3sl.c3l -I test/shaders test/shaders/doubler.c3sl

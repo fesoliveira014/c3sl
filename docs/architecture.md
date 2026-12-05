@@ -378,8 +378,9 @@ Every module uses the `PhysicalStorageBuffer64` addressing model. The
 feature, so this costs nothing. A `GpuPtr` is a 64-bit integer, so most
 modules also declare the `Int64` capability. Vulkan 1.3 does not require
 `shaderInt64`, but `gpu.c3l` refuses a device without it
-(`gpu/internal/vk/device.c3`). A form for devices without `shaderInt64` is
-a deferred item with a design (language definition, section 17.6).
+(`gpu/internal/vk/device.c3`). A build with `--without shaderInt64` writes
+the form for devices without that feature (language definition, section
+17.6): an address is a `uint[<2>]`, and `OpBitcast` makes the pointer.
 
 ### Module variables and local pointers
 

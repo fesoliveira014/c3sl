@@ -431,6 +431,7 @@ fn uint Checker.add_local(
     if (name.len > 0 && self.find_local(name) != NO_SYMBOL) {
         self.error(span, "'%s' is already declared in this function", name);
     }
+    if (!is_const && !is_param) self.check_narrow_variable(type, span);
     self.locals.push({
         .name     = name,
         .type     = type,

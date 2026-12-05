@@ -16,6 +16,8 @@ Options:
   -D <name>        Define the feature flag <name> for '@feat' and '$feat', as 'c3c -D' does.
   -g               Put the source files and the source line of each statement in the SPIR-V.
   --profile <name> The layout validation profile: 'scalar' (the default) or 'std430'.
+  --without <name> Write shaders that run without the device feature <name>. Only 'shaderInt64' is
+                   supported.
   --check          Parse and check the input files and the files that they import. Write nothing.
   --list-modules   List the files that the input files import, directly or not.
   --dump-tokens    Write the tokens of each input file.
@@ -43,6 +45,7 @@ struct Arguments {
     String output_dir;
     c3slc::LayoutProfile profile;
     bool debug_lines;
+    bool without_int64;
 }
 
 faultdef INVALID_ARGUMENTS;
@@ -105,6 +108,14 @@ fn void? parse_arguments(String[] args, Arguments* arguments) {
                 arguments.features.push(args[++i]);
             case arg.starts_with("-D"):
                 arguments.features.push(arg[2..]);
+            case arg == "--without":
+                String name = i + 1 < args.len ? args[++i] : "";
+                if (name != "shaderInt64") {
+                    io::eprintfn("c3slc: '--without' must be followed by 'shaderInt64', the only feature that c3slc "
+                        "can leave out");
+                    return INVALID_ARGUMENTS~;
+                }
+                arguments.without_int64 = true;
             case arg == "--profile":
                 String name = i + 1 < args.len ? args[++i] : "";
                 switch (name) {
@@ -154,11 +165,12 @@ fn int run(Arguments* arguments) {
         }
     } else {
         CompileOptions options = {
-            .inputs      = arguments.inputs.array_view(),
-            .search_dirs = arguments.search_dirs.array_view(),
-            .features    = arguments.features.array_view(),
-            .profile     = arguments.profile,
-            .debug_lines = arguments.debug_lines,
+            .inputs        = arguments.inputs.array_view(),
+            .search_dirs   = arguments.search_dirs.array_view(),
+            .features      = arguments.features.array_view(),
+            .profile       = arguments.profile,
+            .debug_lines   = arguments.debug_lines,
+            .without_int64 = arguments.without_int64,
         };
         failure = @catch(c3slc::find_modules(&compilation, &options));
         if (!failure) {

@@ -204,6 +204,7 @@ fn TypeId Checker.check_expr(&self, Context context, ExprId id, TypeId expected 
             "'query.proceed()', or be the operand of '&' (language, section 8.6)");
         return POISON_TYPE;
     }
+    if (type != POISON_TYPE && self.without_int64 && !self.check_narrow(context, id, expr, type)) return POISON_TYPE;
     ExprFacts* facts = self.facts(context.file, id);
     facts.type = type;
     facts.target = type;

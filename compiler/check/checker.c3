@@ -98,6 +98,7 @@ struct Checker {
     uint facts_from;
     uint facts_to;
     String[] features;
+    bool without_int64;
 }
 
 <* Where `Checker.facts` reads the facts of one file: an instance of a generic function has its own facts
@@ -114,13 +115,15 @@ fn void init_checker(
     DiagnosticList* diagnostics,
     SyntaxTree[] trees,
     String[] features = {},
+    bool without_int64 = false,
 ) {
     *checker = {
-        .allocator   = allocator,
-        .sources     = sources,
-        .diagnostics = diagnostics,
-        .trees       = trees,
-        .features    = features,
+        .allocator     = allocator,
+        .sources       = sources,
+        .diagnostics   = diagnostics,
+        .trees         = trees,
+        .features      = features,
+        .without_int64 = without_int64,
         .facts_from  = NO_FACTS_REDIRECT,
     };
     init_type_table(&checker.types, allocator);
@@ -703,6 +706,7 @@ fn TypeId Checker.make_type(&self, uint index, TypeId generic, TypeId[] args = {
         .is_inline  = decl.kind == TYPEDEF && decl.flags.short_body,
         .is_gpu_ptr   = kind == STRUCT && gpu_ptr_named(symbol.name) && self.is_c3sl_symbol(index),
         .is_read_only = kind == STRUCT && symbol.name == "GpuConstPtr" && self.is_c3sl_symbol(index),
+        .is_gpu_address = kind == TYPEDEF && symbol.name == "GpuAddress" && self.is_c3sl_symbol(index),
     });
     if (kind == STRUCT) return type;
     if (kind == TYPEDEF && symbol.name == "RayQuery" && self.is_c3sl_symbol(index)) {

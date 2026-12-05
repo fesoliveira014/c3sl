@@ -71,7 +71,8 @@ struct DeclRef {
    an enum, a constdef, or a bitstruct. A struct made from a generic declaration has its arguments in
    `TypeTable.args`. `is_gpu_ptr` marks a `GpuPtr` and a `GpuConstPtr`, and `is_read_only` a `GpuConstPtr`.
    `is_atomic` marks `Atomic{Type}` of `std::atomic`: a struct with the one member `data`, of the type
-   `element`, that the table makes itself. *>
+   `element`, that the table makes itself. `is_gpu_address` marks the typedef `GpuAddress` of the support
+   library. *>
 struct TypeInfo {
     TypeKind kind;
     String name;
@@ -82,6 +83,7 @@ struct TypeInfo {
     bool is_gpu_ptr;
     bool is_read_only;
     bool is_atomic;
+    bool is_gpu_address;
     ResourceKind resource;
     LayoutState state;
     TypeId element;

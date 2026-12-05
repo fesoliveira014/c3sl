@@ -1,0 +1,14 @@
+# GPU addresses (language, section 17.6). Without shaderInt64, '+', '-', '==', '!=', and a conversion from a
+# 32-bit integer compile to the 32-bit form; the other operations give an error that names shaderInt64.
+GpuAddress a = root.input.address + 4; GpuPtr{float} p = { a }; f = p[u];
+GpuAddress a = root.input.address; a += 8; a -= 4; GpuPtr{float} p = { a }; f = p.load();
+GpuPtr{float} p = { root.input.address + (GpuAddress)u }; f = p.load();
+GpuPtr{float} p = { root.input.address - (GpuAddress)i }; f = p.load();
+GpuPtr{float} p = { root.input.address + 0x1_0000_0004 }; f = p[0];
+GpuAddress a = root.input.address; a++; a--; GpuPtr{char} p = { a }; c = p[0];
+if (root.input.address == (GpuAddress)0) return; if (root.input.address != root.output.address) f = root.input[u];
+GpuAddress a = root.output.address - root.input.address; u = a == (GpuAddress)0 ? 1 : 2;
+f = root.input.offset(u)[3] + root.input[u + 1] + root.input.offset(2).load();
+GpuPtr{float} p = { root.input.address + (GpuAddress)u * 4 }; f = p.load();
+GpuAddress a = root.input.address; bool b = a > root.output.address;
+GpuAddress a = root.input.address; u = (uint)a;

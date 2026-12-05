@@ -7,7 +7,11 @@ script puts the body in a compute entry point (TEMPLATE below), checks the
 shader with `c3slc --check` and with `c3c compile -C -D C3SL`, and compares
 the two results. When both accept the shader, the script also compiles it
 with c3slc, with the source lines (-g), and checks the SPIR-V with
-`spirv-val` for Vulkan 1.3 with the scalar block layout.
+`spirv-val` for Vulkan 1.3 with the scalar block layout. Then it compiles the
+shader again with `--without shaderInt64` (language, section 17.6): the
+SPIR-V must pass `spirv-val` and have no Int64 capability, or the first error
+must name shaderInt64. In that run the template declares the local `l`, a
+`long`, only when the body uses it.
 
 A case file line is one of:
   # comment
@@ -23,6 +27,7 @@ Without arguments it reads test/data/conformance/*.txt. Build c3slc first.
 import concurrent.futures
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -43,6 +48,10 @@ fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compu
     {body}
 }}
 """
+
+
+OP_CAPABILITY = 17
+CAPABILITY_INT64 = 11
 
 
 def c3slc_path():
@@ -95,7 +104,10 @@ def run_case(compiler, temp, index, case):
         problem = compile_and_validate(compiler, shader, folder)
         if problem:
             return False, f"{name}: {body}\n    SPIR-V: {problem}"
-        return True, "validated"
+        problem, outcome = compile_without_int64(compiler, decls, statements, folder)
+        if problem:
+            return False, f"{name}: {body}\n    without shaderInt64: {problem}"
+        return True, f"validated {outcome}"
     if not passed:
         ours_line = next((l for l in ours.stderr.splitlines() if "error" in l), ours.stderr.strip() or "accepted")
         theirs_output = theirs.stdout + theirs.stderr
@@ -127,6 +139,50 @@ def compile_and_validate(compiler, shader, folder):
     return None
 
 
+def has_int64(path):
+    """True when the SPIR-V file declares the Int64 capability."""
+    data = path.read_bytes()
+    words = [int.from_bytes(data[i:i + 4], "little") for i in range(0, len(data) - 3, 4)]
+    index = 5
+    while index < len(words):
+        count, opcode = words[index] >> 16, words[index] & 0xFFFF
+        if opcode == OP_CAPABILITY and words[index + 1] == CAPABILITY_INT64:
+            return True
+        index += max(count, 1)
+    return False
+
+
+def compile_without_int64(compiler, decls, statements, folder):
+    """Compile the case with --without shaderInt64. Return (problem, outcome): the outcome is "compiled" or
+    "refused"."""
+    template = TEMPLATE
+    if not re.search(r"\bl\b", decls + statements):
+        template = template.replace(" long l = 3;", "")
+    folder = folder / "without_int64"
+    output = folder / "spv"
+    output.mkdir(parents=True)
+    shader = folder / "case.c3sl"
+    shader.write_text(template.format(decls=decls, body=statements), encoding="utf-8")
+    result = subprocess.run(
+        [str(compiler), "--without", "shaderInt64", "-o", str(output), "-I", str(ROOT / "lib" / "c3sl.c3l"),
+         "-I", str(SHARED.parent), str(shader)],
+        capture_output=True, text=True, cwd=folder)
+    if result.returncode != 0:
+        first = next((l for l in result.stderr.splitlines() if "error" in l), result.stderr.strip())
+        if "shaderInt64" in first:
+            return None, "refused"
+        return f"c3slc failed: {first}", None
+    for file in sorted(output.glob("*.spv")):
+        check = subprocess.run(
+            ["spirv-val", "--target-env", "vulkan1.3", "--scalar-block-layout", str(file)],
+            capture_output=True, text=True)
+        if check.returncode != 0:
+            return (check.stdout + check.stderr).strip().splitlines()[0], None
+        if has_int64(file):
+            return "the SPIR-V declares the Int64 capability", None
+    return None, "compiled"
+
+
 def main(arguments):
     compiler = c3slc_path()
     if not shutil.which("spirv-val"):
@@ -143,15 +199,17 @@ def main(arguments):
         with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
             results = list(pool.map(lambda item: run_case(compiler, temp, *item), enumerate(cases)))
     failures = [text for passed, text in results if not passed]
-    validated = sum(1 for passed, text in results if passed and text == "validated")
+    validated = sum(1 for passed, text in results if passed and text.startswith("validated"))
+    compiled = sum(1 for passed, text in results if passed and text == "validated compiled")
     if verbose:
         for case, (passed, text) in zip(cases, results):
-            state = "validated" if text == "validated" else "agrees" if passed else "FAIL"
+            state = "validated" if text.startswith("validated") else "agrees" if passed else "FAIL"
             print(f"{state:9} {case[0]}: {case[1]}")
     for text in failures:
         print(f"FAIL {text}")
     print(f"check_conformance: {len(cases) - len(failures)} of {len(cases)} cases agree with c3c; "
-          f"the SPIR-V of {validated} accepted cases passes spirv-val")
+          f"the SPIR-V of {validated} accepted cases passes spirv-val; without shaderInt64, {compiled} of them "
+          f"compile without Int64 and {validated - compiled} give an error that names shaderInt64")
     return 1 if failures else 0
 
 

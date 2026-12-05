@@ -219,7 +219,9 @@ struct Function {
     SourceSpan span;
 }
 
-<* The IR of a compilation. It uses the type table of the checker. Destroy it with destroy_module. *>
+<* The IR of a compilation. It uses the type table of the checker. Destroy it with destroy_module.
+   `narrow_addresses` asks the writer for the 32-bit form of a build without shaderInt64 (language, section
+   17.6). *>
 struct Module {
     Allocator allocator;
     TypeTable* types;
@@ -227,6 +229,7 @@ struct Module {
     List{Global} globals;
     List{IoVar} mesh_parts;
     List{Function} functions;
+    bool narrow_addresses;
 }
 
 fn Module create_module(Allocator allocator, TypeTable* types) {

@@ -109,6 +109,7 @@ fn uint Checker.read_global(&self, uint symbol, Decl decl, SourceSpan span) {
         return 0;
     }
     if (!self.check_pointer_use(type, span, false)) return 0;
+    if (!self.check_narrow_variable(type, span)) return 0;
     uint constant = 0;
     if (decl.value != syntax::NO_EXPR) {
         if (workgroup) {

@@ -252,6 +252,8 @@ fn TypeId Checker.check_matrix_method(
             return POISON_TYPE;
         }
         if (!self.convert(context, index, ULONG_TYPE)) return POISON_TYPE;
+        // The index is below 4, so the IR keeps a 32-bit index at 32 bits, also without shaderInt64.
+        if (self.types.get(self.types.flat(index_type)).size <= 4) self.facts(context.file, index).target = UINT_TYPE;
         ConstValue* value = self.constant_of(context.file, index);
         if (value && (value.integer < 0 || value.integer >= info.length)) {
             self.error(self.expr_span(context.file, index), "'%s' has the columns and rows 0 to %d", info.name,
