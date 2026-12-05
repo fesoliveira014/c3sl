@@ -519,6 +519,11 @@ struct ReflectedBinding {
     uint descriptor_type;
 }
 
+struct ReflectedPointer {
+    uint offset;
+    uint alignment;
+}
+
 struct EntryReflection {
     uint stage;
     uint[3] local_size;
@@ -529,7 +534,10 @@ struct EntryReflection {
     bool needs_scalar_block_layout;
     ulong layout_hash;
     ReflectedBinding[] bindings;
+    ReflectedPointer[] push_pointers;
 }
+
+fn bool EntryReflection.push_is_aligned(&self, char[] push);
 ```
 
 - `stage` is the `VkShaderStageFlagBits` value of the stage.
@@ -558,6 +566,19 @@ struct EntryReflection {
   an image, and `ACCELERATION_STRUCTURE_KHR` (1000150000) for an
   acceleration structure. The values come from `vulkan_core.h` of the
   Vulkan SDK 1.4.357.
+- `push_pointers` has one element for each `GpuPtr` and `GpuConstPtr` in
+  the push block, also in a nested struct or an array, in the order of the
+  offset. `offset` is the byte offset of the pointer in the push block.
+  `alignment` is the C3 alignment of the type that it points to: the
+  alignment of the `Aligned` operand of a load or a store through it. The
+  address that the host writes at `offset` must be a multiple of
+  `alignment` (language, section 4.4). The binding leaves out the field
+  when the push block has no pointer.
+- `push_is_aligned(push)` takes the bytes of a filled push block, at least
+  `push_size` of them. It is true when each pointer of `push_pointers` holds
+  a multiple of its alignment. The zero address passes. A host should call
+  it before each draw or dispatch, at least in a debug build, because no
+  compiler can see the address.
 - `layout_hash` identifies the layout of the shared structs that the entry
   point uses in GPU memory: the structs that get a layout check (below). It
   is the 64-bit FNV-1a hash of a text with one block for each struct, in the
@@ -671,6 +692,9 @@ const c3sl::EntryReflection COMPUTE_REFLECTION = {
     .layout_hash               = 0x8c3f6a1d02b47e95,
     .bindings                  = {
         { .set = 0, .binding = 0, .count = 0, .descriptor_type = 2 },
+    },
+    .push_pointers             = {
+        { .offset = 0, .alignment = 8 },
     },
 };
 

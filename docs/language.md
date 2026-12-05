@@ -468,14 +468,29 @@ beside `store(value)`. The index operators do the indexed access.
 - **The zero address** is tested with `!ptr.address`.
 - A `GpuPtr` carries no length and no lifetime. The shader must test counts
   that the host gives it. The host must keep the memory alive.
-- The address must have the C3 alignment of the pointee type. `c3slc` writes
-  that alignment on every load and store. There is no separate
-  "reference alignment" setting as in GLSL. A host that puts several records
-  in one buffer must round the offset of each record up to the
-  `Type::alignment` of that record. A record without the padding of its
-  std430 form can be smaller, so records that were aligned back to back can
-  lose their alignment. A load from a misaligned address reads wrong values,
-  and neither compiler can report it.
+- **Alignment.** The address must be a multiple of the C3 alignment of the
+  pointee type, `Type::alignment`. There is no separate "reference
+  alignment" setting as in GLSL. `c3slc` gives each load and store through
+  the pointer the SPIR-V `Aligned` operand with that alignment, or a smaller
+  one for a member. The operand states that "this access has a known
+  alignment" (SPIR-V 1.6, revision 8, section 3.2.25). A misaligned address
+  breaks that statement, so the shader can read wrong values. Neither
+  compiler can report it, because the address exists only at run time.
+- **The host is responsible for the alignment.**
+  - A host that puts several records in one buffer must round the offset of
+    each record up to the `Type::alignment` of that record. A record without
+    the padding of its std430 form can be smaller, so records that were
+    aligned back to back can lose their alignment.
+  - For each pointer in the push block, the reflection data of the entry
+    point gives the offset of the pointer and the alignment that its address
+    needs: `EntryReflection.push_pointers` (architecture, section 8). A host
+    must use it, or `Type::alignment`, to place its data.
+    `reflection.push_is_aligned(push)` checks the bytes of a filled push
+    block. A host should run that check before each draw or dispatch, at
+    least in a debug build.
+  - A pointer that is stored in GPU memory, such as a member of a root
+    record, is not in the reflection data. For it, the host uses
+    `Type::alignment` of the pointee type.
 - **In GPU memory** a `GpuPtr` is one unsigned 64-bit integer. The push
   constant block therefore stays flat.
 - A record with a plain `GpuAddress` member still works. A shader makes a

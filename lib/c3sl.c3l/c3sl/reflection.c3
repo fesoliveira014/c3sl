@@ -39,6 +39,15 @@ struct ReflectedBinding {
     uint descriptor_type;
 }
 
+<* One pointer in the push block of an entry point: a `GpuPtr` or `GpuConstPtr` at `offset` bytes from the
+   start of the block. The shader loads and stores through it with `alignment`, the C3 alignment of the type that
+   it points to. So the address that the host writes there must be a multiple of `alignment` (language,
+   section 4.4). *>
+struct ReflectedPointer {
+    uint offset;
+    uint alignment;
+}
+
 <* The reflection data of one entry point. c3slc writes it in the generated binding as `<ENTRY>_REFLECTION`,
    and `c3slc::compile_shaders` returns it (architecture, section 8). This file is host code: c3slc does not
    read it.
@@ -46,7 +55,8 @@ struct ReflectedBinding {
    `push_size` is 0 when the entry point has no push block. `subgroup_operations` holds
    VkSubgroupFeatureFlagBits. `features` holds the optional device features that the SPIR-V needs, apart from
    `scalarBlockLayout`, which is `needs_scalar_block_layout`. `layout_hash` identifies the layout of the shared structs that the entry point
-   uses in GPU memory. `bindings` is in the order of the set and then the binding. *>
+   uses in GPU memory. `bindings` is in the order of the set and then the binding.
+   `push_pointers` has one element for each pointer in the push block, in the order of the offset. *>
 struct EntryReflection {
     uint stage;
     uint[3] local_size;
@@ -57,4 +67,17 @@ struct EntryReflection {
     bool needs_scalar_block_layout;
     ulong layout_hash;
     ReflectedBinding[] bindings;
+    ReflectedPointer[] push_pointers;
+}
+
+<* True when each pointer of `push`, the bytes of a push block of this entry point, holds a multiple of its
+   alignment. The zero address passes. A host can call it before a draw or a dispatch, because the shader can read
+   wrong values through a misaligned address, and no compiler can see the address.
+   @require push.len >= self.push_size : "push holds the whole push block" *>
+fn bool EntryReflection.push_is_aligned(&self, char[] push) {
+    foreach (pointer : self.push_pointers) {
+        char[8] bytes = push[pointer.offset:8];
+        if (pointer.alignment > 1 && bitcast(bytes, ulong) % pointer.alignment != 0) return false;
+    }
+    return true;
 }

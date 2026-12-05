@@ -281,7 +281,7 @@ fn void Checker.check_entry_point(&self, uint function) {
                 self.error(param.span, "the push block must be a struct, not '%s'", self.types.name(param.type));
                 continue;
             }
-            self.check_gpu_type(param.type, param.span);
+            if (self.check_gpu_type(param.type, param.span)) self.complete_pointees(param.type);
             continue;
         }
         param.role = INTERFACE;

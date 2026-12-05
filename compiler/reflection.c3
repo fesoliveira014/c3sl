@@ -23,10 +23,11 @@ const uint VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE = 2;
 const uint VK_DESCRIPTOR_TYPE_STORAGE_IMAGE = 3;
 const uint VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR = 1000150000;
 
-<* The reflection data of the entry point `entry` (architecture, section 8). `bindings` is in `allocator`.
+<* The reflection data of the entry point `entry` (architecture, section 8). `bindings` and `push_pointers` are in
+   `allocator`.
    @param [&in] compilation : "A compilation after lower_modules."
    @param entry : "The index of an entry point in `compilation.program.functions`."
-   @param allocator : "Allocator for the bindings." *>
+   @param allocator : "Allocator for the bindings and the push pointers." *>
 fn c3sl::EntryReflection entry_reflection(Compilation* compilation, uint entry, Allocator allocator) {
     ir::Module* program = &compilation.program;
     ir::Function* function = program.functions.get_ref(entry);
@@ -42,8 +43,16 @@ fn c3sl::EntryReflection entry_reflection(Compilation* compilation, uint entry, 
         default:
             break;
     }
+    List{c3sl::ReflectedPointer} pointers;
+    pointers.tinit();
     foreach (&param : function.params) {
-        if (param.role == PUSH) reflection.push_size = push_block_end(program.types, param.type, 0);
+        if (param.role != PUSH) continue;
+        reflection.push_size = push_block_end(program.types, param.type, 0);
+        add_push_pointers(&pointers, program.types, param.type, 0);
+    }
+    if (pointers.len() > 0) {
+        reflection.push_pointers = alloc::alloc_array(allocator, c3sl::ReflectedPointer, pointers.len());
+        reflection.push_pointers[..] = pointers.array_view()[..];
     }
     List{c3sl::ReflectedBinding} bindings;
     bindings.tinit();
@@ -73,6 +82,31 @@ fn c3sl::EntryReflection entry_reflection(Compilation* compilation, uint entry, 
     };
     reflection.layout_hash = writer.layout_hash();
     return reflection;
+}
+
+<* Append to `pointers` each `GpuPtr` and `GpuConstPtr` in a push parameter of type `type` at `offset`, in the
+   order of the offset, with the C3 alignment of the type that it points to. A load or a store through the pointer
+   uses that alignment, so the address must be a multiple of it. *>
+fn void add_push_pointers(List{c3sl::ReflectedPointer}* pointers, TypeTable* types, TypeId type, uint offset) {
+    TypeId flat = types.flat(type);
+    TypeInfo* info = types.get(flat);
+    if (info.is_gpu_ptr) {
+        pointers.push({ .offset = offset, .alignment = types.get(types.args_of(flat)[0]).alignment });
+        return;
+    }
+    switch (info.kind) {
+        case STRUCT:
+            foreach (member : types.members_of(flat)) {
+                add_push_pointers(pointers, types, member.type, offset + member.offset);
+            }
+        case ARRAY:
+            uint stride = types.get(info.element).size;
+            for (uint i = 0; i < info.length; i++) {
+                add_push_pointers(pointers, types, info.element, offset + i * stride);
+            }
+        default:
+            break;
+    }
 }
 
 <* The end of the push block of a push parameter of type `type` at `offset`: the end of its last leaf member.

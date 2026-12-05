@@ -2329,6 +2329,25 @@ fn bool Checker.check_gpu_type(&self, TypeId type, SourceSpan span) {
     return false;
 }
 
+<* Compute the layout of the type that each `GpuPtr` in `type` points to, so that the reflection of a push block
+   has the alignment of each pointer, also of a pointer that the shader does not load through. *>
+fn void Checker.complete_pointees(&self, TypeId type) {
+    TypeId flat = self.types.flat(type);
+    TypeInfo info = *self.types.get(flat);
+    if (info.is_gpu_ptr) {
+        self.complete(self.types.args_of(flat)[0]);
+        return;
+    }
+    switch (info.kind) {
+        case STRUCT:
+            foreach (member : self.types.members_of(flat)) self.complete_pointees(member.type);
+        case ARRAY:
+            self.complete_pointees(info.element);
+        default:
+            break;
+    }
+}
+
 <* Why a type cannot be in GPU memory, or an empty string. The result is temporary. *>
 fn String Checker.gpu_type_problem(&self, TypeId type) {
     TypeInfo info = *self.types.get(type);

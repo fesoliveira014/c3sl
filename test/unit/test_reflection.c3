@@ -135,6 +135,45 @@ fn float[<4>] fragment(HeaderPush push @Push) @Fragment {
     assert(nested.push_size == 28, "%d", nested.push_size);
 }
 
+fn void test_push_pointers_have_the_alignment_of_their_type() @test {
+    c3sl::EntryReflection none = reflect_shader(`
+struct CountPush {
+    uint count;
+}
+fn void compute(CountPush push @Push) @Compute @LocalSize(1, 1, 1) {}`);
+    assert(none.push_pointers.len == 0, "%d", none.push_pointers.len);
+    c3sl::EntryReflection header = reflect_shader(`
+struct HeaderPush {
+    GpuPtr{DoublerRoot} vertex_root;
+    GpuPtr{DoublerRoot} fragment_root;
+    uint                pulse;
+}
+fn float[<4>] fragment(HeaderPush push @Push) @Fragment {
+    return { (float)push.pulse, 0.0f, 0.0f, 1.0f };
+}`);
+    assert(header.push_pointers.len == 2, "%d", header.push_pointers.len);
+    assert(header.push_pointers[0].offset == 0 && header.push_pointers[0].alignment == 8);
+    assert(header.push_pointers[1].offset == 8 && header.push_pointers[1].alignment == 8);
+    c3sl::EntryReflection mixed = reflect_shader(`
+struct Inner {
+    uint                tag;
+    GpuConstPtr{float}  values;
+}
+struct MixedPush {
+    GpuPtr{float}[2] lists;
+    Inner            inner;
+}
+fn void compute(MixedPush push @Push) @Compute @LocalSize(1, 1, 1) {
+    push.lists[1].store(push.inner.values.load());
+}`);
+    assert(mixed.push_pointers.len == 3, "%d", mixed.push_pointers.len);
+    uint[3] offsets = { 0, 8, 24 };
+    foreach (index, pointer : mixed.push_pointers) {
+        assert(pointer.offset == offsets[index], "%d: %d", index, pointer.offset);
+        assert(pointer.alignment == float::alignment, "%d: %d", index, pointer.alignment);
+    }
+}
+
 fn void test_binding_lists_the_device_features_by_name() @test {
     Compilation compilation = check_text(string::tformat("%s%s", CHECK_PREFIX, `
 fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {
@@ -163,6 +202,7 @@ fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compu
     assert(text.contains("    .stage                     = 0x20,\n"), "%s", text);
     assert(text.contains("    .local_size                = { 64, 1, 1 },\n"), "%s", text);
     assert(text.contains("    .push_size                 = 8,\n"), "%s", text);
+    assert(text.contains("    .push_pointers             = {\n        { .offset = 0, .alignment = 8 },\n"), "%s", text);
     assert(!text.contains(".bindings"), "%s", text);
 }
 

@@ -43,3 +43,20 @@ fn void test_step_and_smoothstep_on_host() @test {
     assert(c3sl::smoothstep(0.0f, 1.0f, 0.5f) == 0.5f);
     assert(c3sl::smoothstep(0.0f, 1.0f, 2.0f) == 1.0f);
 }
+
+fn void test_push_is_aligned_checks_each_pushed_pointer() @test {
+    EntryReflection reflection = {
+        .push_size     = 20,
+        .push_pointers = { { .offset = 0, .alignment = 16 }, { .offset = 8, .alignment = 4 } },
+    };
+    ulong[3] push = { 0x1000, 0x2004, 0 };
+    char[] bytes = ((char*)&push)[:20];
+    assert(reflection.push_is_aligned(bytes));
+    push[0] = 0x1008;
+    assert(!reflection.push_is_aligned(bytes));
+    push[0] = 0;
+    push[1] = 0x2002;
+    assert(!reflection.push_is_aligned(bytes));
+    push[1] = 0;
+    assert(reflection.push_is_aligned(bytes));
+}

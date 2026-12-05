@@ -129,6 +129,13 @@ fn void append_reflection(DString* text, String name, c3sl::EntryReflection* ref
         }
         text.append("    },\n");
     }
+    if (reflection.push_pointers.len > 0) {
+        text.append("    .push_pointers             = {\n");
+        foreach (pointer : reflection.push_pointers) {
+            text.appendf("        { .offset = %d, .alignment = %d },\n", pointer.offset, pointer.alignment);
+        }
+        text.append("    },\n");
+    }
     text.append("};\n");
 }
 
