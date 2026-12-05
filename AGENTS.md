@@ -33,7 +33,10 @@ binding has the reflection data, the compiler is also a library
 (`lib/c3slc.c3l`), and a `gpu.c3l` sample reloads a shader without a
 restart. The migration is merged into `gpu.c3l` (pull request 673, on
 2026-12-05), which pins c3sl as the submodule `lib/c3sl` (architecture,
-section 10.1). Phase 6 stays deferred.
+section 10.1). The six designed items of language section 17 are
+implemented: `GpuConstPtr`, the `float` and texel atomics, `Atomic{Type}`,
+the barrier warning, the subgroup barrier and rotate, and
+`--without shaderInt64`. Phase 6 stays deferred.
 These documents are the source of truth:
 
 - [docs/architecture.md](docs/architecture.md): the parts of the system, the

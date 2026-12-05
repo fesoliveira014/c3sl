@@ -1133,5 +1133,5 @@ Notes on decisions 11 and 12:
   `shaderZeroInitializeWorkgroupMemory` in the required device profile of
   `gpu.c3l` at its migration (section 10).
 
-No decision is open. The deferred items are in section 17 of the language
-definition.
+No decision is open. The deferred items of section 17 of the language
+definition are implemented.

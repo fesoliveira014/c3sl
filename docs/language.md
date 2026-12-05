@@ -2033,7 +2033,8 @@ The first draft had four open questions. This is their state on 2026-12-02:
 
 Six items were deferred. Each one got a design on 2026-12-04 (step 2 of the
 plan to parity, architecture section 10.1). The designs are in sections 17.1
-to 17.6, and each section ends with its state in `c3slc`.
+to 17.6, and each section ends with its state in `c3slc`. All six are
+implemented on 2026-12-05.
 
 These checks were made for the designs:
 
