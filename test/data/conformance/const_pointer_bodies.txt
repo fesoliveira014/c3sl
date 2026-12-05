@@ -1,0 +1,15 @@
+# Read-only pointers (language, section 17.1). The template declares root (DoublerRoot), u (uint), f (float),
+# and the other locals of check_conformance.py.
+GpuConstPtr{float} p = root.input.to_const(); f = p[u] + p.load() + p.offset(1)[0];
+GpuConstPtr{float} p = { root.input.address }; root.output[u] = p[u];
+struct Item { float a; uint b; } @@ GpuConstPtr{Item} p = { root.input.address }; Item item = p[u]; f = item.a + p[0].a + (float)p[1].b;
+struct Item { float[<3>] a; GpuPtr{float} out; } @@ GpuConstPtr{Item} p = { root.input.address }; p[0].out[u] = p[0].a.x;
+struct Holder { GpuConstPtr{float} values; } @@ GpuPtr{Holder} h = { root.input.address }; f = h[0].values[u];
+GpuConstPtr{float} p = root.input.to_const(); p[0] = f;
+GpuConstPtr{float} p = root.input.to_const(); p[0] += f;
+struct Item { float a; } @@ GpuConstPtr{Item} p = { root.input.address }; p[0].a = 1.0f;
+GpuConstPtr{float} p = root.input.to_const(); float* q = &p[0];
+GpuConstPtr{float} p = root.input.to_const(); p.store(f);
+GpuConstPtr{uint} p = { root.input.address }; atomic::fetch_add(&p[0], 1u);
+GpuConstPtr{float} p = root.input.to_const(); GpuPtr{float} q = p;
+GpuConstPtr{float} p = root.input.to_const(); GpuConstPtr{float} q = p.to_const();

@@ -1,0 +1,18 @@
+module shader_test::materials;
+import c3sl;
+
+struct Material {
+    float[<4>] color;
+    float roughness;
+    uint flags;
+}
+
+struct ShadeRoot {
+    GpuConstPtr{Material} materials;
+    GpuPtr{float[<4>]} output;
+    uint count;
+}
+
+struct ShadePush {
+    GpuPtr{ShadeRoot} root;
+}

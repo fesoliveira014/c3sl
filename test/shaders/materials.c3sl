@@ -1,0 +1,10 @@
+module shader_test::shade;
+import c3sl, shader_test::materials;
+
+fn void compute(ShadePush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {
+    ShadeRoot root = push.root.load();
+    if (id.x >= root.count) return;
+    Material material = root.materials[id.x];
+    float roughness = root.materials.offset(id.x).load().roughness;
+    root.output[id.x] = material.color * (1.0f - roughness);
+}

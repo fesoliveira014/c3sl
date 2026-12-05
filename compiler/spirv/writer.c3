@@ -68,6 +68,7 @@ struct Writer {
     List{uint} code;
     List{uint} plain_types;
     List{uint} explicit_types;
+    List{uint} read_only_types;
     List{PointerType} pointers;
     List{ConstantEntry} constants;
     List{FunctionType} function_types;
@@ -144,6 +145,7 @@ fn void Writer.init_lists(&self) {
     self.code.tinit();
     self.plain_types.tinit();
     self.explicit_types.tinit();
+    self.read_only_types.tinit();
     self.pointers.tinit();
     self.constants.tinit();
     self.function_types.tinit();
@@ -324,6 +326,31 @@ fn TypeId Writer.flat(&self, TypeId type) {
                 return type;
         }
     }
+}
+
+<* The SPIR-V type of a struct that a `GpuConstPtr` reads: a copy of the struct type with the C3 layout, with
+   `NonWritable` on each member, as glslang writes a `readonly` buffer reference (language, section 17.1).
+   Another type has no decoration, so it is the type with the C3 layout. *>
+fn uint Writer.read_only_type(&self, TypeId type) {
+    type = self.flat(type);
+    if (self.types.kind(type) != STRUCT) return self.type_id(type, true);
+    while (self.read_only_types.len() <= (sz)type) self.read_only_types.push(0);
+    if (self.read_only_types[(sz)type] != 0) return self.read_only_types[(sz)type];
+    MemberInfo[] members = self.types.members_of(type);
+    List{uint} operands;
+    operands.tinit();
+    uint id = self.new_id();
+    operands.push(id);
+    foreach (member : members) operands.push(self.type_id(member.type, true));
+    emit(&self.globals, OP_TYPE_STRUCT, operands.array_view());
+    self.name(id, string::tformat("%s_read_only", self.types.name(type)));
+    foreach (index, member : members) {
+        emit(&self.decorations, OP_MEMBER_DECORATE, { id, (uint)index, DECORATION_OFFSET, member.offset });
+        emit(&self.decorations, OP_MEMBER_DECORATE, { id, (uint)index, DECORATION_NON_WRITABLE });
+        self.decorate_matrix(id, (uint)index, member.type);
+    }
+    self.read_only_types.set((sz)type, id);
+    return id;
 }
 
 fn bool Writer.is_composite(&self, TypeId type) {
@@ -887,7 +914,7 @@ fn void Writer.write_inst(&self, ValueId id) {
             }
         case GPU_LOAD:
             self.note_storage(inst.type, false);
-            uint layout = self.type_id(inst.type, true);
+            uint layout = inst.c == 1 ? self.read_only_type(inst.type) : self.type_id(inst.type, true);
             uint pointer_type = self.pointer_id(STORAGE_CLASS_PHYSICAL_STORAGE_BUFFER, layout);
             uint pointer = self.op(OP_CONVERT_U_TO_PTR, pointer_type, { self.value((ValueId)inst.a) });
             result = self.op(OP_LOAD, layout, { pointer, MEMORY_ACCESS_ALIGNED, inst.b });

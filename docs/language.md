@@ -466,6 +466,9 @@ beside `store(value)`. The index operators do the indexed access.
   constant block therefore stays flat, as the `gpu.c3l` validator needs.
 - A record with a plain `GpuAddress` member still works. A shader makes a
   pointer from it: `GpuPtr{Material} materials = { root.materials_gpu };`.
+- **`GpuConstPtr{Type}`** has the same layout and the read operations only:
+  `load`, `p[i]`, and `offset`. `ptr.to_const()` gives one from a `GpuPtr`.
+  Section 17.1 has the rules.
 
 ### 4.5 Local pointers and slices
 
@@ -2021,7 +2024,7 @@ The first draft had four open questions. This is their state on 2026-12-02:
 | Question | State |
 |---|---|
 | `bool` in GPU memory | Decided: not allowed (section 4.1). |
-| Read-only pointers (`ConstPtr{Type}`) | Decided: deferred. A read-only pointer changes no behavior in Vulkan. The design is in section 17.1. |
+| Read-only pointers (`ConstPtr{Type}`) | Implemented as `GpuConstPtr{Type}` (section 17.1). A read-only pointer changes no behavior in Vulkan. |
 | Mutable module variables | Decided: they are in the language, with the syntax of sections 16.1 and 16.2. |
 | Atomics, barriers, and workgroup-shared memory | Decided: the design in section 16. |
 
@@ -2078,9 +2081,17 @@ fn GpuConstPtr{Pointee} GpuPtr.to_const(self) @feat(C3SL);
   block. It also accepts a store through such a member, so the decoration
   only informs the driver, and the C3 checks above give the guarantee.
 
-Decision 10 of the architecture stays as it is: the behavior in Vulkan does
-not change. The name `GpuConstPtr` replaces `ConstPtr{Type}` so that it
-matches `GpuPtr`.
+The behavior in Vulkan does not change. The name `GpuConstPtr` replaces
+`ConstPtr{Type}` so that it matches `GpuPtr`.
+
+**State.** Implemented. `c3slc` reports the three errors in its own words:
+"'GpuConstPtr{Item}' is read-only: it has no '[]=' operator" for a write,
+and "'GpuConstPtr{Item}' has no '&[]' operator" for `&p[0]`, which includes
+the target of an atomic operation. `test/shaders/materials.c3sl` reads a
+struct through a `GpuConstPtr` member of a shared struct, `spirv-val`
+accepts the SPIR-V, and the layout checks of the binding compile with
+`c3c`. The conformance cases are in
+`test/data/conformance/const_pointer_bodies.txt`.
 
 ### 17.2 Atomic operations on `float` values and on texels
 

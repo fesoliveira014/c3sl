@@ -196,6 +196,15 @@ fn void test_pointer_errors() @test {
         "in the order of the parameters", "p: &x");
 }
 
+fn void test_read_only_pointer_errors() @test {
+    const String ENTRY = "fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId)"
+        " @Compute @LocalSize(64, 1, 1) {\n    GpuConstPtr{float} p = push.root.load().input.to_const();\n";
+    expect_check_error(ENTRY +++ "    p[id.x] = 1.0f;\n}", "'GpuConstPtr{float}' is read-only", "p[id.x] =");
+    expect_check_error(ENTRY +++ "    p[0] *= 2.0f;\n}", "has no '[]=' operator", "p[0] *=");
+    expect_check_error(ENTRY +++ "    float* q = &p[0];\n}", "has no '&[]' operator", "p[0];");
+    expect_check_error(ENTRY +++ "    p.store(1.0f);\n}", "has no method 'store'", "store");
+}
+
 fn void test_graphics_entry_errors() @test {
     expect_check_error(
         "fn float[<4>] vertex(uint index @FrontFacing) @Vertex { return {}; }",

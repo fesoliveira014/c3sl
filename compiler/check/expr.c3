@@ -21,6 +21,7 @@ enum Operation {
     GPU_LOAD,
     GPU_STORE,
     GPU_OFFSET,
+    GPU_TO_CONST,
     ATOMIC,
     BARRIER,
     DISCARD,
@@ -787,6 +788,13 @@ fn TypeId Checker.check_unary(&self, Context context, ExprId id, Expr expr, Type
                 return POISON_TYPE;
             }
             if (!self.is_addressable(context.file, expr.a)) {
+                TypeId read_only = self.read_only_pointer(context.file, expr.a);
+                if (read_only != POISON_TYPE) {
+                    self.error(
+                        self.expr_span(context.file, expr.a), "'%s' has no '&[]' operator, so its elements have no "
+                        "address", self.types.name(read_only));
+                    return POISON_TYPE;
+                }
                 self.error(
                     self.expr_span(context.file, expr.a),
                     "'&' needs a variable, an element, a member, or one component that can be changed");
@@ -839,10 +847,29 @@ fn TypeId Checker.check_increment(&self, Context context, ExprId operand, Source
     return type;
 }
 
+<* The `GpuConstPtr` type when `id` is an element of one, or a part of such an element; otherwise POISON_TYPE. *>
+fn TypeId Checker.read_only_pointer(&self, uint file, ExprId id) {
+    SyntaxTree* tree = self.tree(file);
+    while (true) {
+        Expr* part = tree.expr(id);
+        if (part.kind != MEMBER && part.kind != INDEX && part.kind != PAREN) return POISON_TYPE;
+        if (part.kind == INDEX && self.facts(file, id).ref == GPU_ELEMENT) {
+            TypeId pointer = self.types.flat(self.facts(file, part.a).type);
+            return self.types.get(pointer).is_read_only ? pointer : POISON_TYPE;
+        }
+        id = part.a;
+    }
+}
+
 fn bool Checker.require_assignable(&self, Context context, ExprId id) {
     ExprFacts* facts = self.facts(context.file, id);
     if (facts.assignable) return true;
     SourceSpan span = self.expr_span(context.file, id);
+    TypeId read_only = self.read_only_pointer(context.file, id);
+    if (read_only != POISON_TYPE) {
+        self.error(span, "'%s' is read-only: it has no '[]=' operator", self.types.name(read_only));
+        return false;
+    }
     ExprId root = id;
     SyntaxTree* tree = self.tree(context.file);
     while (true) {
@@ -1557,7 +1584,7 @@ fn TypeId Checker.check_index(&self, Context context, ExprId id, Expr expr) {
         if (!self.check_gpu_type(pointee, span)) return POISON_TYPE;
         facts = self.facts(context.file, id);
         facts.ref = GPU_ELEMENT;
-        facts.assignable = true;
+        facts.assignable = !info.is_read_only;
         return pointee;
     }
     if (info.kind != ARRAY && info.kind != VECTOR) {
@@ -2123,6 +2150,7 @@ fn TypeId Checker.check_method_call(&self, Context context, ExprId id, Expr expr
         case "load": operation = GPU_LOAD;
         case "store": operation = GPU_STORE;
         case "offset": operation = GPU_OFFSET;
+        case "to_const": operation = GPU_TO_CONST;
         default:
             self.error(span, "use the index operator instead of '%s': 'ptr[i]', 'ptr[i] = value', or '&ptr[i]'", name);
             return POISON_TYPE;

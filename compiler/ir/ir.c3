@@ -16,7 +16,7 @@ const ItemId NO_ITEM = (ItemId)0;
    PARAM: a = parameter index. INPUT: a = parameter index of an entry point (the push block or a built-in).
    LOAD: a = slot; args = path. STORE: a = slot, b = value; args = path; the type is void.
    GLOBAL_LOAD and GLOBAL_STORE: the same, with a = module variable.
-   GPU_LOAD: a = address, b = alignment. GPU_STORE: a = address, b = value, c = alignment.
+   GPU_LOAD: a = address, b = alignment, c = 1 for a read through a `GpuConstPtr`. GPU_STORE: a = address, b = value, c = alignment.
    GPU_ATOMIC: a = address, b = AtomicKind; args = the values (for COMPARE_EXCHANGE: the compare value, then
    the new value). GLOBAL_ATOMIC: a = module variable, b = AtomicKind, c = path length; args = path, then the
    values. The type is the result, or void for STORE.

@@ -13,6 +13,16 @@ fn GpuPtr   GpuPtr.offset(self, uint index) @feat(C3SL);
 fn Pointee  GpuPtr.get(self, uint index) @operator([]) @feat(C3SL);
 fn void     GpuPtr.set(self, uint index, Pointee value) @operator([]=) @feat(C3SL);
 fn Pointee* GpuPtr.ref(self, uint index) @operator(&[]) @feat(C3SL);
+fn GpuConstPtr{Pointee} GpuPtr.to_const(self) @feat(C3SL);
+
+<* A pointer to GPU memory that a shader can only read. It has the layout of `GpuPtr`. *>
+struct GpuConstPtr <Pointee> {
+    GpuAddress address;
+}
+
+fn Pointee     GpuConstPtr.load(self) @feat(C3SL);
+fn GpuConstPtr GpuConstPtr.offset(self, uint index) @feat(C3SL);
+fn Pointee     GpuConstPtr.get(self, uint index) @operator([]) @feat(C3SL);
 
 alias Vec2f = float[<2>];
 alias Vec3f = float[<3>];

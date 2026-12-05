@@ -69,7 +69,7 @@ struct DeclRef {
 
 <* One type. `element` is the element of a vector, an array, or a pointer, and the backing type of a typedef,
    an enum, a constdef, or a bitstruct. A struct made from a generic declaration has its arguments in
-   `TypeTable.args`. *>
+   `TypeTable.args`. `is_gpu_ptr` marks a `GpuPtr` and a `GpuConstPtr`, and `is_read_only` a `GpuConstPtr`. *>
 struct TypeInfo {
     TypeKind kind;
     String name;
@@ -78,6 +78,7 @@ struct TypeInfo {
     bool is_signed;
     bool is_inline;
     bool is_gpu_ptr;
+    bool is_read_only;
     ResourceKind resource;
     LayoutState state;
     TypeId element;

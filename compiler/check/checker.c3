@@ -699,7 +699,8 @@ fn TypeId Checker.make_type(&self, uint index, TypeId generic, TypeId[] args = {
         .args_start = args_start,
         .args_count = (uint)args.len,
         .is_inline  = decl.kind == TYPEDEF && decl.flags.short_body,
-        .is_gpu_ptr = kind == STRUCT && symbol.name == "GpuPtr" && self.is_c3sl_symbol(index),
+        .is_gpu_ptr   = kind == STRUCT && gpu_ptr_named(symbol.name) && self.is_c3sl_symbol(index),
+        .is_read_only = kind == STRUCT && symbol.name == "GpuConstPtr" && self.is_c3sl_symbol(index),
     });
     if (kind == STRUCT) return type;
     if (kind == TYPEDEF && symbol.name == "RayQuery" && self.is_c3sl_symbol(index)) {
@@ -992,3 +993,5 @@ fn Tag* Checker.find_tag(&self, AttributeSet set, String key) {
 }
 
 fn ConstValue Checker.list_element(&self, ConstValue list, uint index) => self.constants[(sz)(list.list_start + index)];
+
+fn bool gpu_ptr_named(String name) => name == "GpuPtr" || name == "GpuConstPtr";

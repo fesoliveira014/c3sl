@@ -14,7 +14,8 @@ enum PlaceKind {
 
 <* Something that an expression can read and, when it is assignable, write. SLOT: a part of a slot,
    selected by `path` (index values). GLOBAL: the same for the module variable `slot`. GPU: GPU memory at
-   `address` + `offset`, aligned to `align`. VALUE: the value `value`. `type` is the type of the selected part.
+   `address` + `offset`, aligned to `align`; `read_only` when a `GpuConstPtr` gives the address. VALUE: the
+   value `value`. `type` is the type of the selected part.
    `swizzle` selects components of a vector part, as in `ExprFacts.index` of a SWIZZLE, or is 0. When `bits`
    is not 0, the place is a field of the bitstruct `type`, of the type `field`: `bits` has the low bit in bits
    0 to 7, the high bit in bits 8 to 15, and BIT_FIELD_PLACE. *>
@@ -27,6 +28,7 @@ struct Place {
     ValueId address;
     ulong offset;
     uint align;
+    bool read_only;
     ValueId value;
     uint swizzle;
     uint bits;
@@ -718,6 +720,9 @@ fn ValueId Lowerer.lower_call(&self, ExprId id, Expr expr, ExprFacts facts) {
             TypeId pointee = self.types.args_of(self.facts(callee.a).type)[0];
             ValueId address = self.element_address(pointer, index, self.types.get(pointee).size);
             return self.emit({ .op = CONVERT, .type = facts.type, .a = (uint)address });
+        case GPU_TO_CONST:
+            Expr callee = *tree.expr(expr.a);
+            return self.emit({ .op = CONVERT, .type = facts.type, .a = (uint)self.lower_expr(callee.a) });
         case ATOMIC:
             return self.lower_atomic(args, AtomicKind::from_ordinal(facts.index), facts.type);
         case BARRIER:
@@ -1017,6 +1022,9 @@ fn Place Lowerer.bind_pointer(&self, PointerForm form, String name) {
 
 // --- Places ---
 
+<* True when the expression `id` is a `GpuConstPtr`. *>
+fn bool Lowerer.is_read_only(&self, ExprId id) => self.types.get(self.types.flat(self.facts(id).type)).is_read_only;
+
 <* The address of element `index` of an array at `pointer`, as a 64-bit value. *>
 fn ValueId Lowerer.element_address(&self, ValueId pointer, ValueId index, uint stride) {
     ValueId wide = self.emit({ .op = CONVERT, .type = check::ULONG_TYPE, .a = (uint)index });
@@ -1090,10 +1098,11 @@ fn Place Lowerer.place(&self, ExprId id) {
                 ValueId index = self.lower_expr(expr.b);
                 uint stride = self.types.get(facts.type).size;
                 return {
-                    .kind    = GPU,
-                    .type    = facts.type,
-                    .address = self.element_address(pointer, index, stride),
-                    .align   = self.types.get(facts.type).alignment,
+                    .kind      = GPU,
+                    .type      = facts.type,
+                    .address   = self.element_address(pointer, index, stride),
+                    .align     = self.types.get(facts.type).alignment,
+                    .read_only = self.is_read_only(expr.a),
                 };
             }
             return self.index_place(self.place(expr.a), expr.b, facts.type);
@@ -1104,10 +1113,11 @@ fn Place Lowerer.place(&self, ExprId id) {
             self.note_gpu_use(facts.type, false);
             Expr callee = *self.tree().expr(expr.a);
             return {
-                .kind    = GPU,
-                .type    = facts.type,
-                .address = self.lower_expr(callee.a),
-                .align   = self.types.get(facts.type).alignment,
+                .kind      = GPU,
+                .type      = facts.type,
+                .address   = self.lower_expr(callee.a),
+                .align     = self.types.get(facts.type).alignment,
+                .read_only = self.is_read_only(callee.a),
             };
         default:
             break;
@@ -1238,7 +1248,13 @@ fn ValueId Lowerer.read(&self, Place* place) {
             value = self.emit({ .op = op, .type = place.type, .a = (uint)place.slot }, place.path[:place.path_count]);
         case GPU:
             self.fix_address(place);
-            value = self.emit({ .op = GPU_LOAD, .type = place.type, .a = (uint)place.address, .b = (uint)place.align });
+            value = self.emit({
+                .op   = GPU_LOAD,
+                .type = place.type,
+                .a    = (uint)place.address,
+                .b    = (uint)place.align,
+                .c    = place.read_only ? 1 : 0,
+            });
         case VALUE:
             value = place.value;
     }
