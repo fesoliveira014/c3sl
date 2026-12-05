@@ -1,7 +1,7 @@
 module c3slc;
 import std::collections::list, std::sort;
 import c3sl;
-import c3slc::check @public, c3slc::ir @public;
+import c3slc::check @public, c3slc::ir @public, c3slc::spirv;
 
 const ulong FNV_OFFSET_BASIS = 0xcbf29ce484222325;
 const ulong FNV_PRIME = 0x100000001b3;
@@ -68,6 +68,9 @@ fn c3sl::EntryReflection entry_reflection(Compilation* compilation, uint entry, 
     writer.seen.tinit();
     writer.checked.tinit();
     reflection.needs_scalar_block_layout = writer.add_entry_point(entry);
+    @pool() {
+        spirv::write_entry_point(program, entry, features: &reflection.features);
+    };
     reflection.layout_hash = writer.layout_hash();
     return reflection;
 }

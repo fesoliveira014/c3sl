@@ -1,5 +1,35 @@
 module c3sl;
 
+<* The optional Vulkan features that an entry point needs (language, section 14). Each member is the Vulkan
+   feature of the same name in snake case: `shader_int64` is `shaderInt64`. The stage features, such as
+   `meshShader`, are not here: `EntryReflection.stage` implies them. *>
+bitstruct DeviceFeatures : uint {
+    bool shader_int64;
+    bool shader_int16;
+    bool shader_int8;
+    bool shader_float64;
+    bool shader_float16;
+    bool shader_buffer_int64_atomics;
+    bool shader_shared_int64_atomics;
+    bool shader_buffer_float32_atomics;
+    bool shader_buffer_float32_atomic_add;
+    bool shader_buffer_float32_atomic_min_max;
+    bool shader_shared_float32_atomics;
+    bool shader_shared_float32_atomic_add;
+    bool shader_shared_float32_atomic_min_max;
+    bool shader_image_float32_atomics;
+    bool shader_image_float32_atomic_add;
+    bool shader_image_float32_atomic_min_max;
+    bool shader_subgroup_rotate;
+    bool shader_subgroup_rotate_clustered;
+    bool sample_rate_shading;
+    bool shader_clip_distance;
+    bool shader_draw_parameters;
+    bool geometry_shader;
+    bool runtime_descriptor_array;
+    bool ray_query;
+}
+
 <* One `@Binding` variable that an entry point uses. `count` is the length of a resource array, 1 for one
    resource, and 0 for an array without a length. `descriptor_type` is a VkDescriptorType value. *>
 struct ReflectedBinding {
@@ -14,7 +44,8 @@ struct ReflectedBinding {
    read it.
    `stage` is a VkShaderStageFlagBits value. `local_size` is zero for a stage without a workgroup.
    `push_size` is 0 when the entry point has no push block. `subgroup_operations` holds
-   VkSubgroupFeatureFlagBits. `layout_hash` identifies the layout of the shared structs that the entry point
+   VkSubgroupFeatureFlagBits. `features` holds the optional device features that the SPIR-V needs, apart from
+   `scalarBlockLayout`, which is `needs_scalar_block_layout`. `layout_hash` identifies the layout of the shared structs that the entry point
    uses in GPU memory. `bindings` is in the order of the set and then the binding. *>
 struct EntryReflection {
     uint stage;
@@ -22,6 +53,7 @@ struct EntryReflection {
     uint push_size;
     uint workgroup_memory_size;
     uint subgroup_operations;
+    DeviceFeatures features;
     bool needs_scalar_block_layout;
     ulong layout_hash;
     ReflectedBinding[] bindings;

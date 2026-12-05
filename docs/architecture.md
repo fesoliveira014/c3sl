@@ -549,6 +549,7 @@ struct EntryReflection {
     uint push_size;
     uint workgroup_memory_size;
     uint subgroup_operations;
+    DeviceFeatures features;
     bool needs_scalar_block_layout;
     ulong layout_hash;
     ReflectedBinding[] bindings;
@@ -564,6 +565,11 @@ struct EntryReflection {
   variables that the entry point uses.
 - `subgroup_operations` and `needs_scalar_block_layout` have the values of
   the two constants above.
+- `features` lists the optional device features that the SPIR-V needs. Its
+  type is the bitstruct `c3sl::DeviceFeatures`, with one `bool` member for
+  each feature (language definition, section 14). The binding names the
+  members that are set, as in `{ .shader_int64 = true }`, and leaves out the
+  field when none is set.
 - `bindings` has one element for each `@Binding` variable that the entry
   point uses, in the order of the set and then the binding. `count` is the
   length of a resource array, 1 for one resource, and 0 for an array without
@@ -580,8 +586,11 @@ struct EntryReflection {
   type, and its name. A struct of a shader file is not in the text, because
   the host cannot see it.
 
-The capabilities that the SPIR-V declares, such as `Int64Atomics`, are not
-in the record. `gpu.c3l` reads them from the SPIR-V (section 10).
+`gpu.c3l` also reads the capabilities from the SPIR-V (section 10), so it
+does not need `features`. The field is for a host that does not parse the
+SPIR-V, and it separates the features that share one capability: one
+`Int64Atomics` capability can need `shaderBufferInt64Atomics`,
+`shaderSharedInt64Atomics`, or both.
 
 **Source line information.** With `-g`, as with `c3c -g`, each SPIR-V file
 holds the core SPIR-V debug instructions, so a tool such as a graphics
@@ -677,6 +686,7 @@ const c3sl::EntryReflection COMPUTE_REFLECTION = {
     .push_size                 = 16,
     .workgroup_memory_size     = 0,
     .subgroup_operations       = 0x5,
+    .features                  = { .shader_int64 = true },
     .needs_scalar_block_layout = false,
     .layout_hash               = 0x8c3f6a1d02b47e95,
     .bindings                  = {

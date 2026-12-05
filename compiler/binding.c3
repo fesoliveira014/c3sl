@@ -106,6 +106,18 @@ fn void append_reflection(DString* text, String name, c3sl::EntryReflection* ref
     text.appendf("    .push_size                 = %d,\n", reflection.push_size);
     text.appendf("    .workgroup_memory_size     = %d,\n", reflection.workgroup_memory_size);
     text.appendf("    .subgroup_operations       = 0x%x,\n", reflection.subgroup_operations);
+    if ((uint)reflection.features != 0) {
+        text.append("    .features                  = {");
+        uint bits = (uint)reflection.features;
+        String separator = " ";
+        $foreach $i, $member : c3sl::DeviceFeatures::members:
+            if (bits & 1u << $i) {
+                text.appendf("%s.%s = true", separator, $member.name);
+                separator = ", ";
+            }
+        $endforeach
+        text.append(" },\n");
+    }
     text.appendf("    .needs_scalar_block_layout = %s,\n", reflection.needs_scalar_block_layout);
     text.appendf("    .layout_hash               = 0x%016x,\n", reflection.layout_hash);
     if (reflection.bindings.len > 0) {

@@ -63,6 +63,45 @@ fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compu
     assert(binding_is(reflection.bindings[1], set: 0, binding: 2, count: 4, descriptor_type: 0));
 }
 
+<* The reflection data of the first entry point of `body`, a shader text after CHECK_PREFIX. *>
+fn c3sl::EntryReflection reflect_shader(String body) {
+    Compilation compilation = check_text(string::tformat("%s%s", CHECK_PREFIX, body));
+    defer c3slc::destroy_compilation(&compilation);
+    assert_no_check_errors(&compilation);
+    c3slc::lower_modules(&compilation)!!;
+    foreach (index, &function : compilation.program.functions) {
+        if (function.stage != NONE) return c3slc::entry_reflection(&compilation, (uint)index, tmem);
+    }
+    unreachable("the text has no entry point");
+}
+
+fn void test_reflection_lists_the_device_features() @test {
+    c3sl::EntryReflection reflection = reflect_shader(`
+ulong[4] totals @Workgroup;
+fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {
+    DoublerRoot root = push.root.load();
+    atomic::fetch_add(&totals[id.x % 4], 1UL);
+    double scale = 2.0;
+    root.count = (uint)(scale * (double)id.x);
+}`);
+    c3sl::DeviceFeatures features = reflection.features;
+    assert(features.shader_int64 && features.shader_float64 && features.shader_shared_int64_atomics);
+    assert(!features.shader_buffer_int64_atomics && !features.shader_int16 && !features.ray_query);
+}
+
+fn void test_binding_lists_the_device_features_by_name() @test {
+    Compilation compilation = check_text(string::tformat("%s%s", CHECK_PREFIX, `
+fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {
+    DoublerRoot root = push.root.load();
+    root.count = id.x;
+}`));
+    defer c3slc::destroy_compilation(&compilation);
+    assert_no_check_errors(&compilation);
+    c3slc::lower_modules(&compilation)!!;
+    String text = c3slc::binding_text(&compilation, "case_shader");
+    assert(text.contains("    .features                  = { .shader_int64 = true },\n"), "%s", text);
+}
+
 fn void test_binding_has_the_reflection_constant() @test {
     Compilation compilation = check_text(string::tformat("%s%s", CHECK_PREFIX, `
 fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {

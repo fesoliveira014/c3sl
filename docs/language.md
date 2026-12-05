@@ -1598,19 +1598,41 @@ the SPIR-V file of that entry point and lists the features in the reflection
 data. An optional feature in one entry point has no effect on the other entry
 points of the shader file.
 
-A build names the features it allows. The default list is the required device
-profile of `gpu.c3l` plus `scalarBlockLayout`. Code that needs a feature
-outside the list is an error that names the feature. For example, a `double`
-member needs the 64-bit float feature, a `@Mesh` entry point needs the mesh
-shader feature, and an atomic operation on a `long` needs a 64-bit atomics
-feature (section 16.3).
+The list is the member `features` of the reflection data (architecture,
+section 8). Its type is the bitstruct `c3sl::DeviceFeatures`. Each member is
+one optional Vulkan feature, with the Vulkan name in snake case:
 
-Subgroup operations (section 16.6) use the same mechanism. Vulkan reports
-them as device properties and not as features, but the check is the same:
-`c3slc` lists the operation groups that an entry point needs.
+| Member | Set when the entry point |
+|---|---|
+| `shader_int64`, `shader_int16`, `shader_int8` | uses a 64-bit, 16-bit, or 8-bit integer. Every `GpuPtr` is a 64-bit integer. |
+| `shader_float64`, `shader_float16` | uses a `double` or a `float16` |
+| `shader_buffer_int64_atomics`, `shader_shared_int64_atomics` | has an atomic operation on a `long` or a `ulong` in GPU memory, or in a workgroup variable or the task payload (section 16.3) |
+| `shader_buffer_float32_atomics` and the eight other `float` atomics members | has an atomic operation on a `float` (section 17.2) |
+| `shader_subgroup_rotate`, `shader_subgroup_rotate_clustered` | calls `subgroup_rotate` or `subgroup_clustered_rotate` (section 17.5) |
+| `sample_rate_shading` | reads `@SampleIndex` |
+| `shader_clip_distance` | writes `@ClipDistance` |
+| `shader_draw_parameters` | reads `@DrawIndex` |
+| `geometry_shader` | is a fragment shader that reads `@PrimitiveId` |
+| `runtime_descriptor_array` | uses a resource array without a length |
+| `ray_query` | uses a `RayQuery` |
 
-The validation profiles of section 5.2 use this mechanism. The `std430`
-profile is a build that does not allow `scalarBlockLayout`.
+The members come from the SPIR-V capabilities that the file declares, and
+the mapping comes from the `spirvcapability` elements of `vk.xml` of the
+Vulkan SDK 1.4.357. The atomic members also depend on the kind of memory,
+because one SPIR-V capability, such as `Int64Atomics`, stands for several
+features. The stage features, such as `meshShader`, are not in the list:
+the `stage` of the reflection data implies them.
+
+The default build allows every feature. The host compares the list with the
+device before it creates a pipeline. Two features have their own fields,
+because they are not SPIR-V capabilities:
+
+- Subgroup operations (section 16.6) are device properties in Vulkan, not
+  features. `subgroup_operations` lists the operation groups that an entry
+  point needs.
+- `scalarBlockLayout` has no SPIR-V capability. `needs_scalar_block_layout`
+  tells whether an entry point needs it. The `std430` profile of section 5.2
+  is a build that does not allow it: a type that needs it is then an error.
 
 ## 15. Variants
 

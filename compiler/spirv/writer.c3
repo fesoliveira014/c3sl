@@ -1,12 +1,20 @@
 module c3slc::spirv;
 import std::collections::list;
-import c3slc, c3slc::check @public, c3slc::ir @public;
+import c3sl, c3slc, c3slc::check @public, c3slc::ir @public;
 
 <* The most bytes of source text in one OpSource or OpSourceContinued, so that the instruction stays under
    65535 words. *>
 const uint MAX_SOURCE_CHUNK = 260000;
 // In `Writer.mesh_members`: a mesh output that is a variable of its own, not a member of a Block struct.
 const uint NO_MEMBER = uint::max;
+
+<* The kind of memory of an atomic instruction, which selects the device feature that it needs: BUFFER for GPU
+   memory, SHARED for a workgroup variable and the task payload, IMAGE for a texel. *>
+enum AtomicMemory {
+    BUFFER,
+    SHARED,
+    IMAGE,
+}
 
 struct PointerType {
     uint storage;
@@ -53,6 +61,7 @@ struct Writer {
     TypeTable* types;
     uint next_id;
     List{uint} capabilities;
+    c3sl::DeviceFeatures features;
     List{uint} names;
     List{uint} decorations;
     List{uint} globals;
@@ -101,8 +110,14 @@ struct Writer {
    @param [&in] program : "The IR."
    @param entry : "The index of an entry point function in `program.functions`."
    @param sources : "The source files of the compilation, or null for a module without line information."
+   @param features : "Receives the optional device features that the module needs, or null."
    @return "The words of the module, in the temporary allocator." *>
-fn uint[] write_entry_point(ir::Module* program, uint entry, SourceMap* sources = null) {
+fn uint[] write_entry_point(
+    ir::Module* program,
+    uint entry,
+    SourceMap* sources = null,
+    c3sl::DeviceFeatures* features = null
+) {
     Writer writer = { .program = program, .types = program.types, .next_id = 1, .sources = sources };
     writer.init_lists();
     writer.add_capability(CAPABILITY_SHADER);
@@ -117,7 +132,9 @@ fn uint[] write_entry_point(ir::Module* program, uint entry, SourceMap* sources 
     writer.declare_io(program.functions.get_ref((sz)entry));
     foreach (index : order) writer.function_ids.set(index, writer.new_id());
     foreach (index : order) writer.write_function(index, index == entry);
-    return writer.assemble(entry);
+    uint[] words = writer.assemble(entry);
+    if (features) *features = writer.features;
+    return words;
 }
 
 fn void Writer.init_lists(&self) {
@@ -229,6 +246,20 @@ fn void Writer.add_capability(&self, uint capability) {
         if (existing == capability) return;
     }
     self.capabilities.push(capability);
+    switch (capability) {
+        case CAPABILITY_INT64: self.features.shader_int64 = true;
+        case CAPABILITY_INT16: self.features.shader_int16 = true;
+        case CAPABILITY_INT8: self.features.shader_int8 = true;
+        case CAPABILITY_FLOAT64: self.features.shader_float64 = true;
+        case CAPABILITY_FLOAT16: self.features.shader_float16 = true;
+        case CAPABILITY_SAMPLE_RATE_SHADING: self.features.sample_rate_shading = true;
+        case CAPABILITY_CLIP_DISTANCE: self.features.shader_clip_distance = true;
+        case CAPABILITY_DRAW_PARAMETERS: self.features.shader_draw_parameters = true;
+        case CAPABILITY_GEOMETRY: self.features.geometry_shader = true;
+        case CAPABILITY_RUNTIME_DESCRIPTOR_ARRAY: self.features.runtime_descriptor_array = true;
+        case CAPABILITY_RAY_QUERY_KHR: self.features.ray_query = true;
+        default: break;
+    }
 }
 
 // --- Encoding ---
@@ -792,6 +823,7 @@ fn void Writer.write_inst(&self, ValueId id) {
             uint pointer = self.op(OP_CONVERT_U_TO_PTR, pointer_type, { self.value((ValueId)inst.a) });
             result = self.atomic(
                 kind:    AtomicKind::from_ordinal(inst.b),
+                memory:  BUFFER,
                 pointer: pointer,
                 type:    type,
                 values:  args,
@@ -802,6 +834,7 @@ fn void Writer.write_inst(&self, ValueId id) {
             uint pointer = self.global_pointer(inst.a, type, args[:inst.c]);
             result = self.atomic(
                 kind:    AtomicKind::from_ordinal(inst.b),
+                memory:  SHARED,
                 pointer: pointer,
                 type:    type,
                 values:  values,
@@ -1171,10 +1204,18 @@ fn uint Writer.initial_value(&self, TypeId type, ConstValue value) {
 }
 
 <* An atomic instruction on `pointer`, with the device scope and relaxed semantics, as glslang writes them for
-   GLSL (language, section 16.3). `type` is the type of the target. *>
-fn uint Writer.atomic(&self, AtomicKind kind, uint pointer, TypeId type, uint[] values) {
+   GLSL (language, section 16.3). `type` is the type of the target, and `memory` the kind of memory that holds
+   it. *>
+fn uint Writer.atomic(&self, AtomicKind kind, AtomicMemory memory, uint pointer, TypeId type, uint[] values) {
     uint result_type = self.type_id(type);
-    if (self.types.get(self.flat(type)).size == 8) self.add_capability(CAPABILITY_INT64_ATOMICS);
+    if (self.types.get(self.flat(type)).size == 8) {
+        self.add_capability(CAPABILITY_INT64_ATOMICS);
+        if (memory == SHARED) {
+            self.features.shader_shared_int64_atomics = true;
+        } else {
+            self.features.shader_buffer_int64_atomics = true;
+        }
+    }
     bool signed = self.component_signed(type);
     uint scope = self.uint_constant(SCOPE_DEVICE);
     uint relaxed = self.uint_constant(0);
