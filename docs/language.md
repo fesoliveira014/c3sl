@@ -1,6 +1,6 @@
 # c3sl language definition
 
-Status: proposal, written 2026-12-02. Nothing is implemented yet.
+Status: implemented. c3sl v0.1.0 (2026-12-05) implements this definition.
 The companion document is the [architecture](architecture.md).
 
 Each section says whether a feature is in the first versions or is planned.
@@ -18,8 +18,9 @@ The phases are the ones in the architecture roadmap.
    `c3c` gives it. `c3slc` uses the same offsets.
 4. **Subset semantics.** Where c3sl accepts a C3 construct, it has the C3
    meaning. Section 12 lists every difference.
-5. **The compiler knows Vulkan, not `gpu.c3l`.** The `gpu.c3l` conventions are
-   library code written in c3sl.
+5. **The compiler knows Vulkan, not a host library.** The conventions of a
+   host library, such as its resource arrays and its push block, are library
+   code written in c3sl (section 9).
 
 ## 2. A complete example
 
@@ -31,7 +32,7 @@ imports it.
 ```c3
 // scene.c3i
 module demo::scene;
-import c3sl, gpu;
+import c3sl;
 
 const uint MAX_LIGHTS = 16;
 const uint GROUP_SIZE = 64;
@@ -52,12 +53,12 @@ struct Light {
 }
 
 struct Material {
-    float[<4>]        base_color;
-    float[<3>]        emissive;
-    float             roughness;
-    gpu::TextureIndex albedo;
-    gpu::SamplerIndex sampler;
-    MaterialFlags     flags;
+    float[<4>]    base_color;
+    float[<3>]    emissive;
+    float         roughness;
+    uint          albedo;     // an index into the texture array of the shader
+    uint          sampler;    // an index into the sampler array
+    MaterialFlags flags;
 }
 
 struct Vertex {
@@ -67,18 +68,26 @@ struct Vertex {
 }
 
 struct FrameRoot {
-    c3sl::Mat4f   view_proj;
+    Mat4f            view_proj;
     GpuPtr{Vertex}   vertices;
     GpuPtr{Material} materials;
     GpuPtr{Light}    lights;
-    uint          light_count;
-    float         time;
+    uint             light_count;
+    float            time;
 }
 
 struct AnimateRoot {
     GpuPtr{Light} lights;
-    uint       light_count;
-    float      delta_time;
+    uint          light_count;
+    float         delta_time;
+}
+
+struct ScenePush {
+    GpuPtr{FrameRoot} frame;
+}
+
+struct AnimatePush {
+    GpuPtr{AnimateRoot} root;
 }
 ```
 
@@ -87,12 +96,13 @@ is a struct with one member, the GPU address, and it is 8 bytes on both sides
 (section 4.4). `Mat4f` is the support library name for `Matrix4f`, the 4x4
 matrix type of the C3 standard library (section 4.2).
 
-The `c3sl::` prefix on `Mat4f` is needed, because `gpu.c3l` also declares a
-`Mat4f`. `c3c` 0.8.6 reports two aliases with one name as ambiguous, even
-when both name the same type. A file that imports `std::math` can write
-`Matrix4f` instead, which has no second declaration. On the migration branch
-of `gpu.c3l`, `gpu::Mat4f` and `c3sl::Mat4f` are one type (architecture,
-section 10), so a value of one is a value of the other with no cast.
+`ScenePush` and `AnimatePush` are the push blocks of the entry points. Each
+one holds a pointer to the data of the draw or the dispatch.
+
+A file that also imports another library that declares a `Mat4f` must write
+`c3sl::Mat4f`: `c3c` 0.8.6 reports two aliases with one name as ambiguous,
+even when both name the same type (architecture, section 3.3). A file that
+imports `std::math` can write `Matrix4f` instead.
 
 ### The shader file
 
@@ -103,11 +113,10 @@ One file holds a vertex, a fragment, and a compute entry point.
 module demo::scene_pass;
 import std::math;
 import c3sl;
-import gpu;
-import gpu::shader;
 import demo::scene;
 
-alias Push = GraphicsPush{FrameRoot, FrameRoot};
+Texture2d{float}[] textures @Binding(0, 0);
+Sampler[]          samplers @Binding(0, 1);
 
 struct Varyings {
     float[<4>] position @Position;
@@ -117,9 +126,9 @@ struct Varyings {
     uint       material @Location(3) @Flat;
 }
 
-fn Varyings vertex(Push push @Push, uint vertex_index @VertexIndex, uint instance_index @InstanceIndex) @Vertex
+fn Varyings vertex(ScenePush push @Push, uint vertex_index @VertexIndex, uint instance_index @InstanceIndex) @Vertex
 {
-    FrameRoot frame = push.vertex_root.load();
+    FrameRoot frame = push.frame.load();
     Vertex vertex = frame.vertices[vertex_index];
     float[<4>] world = { vertex.position.x, vertex.position.y, vertex.position.z, 1.0f };
     return {
@@ -140,11 +149,11 @@ fn float[<3>] shade(Light light, float[<3>] world, float[<3>] normal)
     return light.color * n_dot_l;
 }
 
-fn float[<4>] fragment(Push push @Push, Varyings input) @Fragment
+fn float[<4>] fragment(ScenePush push @Push, Varyings input) @Fragment
 {
-    FrameRoot frame = push.fragment_root.load();
+    FrameRoot frame = push.frame.load();
     Material material = frame.materials[input.material];
-    float[<4>] albedo = shader::sample_2d(material.albedo, material.sampler, input.uv) * material.base_color;
+    float[<4>] albedo = textures[material.albedo].sample(samplers[material.sampler], input.uv) * material.base_color;
     if (material.flags.alpha_test && albedo.a < 0.5f) c3sl::discard();
 
     float[<3>] normal = input.normal.normalize();
@@ -156,7 +165,7 @@ fn float[<4>] fragment(Push push @Push, Varyings input) @Fragment
     return { lit.r, lit.g, lit.b, albedo.a };
 }
 
-fn void compute(ComputePush{AnimateRoot} push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(scene::GROUP_SIZE, 1, 1)
+fn void compute(AnimatePush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(scene::GROUP_SIZE, 1, 1)
 {
     AnimateRoot root = push.root.load();
     uint i = id.x;
@@ -171,41 +180,41 @@ fn void compute(ComputePush{AnimateRoot} push @Push, uint[<3>] id @GlobalInvocat
 import demo::scene;        // the shared interface file
 import demo::scene_pass;   // the binding file that c3slc generates
 
-FrameRoot* frame = (FrameRoot*)root_span.bytes.ptr;
+FrameRoot* frame = (FrameRoot*)root_bytes.ptr;
 Matrix4f view     = matrix::look_at{float}(eye, target, up);
 frame.view_proj   = matrix::perspective{float}(fov_y, aspect, 0.1f, 100.0f) * view;
-frame.materials   = { .address = material_span.address };
+frame.materials   = { .address = material_address };
 frame.light_count = light_count;
 
-gpu::GraphicsPipelineDesc desc = {
-    .vertex_shader   = { .spirv = scene_pass::VERTEX_SPIRV[..],   .entry_point = scene_pass::VERTEX },
-    .fragment_shader = { .spirv = scene_pass::FRAGMENT_SPIRV[..], .entry_point = scene_pass::FRAGMENT },
-    .color_formats   = color_formats[..],
-};
+char[]  vertex_spirv = scene_pass::VERTEX_SPIRV[..];
+ZString vertex_entry = scene_pass::VERTEX;
+bool    needs_scalar = scene_pass::VERTEX_NEEDS_SCALAR_BLOCK_LAYOUT;
 ```
 
 The matrix comes from the standard library and goes into the shared struct
-with no conversion. The pointer is made from the buffer address with no cast,
-when `gpu.c3l` takes its `GpuAddress` type from the support library
-(architecture, section 10). Each entry point has its own SPIR-V bytes and its
-own constants in the generated binding.
+with no conversion. The pointer is made from a `GpuAddress` with no cast.
+Each entry point has its own SPIR-V bytes and its own constants in the
+generated binding. The host gives the bytes and the entry point name to its
+graphics library when it creates a pipeline.
 
 ### What was checked
 
-I checked these examples with `c3c` 0.8.6 and the real `gpu` module:
+I checked these examples on 2026-12-05 with `c3c` 0.8.6 and `c3slc` 0.1.0:
 
 - The shared interface file compiles. The sizes are `Light` 32, `Material`
   44, `Vertex` 32, `FrameRoot` 96, and `AnimateRoot` 16 bytes.
-- The matrix lines and the shader description lines of the host code compile
-  and run. The buffer variables around them (`root_span`, `material_span`)
-  are placeholders.
-- The shader file passes the C3 type checker with no error. The check uses a
-  sketch of the support library and the feature flag `C3SL`
+- The shader file passes the C3 type checker with no error
   (`c3c compile -C -D C3SL`).
-- The other shader examples in this document (sections 4.4, 4.5, 8, 9, and
-  10) pass the same check.
-
-No c3sl compiler exists yet, so no example was compiled to SPIR-V.
+- `c3slc` compiles the shader file to three SPIR-V files and a binding.
+  `spirv-val --target-env vulkan1.3 --scalar-block-layout` accepts each
+  SPIR-V file.
+- The host lines compile and run in a function, with the shared file and the
+  generated binding. The values around them (`root_bytes`,
+  `material_address`, and the camera values) are parameters of that
+  function.
+- The examples of sections 8.3, 9, and 16.5 pass the same checks. The other
+  shader examples in this document passed the C3 type checker when they were
+  written.
 
 ## 3. Files and modules
 
@@ -221,10 +230,11 @@ Modules follow the C3 rules:
 - `import a::b;` also imports the sub-modules of `a::b`.
 - A type from another module needs no prefix when the name is not ambiguous.
   A function or a constant from another module needs the last part of the
-  module name: `shader::sample_2d(...)`, `scene::GROUP_SIZE`.
+  module name: `heap::sample_2d(...)`, `scene::GROUP_SIZE`.
 - The module `c3sl` is not imported automatically. Write `import c3sl;`.
-- A `.c3i` file can import a module that has only `.c3` files, as
-  `gpu/gpu.c3i` of `gpu.c3l` imports `gpu::internal`. For `c3slc`, that
+- A `.c3i` file can import a module that has only `.c3` files, as the
+  interface file of a host library can import its internal module. For
+  `c3slc`, that
   module is host-only: the import is not an error, and a shader that uses a
   declaration of it gets an error. A `.c3sl` file cannot import such a
   module.
@@ -253,7 +263,7 @@ entry points of the same shader file on a device without that feature
 | `char`, `ichar` | 1, 1 | Yes | 8-bit integers and 8-bit storage |
 | `short`, `ushort` | 2, 2 | Yes | 16-bit integers and 16-bit storage |
 | `int`, `uint` | 4, 4 | Yes | |
-| `long`, `ulong` | 8, 8 | Yes | 64-bit integers (already required by `gpu.c3l`) |
+| `long`, `ulong` | 8, 8 | Yes | 64-bit integers (section 17.6 has a build without them) |
 | `float16` | 2, 2 | Yes | 16-bit floats and 16-bit storage |
 | `float` | 4, 4 | Yes | |
 | `double` | 8, 8 | Yes | 64-bit floats |
@@ -375,9 +385,9 @@ struct GpuPtr <Pointee> {
 address. It is 8 bytes with alignment 8 on both sides. It is not a CPU
 pointer, and the name says so.
 
-`GpuAddress` is the address type that `gpu.c3l` has today. Its declaration
-moves from `gpu.c3l` to the support library, and `gpu.c3l` keeps the name as
-an alias. No second address type exists.
+`GpuAddress` is the address type of the support library. A host library
+that has an address type of its own makes it an alias of this one, so no
+second address type exists.
 
 #### On the host
 
@@ -457,13 +467,12 @@ beside `store(value)`. The index operators do the indexed access.
   `GpuPtr{float} ranges = { lights.address + 12 };`.
 - **The zero address** is tested with `!ptr.address`.
 - A `GpuPtr` carries no length and no lifetime. The shader must test counts
-  that the host gives it. The host must keep the memory alive. This is the
-  present `gpu.c3l` contract.
+  that the host gives it. The host must keep the memory alive.
 - The address must have the C3 alignment of the pointee type. `c3slc` writes
   that alignment on every load and store. There is no separate
   "reference alignment" setting as in GLSL.
 - **In GPU memory** a `GpuPtr` is one unsigned 64-bit integer. The push
-  constant block therefore stays flat, as the `gpu.c3l` validator needs.
+  constant block therefore stays flat.
 - A record with a plain `GpuAddress` member still works. A shader makes a
   pointer from it: `GpuPtr{Material} materials = { root.materials_gpu };`.
 - **`GpuConstPtr{Type}`** has the same layout and the read operations only:
@@ -573,7 +582,7 @@ and the reason.
 6. A matrix type of `std::math` has the total size of its elements and the
    alignment of one element (section 4.2).
 
-These rules match `c3c` 0.8.6 on the 64-bit targets that `gpu.c3l` supports.
+These rules match `c3c` 0.8.6 on 64-bit targets.
 `c3slc` writes each offset, array stride, and matrix stride into SPIR-V as an
 explicit decoration.
 
@@ -589,8 +598,7 @@ checks the C3 layout against those restrictions. It never changes the layout.
 
 The profile is a compiler option for the whole build: `--profile scalar` or
 `--profile std430`. The default is `scalar`. Use `std430` for a project that
-must run on a device without the `scalarBlockLayout` feature. Existing
-`gpu.c3l` projects are in this group until they enable the feature.
+must run on a device without the `scalarBlockLayout` feature.
 
 With the `std430` profile, every type that an entry point uses in GPU memory
 must pass the `std430` rules. A type that the entry point indexes as
@@ -602,19 +610,14 @@ With the `scalar` profile, `c3slc` still applies the `std430` rules to every
 type that an entry point uses in GPU memory and records the result for each
 entry point (architecture, section 8). The generated binding file
 has one constant for each entry point, such as
-`VERTEX_NEEDS_SCALAR_BLOCK_LAYOUT`. The host program passes it to `gpu.c3l`
-in `ShaderDesc.needs_scalar_block_layout`. Pipeline creation then fails with
-`UNSUPPORTED_FEATURE` on a device without the feature
-(`DeviceCaps.scalar_block_layout`).
+`VERTEX_NEEDS_SCALAR_BLOCK_LAYOUT`. The host enables the feature for such
+an entry point, and refuses the entry point on a device without the feature
+(architecture, section 10).
 
 The attribute `@Std430` on a struct makes `c3slc` check that one struct with
 the `std430` rules in every build that uses it, whatever the profile. The
 size of the struct must also be a multiple of its `std430` alignment, so an
 array of it passes too. Use it for records that must work on every device.
-
-The C3 structs that the `.abi` generator of `gpu.c3l` writes today already
-pass the `std430` rules, because that generator rejects implicit padding. A
-project can move them into a shared `.c3i` file with no layout change.
 
 ### 5.3 Example
 
@@ -709,7 +712,7 @@ C3 requires that the name of a user attribute starts with an uppercase letter.
 | Attribute | On | Meaning |
 |---|---|---|
 | `@Binding(set, binding)` | A global variable | A resource at that descriptor set and binding |
-| `@Uniform`, `@Storage` | A global variable | A buffer binding of that kind (not used with `gpu.c3l`). `c3slc` does not support them yet; data goes through a `GpuPtr`. |
+| `@Uniform`, `@Storage` | A global variable | A buffer binding of that kind. `c3slc` does not support them yet; data goes through a `GpuPtr`. |
 | `@Workgroup` | A global variable | One copy of the variable for each workgroup. Its invocations share it (section 16.2). |
 | `@Std430` | A struct | Always check this struct with the `std430` rules |
 
@@ -773,7 +776,7 @@ Each built-in value has one type:
 
 The push constant block is written flat: the members of a nested or `inline`
 struct become direct members of the block. A `GpuPtr` member is written as an
-unsigned 64-bit integer. This is the form that the `gpu.c3l` validator needs.
+unsigned 64-bit integer.
 
 ### 8.2 Vertex and fragment (phase 2)
 
@@ -814,9 +817,9 @@ Vulkan SDK 1.4.357.0), so each Vulkan 1.3 device has it. The device does not
 need to enable it. `OpTerminateInvocation` is a core instruction of SPIR-V
 1.6, the `spirvextensions` table of `vk.xml` allows
 `SPV_KHR_terminate_invocation` on each Vulkan 1.3 device, and
-`validusage.json` has no rule that asks for the feature. On the migration
-branch, `fragment_discard.c3sl` draws with `discard()` on a device that does
-not enable the feature. The pixels are correct, and the validation layers
+`validusage.json` has no rule that asks for the feature. A GPU test of the
+main user, `gpu.c3l`, draws with `discard()` on a device that does not
+enable the feature. The pixels are correct, and the validation layers
 report no error. `ddx(v)`, `ddy(v)`,
 and `fwidth(v)` take a `float` or a vector of `float` and give the same type.
 They are `OpDPdx`, `OpDPdy`, and `OpFwidth`.
@@ -839,14 +842,14 @@ struct result is stored member by member. `c3slc` also writes these rules.
   `DrawParameters` for `@DrawIndex`, `SampleRateShading` for `@SampleIndex`
   and `@Sample`, and `Geometry` for `@PrimitiveId` in a fragment shader.
 
-A vertex input with `@Location(n)` is a vertex attribute. `gpu.c3l` has no
-vertex input state, so a `gpu.c3l` vertex shader reads its data through the
-root pointer and uses `@VertexIndex`.
+A vertex input with `@Location(n)` is a vertex attribute. A host library
+without vertex input state reads vertex data through a `GpuPtr` instead,
+with `@VertexIndex`, as the example of section 2 does.
 
 ### 8.3 Compute (phase 1)
 
 ```c3
-fn void compute(ComputePush{AnimateRoot} push @Push, uint[<3>] id @GlobalInvocationId)
+fn void compute(AnimatePush push @Push, uint[<3>] id @GlobalInvocationId)
     @Compute @LocalSize(scene::GROUP_SIZE, 1, 1)
 ```
 
@@ -1216,7 +1219,7 @@ passes `RayQueryCandidateIntersectionKHR` and a `committed_` method
 parameter is a `Function` pointer to it. `c3slc` adds the `RayQueryKHR`
 capability and the extension.
 
-## 9. Resources and the `gpu.c3l` module
+## 9. Resources
 
 A resource is a global variable with `@Binding(set, binding)`:
 
@@ -1261,8 +1264,8 @@ of `glslc` for the same GLSL code, and `spirv-val` accepts them for Vulkan
 
 - A texture is an `OpTypeImage` with `Sampled` 1, a storage image one with
   `Sampled` 2, and both have the format `Unknown`. A load or a store adds
-  `StorageImageReadWithoutFormat` or `StorageImageWriteWithoutFormat`. The
-  `gpu.c3l` GLSL shaders need the same features
+  `StorageImageReadWithoutFormat` or `StorageImageWriteWithoutFormat`. A
+  GLSL shader needs the same features for an image without a format
   (`GL_EXT_shader_image_load_formatted`).
 - An array with no fixed length is an `OpTypeRuntimeArray`, with the
   `RuntimeDescriptorArray` capability.
@@ -1279,67 +1282,43 @@ of `glslc` for the same GLSL code, and `spirv-val` accepts them for Vulkan
   texture and a storage image, with the `ImageQuery` capability. `fetch` on
   a multisampled texture uses the `Sample` image operand.
 
-`gpu.c3l` ships its conventions as a c3sl module. On the migration branch
-the module is `gpu/shader/heap.c3sl`. Its functions have the names and the
-meaning of `include/shaders/descriptor_heap.glsl`: for example, `sample_2d`
-samples at level 0, so any stage can call it, and `sample_2d_implicit` is
-for the fragment stage. This sketch passes the C3 type checker:
+A host library can ship its conventions as a c3sl module: the resource
+arrays of its descriptor heap, and functions that take an index into them.
+`c3slc` knows nothing of such a module. It is ordinary c3sl code:
 
 ```c3
-// gpu/shader/heap.c3sl, shipped by gpu.c3l
-module gpu::shader;
-import c3sl, gpu;
+// heap.c3sl, shipped by a host library
+module demo::heap;
+import c3sl;
 
-Texture2d{float}[]      texture_heap                @Binding(0, 0);
-Image2d{float}[]        storage_heap                @Binding(0, 1);
-Sampler[]               sampler_heap                @Binding(0, 2);
-Texture3d{float}[]      texture_3d_heap             @Binding(0, 3);
-Image3d{float}[]        storage_3d_heap             @Binding(0, 4);
-AccelerationStructure[] acceleration_structure_heap @Binding(0, 5);
-TextureCube{float}[]    texture_cube_heap           @Binding(0, 6);
-Texture2d{uint}[]       utexture_heap               @Binding(0, 0);   // integer view of binding 0
+Texture2d{float}[] texture_heap  @Binding(0, 0);
+Texture2d{uint}[]  utexture_heap @Binding(0, 0);   // an integer view of binding 0
+Sampler[]          sampler_heap  @Binding(0, 1);
+Image2d{float}[]   storage_heap  @Binding(0, 2);
 
-fn float[<4>] sample_2d(TextureIndex texture, SamplerIndex sampler, float[<2>] uv)
+fn float[<4>] sample_2d(uint texture, uint sampler, float[<2>] uv)
 {
-    return texture_heap[texture.value - 1].sample_lod(sampler_heap[sampler.value - 1], uv, 0.0f);
+    return texture_heap[texture].sample_lod(sampler_heap[sampler], uv, 0.0f);
 }
 
-fn void store_storage(TextureIndex texture, int[<2>] coord, float[<4>] value)
+fn uint[<4>] fetch_uint(uint texture, int[<2>] coord)
 {
-    storage_heap[texture.value - 1].store(coord, value);
+    return utexture_heap[texture].fetch(coord, 0);
+}
+
+fn void store_storage(uint texture, int[<2>] coord, float[<4>] value)
+{
+    storage_heap[texture].store(coord, value);
 }
 ```
 
-`gpu::shader` also has `init_ray_query`, which starts a ray query (section
-8.6) on the acceleration structure of an `AccelerationStructureIndex`, and
-`make_acceleration_structure_instance`, which fills an
-`AccelerationStructureInstance` for the device. `fetch` reads one texel of a
-2D texture, and `fetch_ms` and `fetch_ms_uint` read one sample of a
-multisample texture, through two multisample views of binding 0
-(`Texture2dMs{float}[]` and `Texture2dMs{uint}[]`).
-
-An inline payload in the push block is a struct that starts with the header:
-
-```c3
-struct Tint { float[<4>] tint; }      // shared: the host passes these bytes
-
-struct TintPush {                     // shader only
-    inline GraphicsPush{FrameRoot, FrameRoot} header;
-    Tint payload;
-}
-```
-
-`gpu::@inline_root` copies the payload to the end of the header: offset 8
-in a compute push block, offset 16 in a graphics push block. The payload in
-the struct starts there when its alignment is at most 8. A C3 vector such
-as `float[<4>]` has the alignment of its element, 4 (`c3c` 0.8.6), so a
-payload of scalars and vectors starts at the end of the header. This form is
-the c3sl form of the `push compute` and `push graphics` declarations of the
-`.abi` schema; `root_inline.c3sl` of `gpu.c3l` uses it.
+`sample_2d` samples at level 0, so any stage can call it. The main user,
+`gpu.c3l`, ships such a module, `gpu::shader`. Its documentation describes
+the module.
 
 `c3slc` removes every global variable and function that an entry point does
-not reach. A compute shader that imports `gpu::shader` and never traces a ray
-does not declare the acceleration structure binding.
+not reach. A compute shader that imports such a module and never samples a
+texture does not declare the texture bindings.
 
 ## 10. Functions
 
@@ -1645,8 +1624,7 @@ c3sl has no preprocessor. A build passes feature flags to `c3slc` as it does
 to `c3c`: `c3slc -D NAME` defines the flag `NAME`, as `c3c -D NAME` does.
 `@feat(NAME)` on a declaration and `$feat(NAME)` in an expression select
 code. `c3slc` always defines `C3SL`. Each set of flags produces its own set
-of output files. SPIR-V specialization constants are not planned; `gpu.c3l`
-decided against them for its pipelines.
+of output files. SPIR-V specialization constants are not planned.
 
 ## 16. Module variables, atomic operations, and barriers
 
@@ -1704,7 +1682,7 @@ uint[cull::BIN_COUNT] bins @Workgroup;
   variable cannot have another initializer, because Vulkan accepts only zero.
   The zero value needs the device feature
   `shaderZeroInitializeWorkgroupMemory`. Vulkan 1.3 requires every device to
-  support it, and `gpu.c3l` must enable it (architecture, section 10).
+  support it, and the host must enable it (architecture, section 10).
 - **`@noinit` skips the zero value**: `float[64] scratch @Workgroup @noinit;`.
   The first contents are then undefined, and the variable needs no device
   feature. `@noinit` is the C3 attribute with this meaning.
@@ -1838,11 +1816,19 @@ Rules:
 ### 16.5 Examples
 
 **A count in an indirect draw record.** The shader counts the visible
-instances in one member of a record in GPU memory. `DrawIndirectCommand` is
-the record that `gpu.c3l` has for an indirect draw.
+instances in one member of a record in GPU memory. `DrawIndirectCommand` has
+the layout of `VkDrawIndirectCommand`.
 
 ```c3
 // cull.c3i, shared with the host
+struct DrawIndirectCommand
+{
+    uint vertex_count;
+    uint instance_count;
+    uint first_vertex;
+    uint first_instance;
+}
+
 struct CullRoot
 {
     GpuPtr{Instance}            instances;
@@ -1851,11 +1837,16 @@ struct CullRoot
     float[<4>][6]               planes;
     uint                        instance_count;
 }
+
+struct CullPush
+{
+    GpuPtr{CullRoot} root;
+}
 ```
 
 ```c3
 // cull_pass.c3sl
-fn void compute(ComputePush{CullRoot} push @Push, uint[<3>] id @GlobalInvocationId)
+fn void compute(CullPush push @Push, uint[<3>] id @GlobalInvocationId)
     @Compute @LocalSize(cull::GROUP_SIZE, 1, 1)
 {
     CullRoot root = push.root.load();
@@ -1868,8 +1859,8 @@ fn void compute(ComputePush{CullRoot} push @Push, uint[<3>] id @GlobalInvocation
 
 The host sets `instance_count` of the draw record to zero before the
 dispatch. Each invocation that finds a visible instance adds one to that
-member, and the old value is its own slot in the output array. `is_visible`
-is a shader function that is not shown.
+member, and the old value is its own slot in the output array. The struct
+`Instance` and the shader function `is_visible` are not shown.
 
 **A histogram in a workgroup variable.** Each workgroup counts in its own
 `bins` variable. After the barrier, invocation `local` adds bin `local` to the
@@ -1880,7 +1871,7 @@ every bin has an invocation.
 uint[cull::BIN_COUNT] bins @Workgroup;
 
 fn void compute(
-    ComputePush{HistogramRoot} push @Push,
+    HistogramPush push @Push,
     uint[<3>] id    @GlobalInvocationId,
     uint      local @LocalInvocationIndex) @Compute @LocalSize(cull::GROUP_SIZE, 1, 1)
 {
@@ -1914,12 +1905,12 @@ struct MeshletPayload
 uint visible_count @Workgroup;
 
 fn void task(
-    GraphicsPush{MeshRoot, MeshRoot} push @Push,
+    MeshPush push @Push,
     uint[<3>]       group   @WorkGroupId,
     uint            local   @LocalInvocationIndex,
     MeshletPayload* payload @TaskPayload) @Task @LocalSize(cull::TASK_GROUP_SIZE, 1, 1)
 {
-    MeshRoot root = push.vertex_root.load();
+    MeshRoot root = push.root.load();
     uint meshlet_index = group.x * cull::TASK_GROUP_SIZE + local;
     if (meshlet_index < root.meshlet_count && root.meshlets[meshlet_index].triangle_count > 0)
     {
@@ -2001,10 +1992,9 @@ part in a subgroup operation.
   groups that the entry point and the functions that it calls need, as
   `VkSubgroupFeatureFlagBits` values (from `vulkan_core.h`). Each group also
   sets the basic bit. A program can compare the constant with the device
-  before it loads the shader. `gpu.c3l` does not need the constant: when it
-  creates the pipeline, it reads the group capabilities that the SPIR-V
-  declares and compares them, and the stage, with
-  `DeviceCaps.subgroups` (architecture, section 10).
+  before it loads the shader. A host that reads the capabilities from the
+  SPIR-V can compare them with the device instead (architecture, section
+  10).
 
 `test/shaders/subgroups.c3sl` calls each function, and `spirv-val` accepts
 its SPIR-V. This is the binding part for its two entry points:
@@ -2031,8 +2021,8 @@ The first draft had four open questions. This is their state on 2026-12-02:
 | Mutable module variables | Decided: they are in the language, with the syntax of sections 16.1 and 16.2. |
 | Atomics, barriers, and workgroup-shared memory | Decided: the design in section 16. |
 
-Six items were deferred. Each one got a design on 2026-12-04 (step 2 of the
-plan to parity, architecture section 10.1). The designs are in sections 17.1
+Six items were deferred. Each one got a design on 2026-12-04. The designs
+are in sections 17.1
 to 17.6, and each section ends with its state in `c3slc`. All six are
 implemented on 2026-12-05.
 
@@ -2282,7 +2272,7 @@ condition of a loop. When a loop is varying because of a `break` or
 The unit tests in `test/unit/test_uniformity.c3` check the warning and the
 note for an `if`, an early `return`, a loop condition, a local variable, a
 parameter, and an atomic result, and check that a reduction loop gets no
-warning. The 53 shaders of `gpu.c3l` get no warning.
+warning. The 53 shaders of the main user, `gpu.c3l`, get no warning.
 
 ### 17.5 The subgroup barrier and the subgroup rotate operations
 
@@ -2338,8 +2328,8 @@ calls the three functions in a compute and a fragment entry point, and
 ### 17.6 Shaders for devices without `shaderInt64`
 
 A `GpuPtr` holds a 64-bit address, so every c3sl shader declares the
-`Int64` capability. Vulkan 1.3 does not require `shaderInt64`. `gpu.c3l`
-requires it, so this design is for other users.
+`Int64` capability. Vulkan 1.3 does not require `shaderInt64`. This build
+is for devices without the feature; the main user, `gpu.c3l`, requires it.
 
 **The request.** A build removes the feature from its list (section 14)
 with the option `--without shaderInt64`. In that build `c3slc` writes the

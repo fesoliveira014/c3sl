@@ -1,6 +1,7 @@
 # c3sl architecture
 
-Status: proposal, written 2026-12-02. Nothing is implemented yet.
+Status: implemented. c3sl v0.1.0 (2026-12-05) implements this design,
+except phase 6 (section 13).
 The companion document is the [language definition](language.md).
 
 ## 1. Purpose
@@ -9,16 +10,19 @@ c3sl (C3 Shading Language) is a shading language that uses the syntax of C3.
 Its main purpose is to let the CPU program and the shader program use one
 definition of each shared type, data structure, and constant.
 
-Today a `gpu.c3l` project writes shared layouts in a `.abi` schema file. A
-generator then writes a C3 file and a GLSL file from that schema. With c3sl:
+Without c3sl, a project declares each shared layout two times: in C3 for the
+host and in the shading language for the shader. A generator can write both
+from a schema, but then the schema is a third language. With c3sl:
 
 - Shared declarations are in a C3 interface file (`.c3i`).
 - The C3 compiler (`c3c`) and the c3sl compiler (`c3slc`) read the same file.
 - Shaders are `.c3sl` files. One file can hold the entry points of many
   stages: vertex, fragment, compute, mesh, task, and the ray tracing stages.
 
-The targets are C3 0.8.6, SPIR-V 1.6, and Vulkan 1.3 with the extensions that
-`gpu.c3l` uses.
+The targets are C3 0.8.6, SPIR-V 1.6, and Vulkan 1.3. An entry point declares
+the extensions and the optional device features that it needs (section 5,
+and language, section 14). The main user of c3sl is
+[`gpu.c3l`](https://github.com/fesoliveira014/gpu.c3l).
 
 ## 2. Summary of the design
 
@@ -29,7 +33,7 @@ The targets are C3 0.8.6, SPIR-V 1.6, and Vulkan 1.3 with the extensions that
 | 3 | Syntax | No new grammar. A `.c3sl` file is valid C3, and `c3c` can check its types. Shader attributes are C3 user attributes (`attrdef`). |
 | 4 | Code generation | `c3slc` writes SPIR-V itself. There is no GLSL step. Shokado can become a second backend later. |
 | 5 | Implementation | `c3slc` is written in C3, as a library with a small command-line program. |
-| 6 | `gpu.c3l` conventions | Root pointers, the texture heaps, and the push header are c3sl library code that `gpu.c3l` ships. The compiler knows only Vulkan. |
+| 6 | Host library conventions | Root pointers, resource heaps, and a push header are c3sl library code that the host library ships. The compiler knows only Vulkan. |
 | 7 | Output | One SPIR-V file for each entry point. One generated C3 file for each shader module embeds those files and checks the layout. |
 | 8 | Vector and matrix types | C3 vectors and the matrix types of `std::math`. The support library only gives them short names. The host and the shader use the same types. |
 | 9 | GPU pointer | `GpuPtr{Type}` is a C3 struct with one member, the `GpuAddress`. A shader reads and writes GPU memory through its methods and index operators. |
@@ -87,8 +91,8 @@ the Vulkan *scalar block layout*. It is not the std430 rule, where a
   parameter name. Unrelated generic types in the support library must
   therefore use different parameter names.
 - The example shared file in the language definition compiles with `c3c`
-  0.8.6 against the real `gpu` module. The example shader files pass the C3
-  type checker with no error, with the feature flag `C3SL`.
+  0.8.6. The example shader files pass the C3 type checker with no error,
+  with the feature flag `C3SL`.
 
 ### 3.3 The standard matrix types match the GPU form
 
@@ -133,42 +137,14 @@ environment:
   `scalarBlockLayout` feature. Without that feature the validator reports
   `member 4 at offset 28 is not aligned to 16`.
 
-### 3.5 `gpu.c3l` today
-
-- A pipeline is created from SPIR-V bytes and an entry point name
-  (`ShaderDesc.spirv`, `ShaderDesc.entry_point`). `gpu.c3l` finds the entry
-  point by name, so one SPIR-V module can supply several entry points.
-- `gpu.c3l` creates one Vulkan shader module for each shader field of a
-  pipeline description. Two fields with the same bytes give two Vulkan
-  shader modules.
-- Before it creates a Vulkan shader module, `gpu.c3l` reads the capability
-  list of the whole SPIR-V module. It rejects the module with
-  `UNSUPPORTED_FEATURE` if the device lacks an optional capability. Today it
-  tests `ClipDistance` and `SampleRateShading`.
-- Shader data is reached through a *root pointer*: a 64-bit GPU address in
-  the push constant block. The block starts with a fixed header: one address
-  for compute and ray tracing, two addresses for graphics and mesh. Pipeline
-  creation rejects a block that does not declare every header member as a
-  flat unsigned 64-bit integer.
-- Textures, samplers, and acceleration structures are in arrays at fixed
-  bindings of descriptor set 0. Shaders use indices stored in root data.
-  Pipeline creation rejects any other set.
-- There are no vertex input attributes. A vertex shader reads vertex data
-  through the root pointer.
-- The required device features include 64-bit integers, buffer device
-  address, runtime descriptor arrays, and non-uniform indexing. They do not
-  include `scalarBlockLayout`.
-- The `.abi` generator rejects implicit padding and tells the author which
-  `_padN` fields to add. Its documentation says to avoid `vec3`.
-
-### 3.6 Shokado today
+### 3.5 Shokado today
 
 Shokado is at version 0.1.0-alpha, released on 2026-11-30. It is a C library
 with no dependencies and an MIT license. It has an IR with a public builder, a
 verifier, a linker, an optimizer, and code generators for SPIR-V, DXIL, Metal
 AIR, and GLSL. I read its source at commit `65aabf7`.
 
-It cannot generate the shaders that `gpu.c3l` needs today:
+It cannot generate the shaders that c3sl needs:
 
 - It has no physical pointers. The SPIR-V generator uses only the `Uniform`
   and `StorageBuffer` storage classes. Its roadmap lists "References in
@@ -177,8 +153,8 @@ It cannot generate the shaders that `gpu.c3l` needs today:
 - Its stages are vertex, fragment, and compute. Its roadmap lists "Task and
   mesh stages" and "Ray tracing" under "Later".
 - It assigns descriptor sets itself: buffers in set 0, textures in set 1,
-  samplers in set 2, stored handles in set 3. `gpu.c3l` rejects every set
-  except set 0.
+  samplers in set 2, stored handles in set 3. A shader cannot choose its
+  sets.
 - Its bytecode is tied to the exact build of the library.
 
 ## 4. System overview
@@ -196,7 +172,7 @@ flowchart LR
     SPV --> BIND
     BIND --> C3C
     C3C --> APP["application"]
-    APP --> GPU["gpu.c3l pipeline creation"]
+    APP --> GPU["host library: pipeline creation"]
 ```
 
 The parts are:
@@ -208,11 +184,10 @@ The parts are:
   For `c3slc` it is the list of built-in declarations.
 - **`c3slc`**, the compiler. It is a C3 library plus a command-line program.
   It reads `.c3sl` and `.c3i` files and writes SPIR-V.
-- **The `gpu::shader` module**, shipped by `gpu.c3l` and written in c3sl. It
-  replaces the files in `include/shaders/*.glsl`. It declares the heap
-  bindings, the push header structs, and the sampling functions. Until the
-  migration of `gpu.c3l`, this module is on the local migration branch of
-  `gpu.c3l` (section 10.1).
+- **Host library modules**, written in c3sl. A host library can ship its
+  conventions as c3sl modules: its resource arrays, its push block, and
+  helper functions (language, section 9). The main user, `gpu.c3l`, ships
+  the module `gpu::shader`.
 - **A Shokado backend**, later and optional. See section 6.
 
 ## 5. Compiler pipeline
@@ -234,17 +209,16 @@ flowchart TD
    it, because a library keeps its host code in `.c3` files. `c3slc` searches
    each directory and its subdirectories. It does not read the
    `manifest.json` of a `.c3l` library: the `sources` list of a manifest
-   names the files that `c3c` compiles for the host, and shader library code
-   such as `gpu/shader/heap.c3sl` of `gpu.c3l` is not in that list. A build
-   names the library folder (`-I lib/c3sl.c3l`) or the folder of its shader
-   modules (`-I gpu`). An `import` resolves against this index, with the C3 rule
+   names the files that `c3c` compiles for the host, and the shader modules
+   of a library are not in that list. A build names the library folder
+   (`-I lib/c3sl.c3l`) or the folder of its shader modules. An `import` resolves against this index, with the C3 rule
    that an import includes sub-modules. An `import` also resolves to a module
    that an input file declares.
 2. **Parse.** The parser accepts the C3 grammar for the constructs that c3sl
    supports. A top-level declaration that c3sl does not support (for example a
    function that returns an optional) is kept as a *host-only* symbol and its
-   body is skipped. This lets a shader import a real library interface such as
-   `gpu.c3i`. The parser reads function bodies in `.c3sl` files and in shared
+   body is skipped. This lets a shader import the real interface file of a host
+   library. The parser reads function bodies in `.c3sl` files and in shared
    `.c3` files. The tree keeps the first syntax error of a body in a `.c3`
    file, and the checker reports it only when a shader calls the function, so
    an unused host function there can use any C3 feature. `c3slc --dump-tree`
@@ -377,8 +351,7 @@ Every module uses the `PhysicalStorageBuffer64` addressing model. The
 `VK_VERSION_1_3` block of `vk.xml` requires the `bufferDeviceAddress`
 feature, so this costs nothing. A `GpuPtr` is a 64-bit integer, so most
 modules also declare the `Int64` capability. Vulkan 1.3 does not require
-`shaderInt64`, but `gpu.c3l` refuses a device without it
-(`gpu/internal/vk/device.c3`). A build with `--without shaderInt64` writes
+`shaderInt64`. A build with `--without shaderInt64` writes
 the form for devices without that feature (language definition, section
 17.6): an address is a `uint[<2>]`, and `OpBitcast` makes the pointer.
 
@@ -469,8 +442,9 @@ stage is a new row plus its built-in functions.
 
 1. The main purpose is layout sharing. Only direct SPIR-V lets `c3slc` place
    every member at the offset that C3 uses.
-2. The `gpu.c3l` shader model is built on physical pointers and a push
-   constant header. SPIR-V has both as basic features.
+2. The root pointer model, a GPU address in the push constant block, is
+   built on physical pointers and push constants. SPIR-V has both as basic
+   features.
 3. The compiler has no dependency on another tool. It can be linked into a
    C3 program to compile shaders at run time.
 
@@ -499,8 +473,7 @@ The [language definition](language.md#5-layout) gives the full rules. In short:
      `c3slc` records this for each entry point.
    - `std430` accepts only the layouts that the default Vulkan rules allow.
      It needs no device feature. It reports the member, the offset, and the
-     padding that fixes the problem, as the `.abi` generator does today. A
-     project that must run without the device feature uses this profile.
+     padding that fixes the problem. A project that must run without the device feature uses this profile.
 
    The two profiles are one mechanism. `scalarBlockLayout` is one of the
    device features that a build can allow (language definition, section 14).
@@ -589,9 +562,9 @@ struct EntryReflection {
   type, and its name. A struct of a shader file is not in the text, because
   the host cannot see it.
 
-`gpu.c3l` also reads the capabilities from the SPIR-V (section 10), so it
-does not need `features`. The field is for a host that does not parse the
-SPIR-V, and it separates the features that share one capability: one
+A host that parses the SPIR-V can find most features from its capabilities
+instead. The field is for a host that does not parse the SPIR-V, and it
+separates the features that share one capability: one
 `Int64Atomics` capability can need `shaderBufferInt64Atomics`,
 `shaderSharedInt64Atomics`, or both.
 
@@ -627,8 +600,9 @@ error, unless the build asks for full names (`demo.triangle.vertex.spv`).
 
 A SPIR-V module declares its capabilities one time, for all its entry points.
 Vulkan accepts a module only if the device supports every capability that the
-module declares (rule `VUID-VkShaderModuleCreateInfo-pCode-08740`). `gpu.c3l`
-applies the same test to the whole module (section 3.5).
+module declares (rule `VUID-VkShaderModuleCreateInfo-pCode-08740`). A host
+that checks the capabilities before it creates the module applies the same
+test to the whole module.
 
 In a combined module, one entry point that needs an optional feature
 therefore blocks all the other entry points on a device without that feature.
@@ -652,8 +626,8 @@ The cost is small:
   into each file. The total size is larger.
 - There are more files. Host code does not see them, because it uses the
   constants of the generated binding.
-- Loading does not change. `gpu.c3l` already creates one Vulkan shader module
-  for each shader field of a pipeline description.
+- Loading costs nothing more. A pipeline takes one shader module for each
+  stage in any case.
 
 The SPIR-V writer can still put several entry points into one module (section
 3.4 shows that such a module is valid). A combined output can become an
@@ -661,8 +635,7 @@ option later if a use for it appears.
 
 ### The generated binding
 
-A generated binding looks like this. `c3c` 0.8.6 compiles this form, and the
-constants fit the fields of the real `gpu::ShaderDesc`.
+A generated binding looks like this. `c3c` 0.8.6 compiles this form.
 
 ```c3
 // Generated by c3slc from scene_pass.c3sl - do not edit.
@@ -752,23 +725,12 @@ done yet.
 project file can do this with an `exec` entry or a `prepare` target; both
 need `c3c --trust=full`. C3 0.8.6 adds `depends-on` between targets and
 environment variables for `exec`. The exact project file is not tested yet.
-The host code imports the generated binding and passes the bytes to
-`gpu.c3l`:
 
-```c3
-import demo::scene_pass;
-
-gpu::GraphicsPipelineDesc desc = {
-    .vertex_shader   = { .spirv = scene_pass::VERTEX_SPIRV[..],   .entry_point = scene_pass::VERTEX },
-    .fragment_shader = { .spirv = scene_pass::FRAGMENT_SPIRV[..], .entry_point = scene_pass::FRAGMENT },
-    .color_formats   = color_formats[..],
-};
-```
-
-Each shader description can also pass the reflection data of its entry
-point, as `.reflection = &scene_pass::VERTEX_REFLECTION`. Pipeline creation
-then takes `needs_scalar_block_layout` from it, and compares the stage, the
-workgroup size, the push block size, and the bindings with the SPIR-V
+The host code imports the generated binding. It gives the SPIR-V bytes and
+the entry point name of each stage to its graphics library. Section 2 of the
+language definition has an example. A host library can also take the reflection data
+of each entry point, such as `scene_pass::VERTEX_REFLECTION`, to check the
+SPIR-V against it, or to find the device features that the entry point needs
 (section 10).
 
 **At run time.** This path is for shader reload during development. The
@@ -784,164 +746,34 @@ files and the shared `.c3i` files at run time.
   entry point: the name, the SPIR-V bytes, and the reflection data, the same
   values that the binding has. On an error it returns a fault, and it
   writes the diagnostics as text, in the form of the command line.
-- `gpu.c3l` has the file `gpu/util/runtime_compile.c3`, a part of the module
-  `gpu::util` that `c3c` compiles only with the feature flag
-  `GPU_RUNTIME_COMPILE`. A program without the flag does not need the
-  compiler library. I checked with `c3c` 0.8.6 that without the flag,
-  `c3c` ignores the part and its imports. The part compiles a shader file
-  and gives a `ShaderDesc` for one entry point. It compares the layout hash
-  of the new entry point with the hash in the binding of the program. When
-  they differ, it fails with `LAYOUT_CHANGED`: a shared struct changed, so
-  the program must be built again.
+- A host library can keep the run-time compile in a part of a module that
+  `c3c` compiles only with a feature flag. A program without the flag then
+  does not need the compiler library. I checked with `c3c` 0.8.6 that
+  without the flag, `c3c` ignores the part and its imports. The main user,
+  `gpu.c3l`, does this.
+- The host compares the layout hash of the new entry point with the hash in
+  the binding of the program. When they differ, the reload fails: a shared
+  struct changed, so the program must be built again.
 
 A reload can change the body of a function, add a function, or change a
 struct of a shader file. A reload that changes a shared struct, or that
 starts to use another shared struct in GPU memory, gets a new layout hash
 and fails.
 
-## 10. Changes in `gpu.c3l`
+## 10. What a host library does
 
-These changes are the migration of `gpu.c3l` to c3sl. The branch
-`feat/c3sl-migration` of `gpu.c3l` made them. At parity (decision 13), the
-branch went up for review, and the published `gpu.c3l` took them: pull
-request 673, merged on 2026-12-05. Section 10.1 has the details.
+c3sl writes SPIR-V for Vulkan 1.3. A host library loads it and creates the
+pipelines. To run every c3sl shader, a host library does these things:
 
-| Change | Needed for |
+| Task | Needed for |
 |---|---|
-| Add a `gpu::shader` module written in c3sl: heap bindings, push header structs, sampling and ray query functions. It replaces `include/shaders/*.glsl`. | Any c3sl shader |
-| Move the declaration of `GpuAddress` to the support library and keep the name in `gpu.c3l` as an alias. `GpuPtr` has a `GpuAddress` member, so both must be in the support library. No second address type exists. Until this change, host code must cast between the two address types. | Any c3sl shader |
-| Keep the other shader-visible records (`TextureIndex`, `SamplerIndex`, the indirect command records) in the `gpu.c3l` interface file. They are there already, and the compiler does not use them. | Any c3sl shader |
-| Enable the `scalarBlockLayout` device feature when the adapter has it, and report it in `DeviceCaps`. Do not add it to the required device profile: existing projects use the std430 rules and must keep working on every device. | Only the `scalar` validation profile |
-| Add a field to `ShaderDesc` that says the shader needs `scalarBlockLayout`. Pipeline creation fails with `UNSUPPORTED_FEATURE` when the field is set and the device does not have the feature. SPIR-V has no capability for this feature, so reflection cannot find it. The generated binding has the value as a constant for each entry point. | Only the `scalar` validation profile |
-| Retire the `.abi` files and the generator part of `gpu_shaders` after the shaders are ported. GLSL shaders keep working during the move, because pipeline creation still takes any valid SPIR-V. | Cleanup |
-| Depend on the support library, and make `Vec2f`, `Vec4f`, `Vec4u`, and `Mat4f` aliases of its types. `Mat4f` changes from `float[<4>][4]` to the `std::math` type `Matrix4f`. The size, the alignment, and the storage order stay the same. Code that indexes the matrix as an array must change. Then `gpu::Mat4f` and `c3sl::Mat4f` are one type. A file that imports both libraries still writes a prefix, or the standard name `Matrix4f` (section 3.3). | One matrix type on both sides |
-| Enable the `shaderZeroInitializeWorkgroupMemory` device feature and add it to the required device profile. Vulkan 1.3 requires every device to support it, so no device is lost. SPIR-V has no capability for this feature, so reflection cannot find it. | A `@Workgroup` variable without `@noinit` |
-| Enable `shaderBufferInt64Atomics` and `shaderSharedInt64Atomics` when the adapter has them, and report them in `DeviceCaps`. | Atomic operations on `long` and `ulong` |
-| Compare the subgroup capabilities of a shader with the operation groups and the stages that the device reports in `VkPhysicalDeviceSubgroupProperties`. Pipeline creation fails with `UNSUPPORTED_FEATURE` when one is missing. | Subgroup operations |
-| Optional: use `GpuPtr{Type}` in public records where a typed address helps. | Convenience |
-| Add `ShaderDesc.reflection`, which takes the reflection data of the binding (section 8). Pipeline creation takes `needs_scalar_block_layout` from it, and fails with `SHADER_INVALID` when its stage, workgroup size, push block size, or bindings differ from the SPIR-V. Add the run-time compile in `gpu/util` behind the feature flag `GPU_RUNTIME_COMPILE` (section 9). | Parity: the consumers of `gpu.c3l` need it |
-
-The published `gpu.c3l` does not enable `shaderZeroInitializeWorkgroupMemory`
-or the two 64-bit atomics features, and it does not read the subgroup
-properties. I checked its device code on 2026-12-02. On the migration
-branch, every row is done except the optional row (section 10.1, steps 4
-and 5 of the plan to parity).
-
-Shader loading does not change. `gpu.c3l` already takes separate bytes for
-each shader field, so one SPIR-V file for each entry point fits the present
-`ShaderDesc`.
-
-The push block validator does not change. `c3slc` writes the header that
-`gpu.c3l` expects, because the header is a struct in `gpu::shader`. I checked
-with `c3c` 0.8.6 and the real `gpu` module that these generic header structs
-have the sizes of `INLINE_ROOT_OFFSET_COMPUTE` and
-`INLINE_ROOT_OFFSET_GRAPHICS`.
-
-### 10.1 The migration branch
-
-Phase 3 has these steps. Each step ends with a commit. The exit condition
-counts an item as open when the language definition marks it "planned" or
-"phase 3". An item marked "later" stays deferred. All steps are done, and the
-language definition marks no item "planned" or "phase 3", so phase 3 is
-done.
-
-| Step | Content | State |
-|---|---|---|
-| 1 | Statements: `switch` with `nextcase` to the following case, `foreach` over a fixed array or a vector, and `defer`. `foreach` over the output slice of a mesh shader comes with the mesh stages. | Done |
-| 2 | Methods: `self` and `&self`, static calls, and a call on an element in GPU memory that changes it in place. | Done |
-| 3 | Generic functions. | Done |
-| 4 | Compile time: `$if`, `$assert`, `$feat(...)`, and constant initializer lists. `sprites.c3sl` needs the constant lists. | Done. `sprites.c3sl` now compiles, and `spirv-val` accepts both of its entry points. |
-| 5 | Shared functions in `.c3` files, with `tlocal` variables. A write to a bitstruct field. | Done. `random.c3` and `shared_random.c3sl` test the shared functions; `flags.c3sl` writes bitstruct fields in GPU memory. Initializer lists for a bitstruct came with the writes. |
-| 6 | The rest of the `std::math` subset, such as `select`. | Done: `select`, `atan2`, the hyperbolic functions, `deg_to_rad`, `rad_to_deg`, `sqr`, and `hypot`. A `double` argument of a function whose GLSL.std.450 instruction takes no 64-bit float is now an error; before, `spirv-val` rejected the output. |
-| 7 | Subgroup operations, and the subgroup groups that each entry point needs, in the binding. `particles.c3sl` needs them. | Done |
-| 8 | Source line information in the SPIR-V. | Done |
-
-Phase 4 has these steps. Each step ends with a commit. The exit condition
-is the one in section 13: the `gpu.c3l` mesh and ray tests run from c3sl on
-the migration branch. Phase 4 is done: no mesh or ray shader of the
-migration branch is GLSL. The test machine has an NVIDIA GeForce RTX 4090, which
-has `VK_EXT_mesh_shader`, `VK_KHR_ray_query`, and
-`VK_KHR_ray_tracing_pipeline` (`vulkaninfo`, 2026-12-04).
-
-| Step | Content | State |
-|---|---|---|
-| 1 | Task and mesh stages: `@Task`, `@Mesh`, `@MeshLimits`, the output slices, `set_mesh_outputs`, `emit_mesh_tasks`, and the task payload. `meshlet.mesh`, `simple.task`, and `mesh_args.comp` of `gpu.c3l` become c3sl, and `test_vk_mesh_draw` runs them. | Done |
-| 2 | Ray queries: the `RayQuery` type and its methods, and the acceleration structure heap in `gpu::shader`. `ray_query_triangle`, `ray_query_aabb`, `ray_query_include`, and the three `bad_ray_query_*` shaders become c3sl. | Done. The triangle and AABB query tests and the heap reflection test of `gpu.c3l` run the c3sl shaders on lavapipe. The object-to-world and world-to-object matrices came in step 1 of the plan to parity (section 10.1). |
-| 3 | The six ray tracing stages: their built-in values, the payload, the hit attribute, the callable data, `trace_ray`, `report_hit`, `ignore_intersection`, `terminate_ray`, and `execute_callable`. `ray_stage.*`, `ray_bad_root.rgen`, the `ray_trace_functional*` shaders, and `ray_trace_indirect.comp` become c3sl. | Done. The ray tracing pipeline test, the functional trace test, and the reflection tests of `gpu.c3l` run the c3sl shaders. A helper function that passes a payload pointer on to `trace_ray` came in step 1 of the plan to parity (section 10.1). |
-
-`gpu.c3l` takes the migration when c3sl has parity. Parity has three parts:
-
-- Each declaration form of the `.abi` schema (`const`, `type Name : scalar`,
-  `struct`, `root`, `push`, `push compute`, `push graphics`, and
-  `extern struct`) and each field type has a c3sl form with the same layout,
-  and `c3slc` compiles the shaders that use them. Then the `.abi` files and
-  the generator part of `gpu_shaders` can retire.
-- No test shader or example of `gpu.c3l` is GLSL.
-- The run-time compile of phase 5 works in `gpu.c3l`, because its consumers
-  need it.
-
-Until then:
-
-- The published `gpu.c3l` does not change.
-- The branch `feat/c3sl-migration` of `gpu.c3l` does the migration step by
-  step. It was not pushed before parity. It makes a change of the table above
-  when a c3sl step needs it. The `gpu::shader` module is on this branch. The
-  branch started as the local branch `c3sl-migration`; before the review,
-  the messages of its commits lost the note that they are not for
-  publication.
-- The branch has its own worktree, so the main checkout does not change.
-  The worktree folder has the name `gpu.c3l` in a separate parent folder,
-  for example `c3sl-migration/gpu.c3l` beside the main checkout. `c3c` finds
-  a library by the `.c3l` ending of its folder name. Pass the parent folder
-  and the worktree's `lib` folder to `c3c` with `--libdir`.
-- The GPU tests and the application tests run against this branch. They
-  are the real application test of c3sl.
-- The c3sl repository does not depend on the branch. Its unit tests, the
-  layout test, and the `spirv-val` checks need no GPU and no `gpu.c3l`.
-- At parity, the branch goes up for review as a pull request of `gpu.c3l`,
-  and the migration finishes there. It is pull request 673 of `gpu.c3l`,
-  opened on 2026-12-04 and merged on 2026-12-05.
-- The c3sl repository is public at
-  <https://github.com/fesoliveira014/c3sl>. `gpu.c3l` pins it as the
-  submodule `lib/c3sl`, and its release bundle records it as a component
-  (decision 15).
-
-**Plan to parity (2026-12-04).** Each step ends with a commit.
-
-| Step | Content | State |
-|---|---|---|
-| 1 | The gaps of phase 4: the subgroup built-in values in the ray tracing stages, the object-to-world and world-to-object matrices, and a payload pointer that a helper passes to `trace_ray`. | Done. The subgroup values were not a gap: `@SubgroupSize` and `@SubgroupInvocationId` already worked in every stage, and `spirv-val` rejects `@SubgroupId` and `@NumSubgroups` in the ray tracing stages, as `c3slc` does. The matrices are a `Mat4f` (language, sections 8.5 and 8.6). `c3slc` follows a payload pointer through the pointer parameters of the calls. |
-| 2 | A design for each deferred item of language section 17. | Done. Language sections 17.1 to 17.6. Each SPIR-V form passes `spirv-val`, and each C3 form compiles with `c3c`. Two findings changed the plan of an item: an image atomic needs an image variable with an explicit format, and the barrier check gives a warning, not an error. |
-| 3 | The remaining GLSL test shaders of `gpu.c3l` in c3sl: 35 compute shaders in `test/shaders`. | Done. 32 are c3sl. Three reflection fixtures are SPIR-V assembly, as seven fixtures were already, because they test push blocks or bindings that c3sl does not write: a buffer reference in the push block (`root_ref`), a struct in the push block (`root_nested`; `c3slc` writes the members of a nested push struct as members of the block), and a combined image sampler (`bad_binding`). The shared types moved from `test/abi` to `test/shaders/*.c3i`, so the test ABI schemas are gone. `gpu::shader` has `fetch`, `fetch_ms`, and `fetch_ms_uint`, which replace `multisample_heap.glsl`. |
-| 4 | The rows of the table in section 10 that are not done, and the retirement of the `.abi` files and of the generator part of `gpu_shaders`. | Done. The device enables `scalarBlockLayout`, `shaderBufferInt64Atomics`, and `shaderSharedInt64Atomics` when the adapter has them, and reports them and the subgroup properties in `DeviceCaps`. `ShaderDesc.needs_scalar_block_layout` takes the binding constant. Pipeline creation fails with `UNSUPPORTED_FEATURE` for a missing subgroup group or stage, and for a 64-bit atomic on memory without its feature. The atomic check follows the pointer operand of each atomic instruction to its storage class (`VUID-RuntimeSpirv-None-06278` and `-06279`). The vector names and `Mat4f` are aliases of the support library types, but a file that imports both libraries keeps the module prefix (section 3.3). The `.abi` files and the schema part of `gpu_shaders` are gone. Each `.abi` form has a C3 form, which the shader ABI page of `gpu.c3l` lists. The generated files are hand-written now, and the GLSL headers stay for GLSL shaders. The optional row, `GpuPtr{Type}` in public records, is not done: it changes public records, and no shader needs it. |
-| 5 | Phase 5: the run-time compile in `gpu.c3l`. | Done. `c3slc` writes the reflection data in the binding, and `c3slc::compile_shaders` compiles in memory (sections 8 and 9). `ShaderDesc.reflection` takes the reflection data; for 25 test shaders of every stage it agrees with the SPIR-V that SPIRV-Reflect reads. The `push_size` of each one is the size of the push block that SPIRV-Reflect reports. The example `shader_reload` of `gpu.c3l` reloads a shader without a restart: a new function body runs, a syntax error keeps the old pipeline and prints the diagnostic, and a changed shared struct gives `LAYOUT_CHANGED`. The run-time compile gives the same SPIR-V bytes as the build. |
-| 6 | The review: rebase on the `gpu.c3l` main branch, change the old commit messages, and open the pull request. | Done. The branch is rebased on the main branch of 2026-12-04. Its first commit adds c3sl as the submodule `lib/c3sl`, and CI builds `c3slc` (decision 15). The commits adapt to the changes of the main branch: `get_span_address`, `get_queue`, and `AdapterList.get` cannot fail, and `INVALID_ARGUMENT` is gone. The last commit rewrites the getting-started guide of `gpu.c3l` for c3sl, with a section for GLSL, and the release consumer of CI compiles its shader with `c3slc`. The full local test sweep passes, except one `vk_core` test that also fails on the main branch. Pull request 673 of `gpu.c3l`, merged on 2026-12-05. |
-
-**State of the branch after phase 1 (2026-12-03).** The branch has one
-commit on top of `gpu.c3l` `dbb43613`:
-
-- The getting-started compute example uses a c3sl shader. Its shared types
-  are in `examples/getting_started/shaders/doubler.c3i`, and the host uses
-  the generated binding.
-- `test/c3sl` is a GPU test: a workgroup histogram with a zero-initialized
-  workgroup array, a pointer parameter, atomic operations on workgroup and
-  GPU memory, and a barrier. The result must match the CPU.
-- `create_device` requires and enables `shaderZeroInitializeWorkgroupMemory`
-  (the row of the table above). The `vk.xml` file of Vulkan SDK 1.4.357.0
-  lists it in the feature requirements of `VK_VERSION_1_3`.
-- `scripts/build_shaders.py` compiles the c3sl shaders with `c3slc`.
-
-Both programs pass on an NVIDIA GeForce RTX 4090 with the Vulkan validation
-layer on. Without the enable of `shaderZeroInitializeWorkgroupMemory`, the
-layer reports `VUID-RuntimeSpirv-shaderZeroInitializeWorkgroupMemory-06372`
-for the histogram, so the device change is necessary. The `vk_core` tests of
-`gpu.c3l` pass, except `device_context_submits_and_reads_back_before_teardown`,
-which fails on this machine with and without the branch change.
-
-The other rows of the table are not done yet. Host code casts
-`gpu::GpuAddress` to `c3sl::GpuAddress`, and no example needs
-`scalarBlockLayout` yet. The `gpu.c3l` document `docs/getting_started.md`
-still describes the GLSL shader.
+| Take the SPIR-V bytes and the entry point name of each stage from the binding (section 8). | Every shader |
+| Enable `scalarBlockLayout` when the device has it. Refuse an entry point whose constant `<ENTRY>_NEEDS_SCALAR_BLOCK_LAYOUT` is `true` on a device without it. SPIR-V has no capability for this feature, so the SPIR-V does not show it. | The `scalar` validation profile |
+| Enable `shaderZeroInitializeWorkgroupMemory`. The `VK_VERSION_1_3` feature requirements of `vk.xml` include it, so every Vulkan 1.3 device has it. SPIR-V has no capability for it either. Without it, the validation layer reports `VUID-RuntimeSpirv-shaderZeroInitializeWorkgroupMemory-06372`. | A `@Workgroup` variable without `@noinit` |
+| Enable `shaderInt64` when the device has it. For a device without it, build with `--without shaderInt64` (language, section 17.6). | `GpuPtr` and the 64-bit integer types |
+| Enable `shaderBufferInt64Atomics` and `shaderSharedInt64Atomics` when the device has them. | Atomic operations on `long` and `ulong` |
+| Compare the constant `<ENTRY>_SUBGROUP_OPERATIONS`, or the subgroup capabilities of the SPIR-V, and the stage with the groups and the stages that `VkPhysicalDeviceSubgroupProperties` reports. | Subgroup operations |
+| Optional: compare the reflection data (section 8) with the SPIR-V, and take the device features from it. | Checks before pipeline creation |
 
 ## 11. Repository layout
 
@@ -971,10 +803,11 @@ when it has code.
   `$reflect`. `c3c` is the reference.
 - **SPIR-V validity.** Every module that a test produces goes through
   `spirv-val` for the Vulkan 1.3 environment.
-- **Behavior.** The existing GLSL test shaders of `gpu.c3l` are the
-  reference. Each one is ported to c3sl and run through `gpu.c3l` on a
-  software Vulkan driver. The results must match. The tests use the local
-  migration branch of `gpu.c3l` (section 10.1).
+- **Behavior on a GPU.** The tests of c3sl need no GPU. The main user,
+  `gpu.c3l`, pins c3sl as a submodule and runs c3sl shaders of every stage
+  in its GPU tests. Among them is a workgroup histogram with more than one
+  workgroup, whose result must match the CPU. A change of c3sl reaches those
+  tests when `gpu.c3l` moves its pin.
 - **Diagnostics.** Each compile error has a test with the expected message.
 - **C3 validity.** Each test shader also goes through the C3 type checker
   (`c3c compile -C -D C3SL`). This keeps the rule that a shader is valid C3.
@@ -1008,9 +841,6 @@ when it has code.
   The cases are compute bodies, so a vertex or fragment feature has its test
   shader in `test/shaders`, such as `quad.c3sl`. `subgroups.c3sl` has the
   quad operations in a fragment entry point.
-- **Shared memory.** A test shader with a workgroup variable, an atomic
-  operation, and a barrier runs with more than one workgroup. The result must
-  match the result that the host computes.
 - **Continuous integration.** `.github/workflows/ci.yml` runs on Linux for
   each push to `main`, each tag, and each pull request. It installs `c3c`
   0.8.6 and the Vulkan SDK 1.4.357.0, for `spirv-val`. Then it builds
@@ -1020,61 +850,48 @@ when it has code.
 
 ## 13. Roadmap
 
-| Phase | Content | Done when |
+| Phase | Content | State |
 |---|---|---|
-| 1. Compute | Parser for shared declarations and function bodies. Layout engine and layout checks. `GpuPtr{Type}`. Push block. Module variables (`tlocal` and `@Workgroup`), local pointers, atomic operations, and barriers. SPIR-V writer for compute. | The `gpu.c3l` getting-started compute example runs from a `.c3sl` file. A compute shader with a workgroup variable, an atomic operation, and a barrier gives the correct result. The layout test passes. |
-| 2. Graphics | Vertex and fragment stages, stage inputs and outputs, resource arrays, texture functions, the matrix types, the `gpu::shader` module, several entry points in one shader file. | The `gpu.c3l` graphics test shaders run from c3sl. |
-| 3. Language breadth | Methods, generic structs and functions, `switch`, `foreach`, shared functions in `.c3` files, the rest of the `std::math` subset, subgroup operations, source line information. | The language definition has no "planned" item in the core sections. |
-| 4. Mesh and ray tracing | Task and mesh stages, the task payload that a task workgroup shares, ray queries, the six ray tracing stages. | The `gpu.c3l` mesh and ray tests run from c3sl. |
-| 5. Run-time compile | The compiler as a library in a host program, shader reload, reflection data in the binding, read by `gpu.c3l`, and the layout hash (sections 8 and 9). | A sample reloads a shader without a restart. |
-| 6. Shokado backend | Only when Shokado has physical pointers and push constants. | A c3sl shader runs on a second graphics API. |
+| 1. Compute | Parser for shared declarations and function bodies. Layout engine and layout checks. `GpuPtr{Type}`. Push block. Module variables (`tlocal` and `@Workgroup`), local pointers, atomic operations, and barriers. SPIR-V writer for compute. | Done |
+| 2. Graphics | Vertex and fragment stages, stage inputs and outputs, resource arrays, texture functions, the matrix types, several entry points in one shader file. | Done |
+| 3. Language breadth | Methods, generic structs and functions, `switch`, `foreach`, shared functions in `.c3` files, the rest of the `std::math` subset, subgroup operations, source line information. | Done |
+| 4. Mesh and ray tracing | Task and mesh stages, the task payload that a task workgroup shares, ray queries, the six ray tracing stages. | Done |
+| 5. Run-time compile | The compiler as a library in a host program, shader reload, reflection data in the binding, and the layout hash (sections 8 and 9). | Done |
+| 6. Shokado backend | Only when Shokado has physical pointers and push constants. | Deferred |
 
-The published `gpu.c3l` takes the migration (section 10) when c3sl has
-parity (section 10.1). Phase 5 is part of parity. Before that, the branch
-`feat/c3sl-migration` of `gpu.c3l` takes each change when a step needs it.
-Phase 6 stays deferred until Shokado has physical pointers and push
-constants.
-
-Phase 2 has these steps. Each step ends with a commit. All steps are done,
-so phase 2 is done.
-
-| Step | Content | State |
-|---|---|---|
-| 1 | Vertex and fragment entry points: built-in values, `@Location` values, interface structs, interpolation, `discard()`, the derivatives, several entry points in one file. | Done |
-| 2 | Resources: `@Binding` variables, the texture and sampler types and their methods, resource arrays with non-uniform indexing. | Done |
-| 3 | The matrix types and the `std::math` subset that the test shaders use. | Done. `test/shaders/transform.c3sl` uses each matrix operation, and `test/data/conformance/matrix_bodies.txt` checks the rules against `c3c`. On the migration branch, `root_matrix_array.c3sl` multiplies a `Matrix4f` from a root struct on the GPU, and its test passes. |
-| 4 | The `gpu::shader` module on the migration branch: the graphics push header and the heap helpers. | Done: `gpu/shader/heap.c3sl`. `spirv-val` accepts each function, and the file passes the C3 type checker. |
-| 5 | The `gpu.c3l` graphics test shaders in c3sl on the migration branch, run on the GPU. | Done: 11 c3sl files with 14 entry points replace their GLSL. The `vk_core`, `vk_unified_layouts`, and `vk_optional_generated_work` tests pass, except one test that uses no shader and also fails without the change. |
+Phases 1 to 5 are in c3sl v0.1.0 (2026-12-05). Each phase was done when the
+shaders of its stages ran from c3sl in the GPU tests of `gpu.c3l`. The steps
+of each phase are in the git history of this document. Phase 6 stays
+deferred until Shokado has physical pointers and push constants.
 
 ## 14. Decisions
 
 | # | Subject | Decision | Status |
 |---|---|---|---|
-| 1 | Validation profile | `scalar` is the default. `std430` is a supported build option, because `gpu.c3l` is in use in several projects that follow the std430 rules. | Confirmed |
+| 1 | Validation profile | `scalar` is the default. `std430` is a supported build option, because existing projects follow the std430 rules. | Confirmed |
 | 2 | Attribute names | `@CamelCase`, declared with `attrdef`: `@Vertex`, `@Location(0)`. | Confirmed |
 | 3 | Implementation language | C3. | Confirmed |
 | 4 | SPIR-V output | One file for each entry point: `triangle.c3sl` with `vertex` and `fragment` gives `triangle.vertex.spv` and `triangle.fragment.spv`. | Confirmed. It replaces the first decision, one file for each shader module. |
-| 5 | Host binding | One generated C3 file for each shader module. For each entry point it has the embedded bytes, the name, the feature constants, and the reflection data (section 8). It also has the layout checks. It has no shared declarations. | Confirmed; the form follows decision 4. Changed on 2026-12-04 with the owner's agreement: the binding also has the reflection data, so `gpu.c3l` reads it with no parser and no second file. |
-| 6 | `scalarBlockLayout` at pipeline creation | `ShaderDesc` in `gpu.c3l` gets a new field. | Confirmed |
-| 7 | Vector and matrix types | `gpu.c3l` uses the support library types. Those types are the C3 vectors and the `std::math` matrix types, so no conversion exists. | Confirmed as a direction. The design is in section 4.2 of the language definition. |
-| 8 | GPU pointer | `struct GpuPtr <Pointee> { GpuAddress address; }` replaces the first form, `typedef Ptr <Pointee> = ulong;`. `GpuAddress` is the existing `gpu.c3l` type, moved and not declared a second time. | Confirmed, with the set of operations in the notes below. |
+| 5 | Host binding | One generated C3 file for each shader module. For each entry point it has the embedded bytes, the name, the feature constants, and the reflection data (section 8). It also has the layout checks. It has no shared declarations. | Confirmed; the form follows decision 4. Changed on 2026-12-04 with the owner's agreement: the binding also has the reflection data, so a host reads it with no parser and no second file. |
+| 6 | `scalarBlockLayout` at pipeline creation | The binding says for each entry point whether it needs `scalarBlockLayout`. The host library takes the value when it creates a pipeline. | Confirmed |
+| 7 | Vector and matrix types | The host and the shader use the support library types. Those types are the C3 vectors and the `std::math` matrix types, so no conversion exists. | Confirmed as a direction. The design is in section 4.2 of the language definition. |
+| 8 | GPU pointer | `struct GpuPtr <Pointee> { GpuAddress address; }` replaces the first form, `typedef Ptr <Pointee> = ulong;`. `GpuAddress` is declared one time, in the support library. | Confirmed, with the set of operations in the notes below. |
 | 9 | `bool` in GPU memory | Not allowed. A `bool` stored as an 8-bit integer would make a shader need the optional 8-bit storage features because of one member. | Confirmed |
 | 10 | Read-only pointers | `GpuConstPtr{Type}`, a form of `GpuPtr` without the write operations. It changes no behavior in Vulkan: `c3c` refuses a write, and the SPIR-V only gets the `NonWritable` decoration (language definition, section 17.1). | Confirmed on 2026-12-02 as deferred. Changed on 2026-12-05 with the owner's agreement: implemented. |
 | 11 | Mutable module variables | They are in the language. The declaration always names one of two kinds: `tlocal` for one invocation, `@Workgroup` for one workgroup. A mutable global variable with neither is an error. A workgroup variable starts at zero unless it has `@noinit`. | Confirmed |
 | 12 | Atomics, barriers, and workgroup memory | The atomic operations of the C3 standard library, with a local pointer as the target. `&ptr[i].member` is legal and gives a local pointer into GPU memory. Two barrier functions. Subgroup operations with the GLSL names. Section 16 of the language definition has the design. | Confirmed. Extended on 2026-12-05 with the owner's agreement by the designs of section 17 of the language definition, such as a third barrier function, `subgroup_barrier`. |
-| 13 | `gpu.c3l` during development | c3sl is self-contained. The branch `feat/c3sl-migration` of `gpu.c3l` is the test bench and the real application test. It goes up for review when c3sl has parity: the `.abi` forms, no GLSL test shader, and the run-time compile of phase 5 (section 10.1). The published `gpu.c3l` takes the migration through that review. | Confirmed on 2026-12-03. Changed on 2026-12-04: the branch goes up for review at parity, and phase 5 is part of parity. The review merged on 2026-12-05. |
-| 14 | Run-time compile | The compiler library is `lib/c3slc.c3l`. The run-time compile of `gpu.c3l` is a part of `gpu::util` behind the feature flag `GPU_RUNTIME_COMPILE`, so a program without the flag does not link the compiler. `c3slc` writes the reflection data in the binding (decision 5), and `gpu.c3l` compares it with the SPIR-V. A reload compares the layout hash of the new entry point with the hash in the binding, and fails when they differ. | Confirmed on 2026-12-04. A reload that starts to use another shared struct also fails, and that is accepted: the `.c3i` files define the ABI, most shaders use it as it is, and new data usually comes with a new struct, which needs a rebuild in any case. |
-| 15 | How `gpu.c3l` gets c3sl | The c3sl repository is public. `gpu.c3l` pins it as the submodule `lib/c3sl`, like its binding packages, and its release bundle records it as a component. A program that uses the release clones c3sl at that commit, because `gpu` depends on `c3sl.c3l` and the shaders need `c3slc`. c3sl is under the MIT license, as `gpu.c3l` is. | Confirmed on 2026-12-04 |
+| 13 | Tests on a GPU | c3sl is self-contained: its tests need no GPU and no host library. The main user, `gpu.c3l`, is the real application test: it runs c3sl shaders in its GPU tests. | Confirmed on 2026-12-03. Changed on 2026-12-04. The migration of `gpu.c3l` that it planned was merged on 2026-12-05. |
+| 14 | Run-time compile | The compiler library is `lib/c3slc.c3l`. A host library can keep its run-time compile behind a feature flag, so a program without the flag does not link the compiler. `c3slc` writes the reflection data in the binding (decision 5), and the host can compare it with the SPIR-V. A reload compares the layout hash of the new entry point with the hash in the binding, and fails when they differ. | Confirmed on 2026-12-04. A reload that starts to use another shared struct also fails, and that is accepted: the `.c3i` files define the ABI, most shaders use it as it is, and new data usually comes with a new struct, which needs a rebuild in any case. |
+| 15 | How a host library gets c3sl | The c3sl repository is public, under the MIT license. A host library pins it as a git submodule. Git tags mark the releases of c3sl. A host needs the support library `c3sl.c3l` for its shared files, and `c3slc` for its shaders. | Confirmed on 2026-12-04. The first tag, `v0.1.0`, is from 2026-12-05. |
 
-The confirmations of decisions 1 to 12 are from 2026-12-02.
+The confirmations of decisions 1 to 12 are from 2026-12-02. On 2026-12-05,
+with the owner's agreement, decisions 1, 6, 7, 8, 13, 14, and 15 were
+reworded without the details of `gpu.c3l`. No decision changed.
 
 Notes on decision 1:
 
 - `scalarBlockLayout` has been a core optional feature since Vulkan 1.2 and
   is required by Vulkan 1.4.
-- The C3 structs that the `.abi` generator writes today already pass the
-  `std430` rules, because the generator demands explicit padding. A project
-  can move them into a `.c3i` file with no change.
 - An entry point that is built with the `scalar` profile and uses only
   `std430`-valid types needs no device feature.
 
@@ -1109,10 +926,6 @@ Notes on decision 8:
   overloading, so `store(index, value)` cannot exist beside `store(value)`.
 - The `&[]` operator is added. Without it C3 rejects a store to one member of
   an element, and a shader would have to read and write whole elements.
-- Until the migration of `gpu.c3l`, the published `gpu.c3l` still declares
-  its own `GpuAddress`, so a program that uses both libraries casts between
-  the two types. The migration branch makes `gpu::GpuAddress` an alias of
-  the support library type (decision 13, section 10.1).
 
 Notes on decisions 11 and 12:
 
@@ -1138,9 +951,8 @@ Notes on decisions 11 and 12:
 - The confirmation of decisions 11 and 12 covers six points: the two
   declaration forms, `&ptr[i]` as a local pointer, the `std::atomic` names on
   plain integers, the two barrier functions, the zero value of a workgroup
-  variable, and the phase of each part (section 13). The zero value puts
-  `shaderZeroInitializeWorkgroupMemory` in the required device profile of
-  `gpu.c3l` at its migration (section 10).
+  variable, and the phase of each part (section 13). The zero value needs
+  the device feature `shaderZeroInitializeWorkgroupMemory` (section 10).
 
 No decision is open. The deferred items of section 17 of the language
 definition are implemented.

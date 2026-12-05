@@ -10,33 +10,12 @@ is [`gpu.c3l`](https://github.com/fesoliveira014/gpu.c3l). The project targets
 
 ## Status
 
-The support library, the lexer, the module search, the parser, and the `c3slc`
-command line exist. The checker, the c3sl IR, and the SPIR-V writer exist
-for compute shaders, with module variables, local pointers, atomic
-operations, and barriers. `c3slc` writes the SPIR-V files and the generated
-C3 binding, and it checks the `std430` layout profile and the `@Std430`
-attribute. Phase 1 is done: the `gpu.c3l` getting-started example and a
-workgroup histogram run from c3sl on the migration branch (architecture,
-section 10.1). Phase 2, the graphics stages and the matrix types, is done:
-the `gpu.c3l` graphics test shaders and its matrix root test run from c3sl
-on the migration branch. Phase 3, the language breadth, is done: methods,
-generic functions, `switch`, `foreach`, `defer`, the compile-time forms,
-shared `.c3` functions, the `std::math` subset, subgroup operations, and
-source lines (`-g`). Phase 4, the mesh and ray tracing stages, is done:
-the task and mesh stages, ray queries, and the six ray tracing stages. The
-`gpu.c3l` mesh, ray query, and ray tracing tests run from c3sl on the
-migration branch (architecture, section 10.1). The work now goes to parity
-with `gpu.c3l`. The gaps of phase 4, the designs for the deferred items, the
-port of the remaining GLSL test shaders, the device feature checks, and the
-`.abi` retirement are done. Phase 5, the run-time compile, is done: the
-binding has the reflection data, the compiler is also a library
-(`lib/c3slc.c3l`), and a `gpu.c3l` sample reloads a shader without a
-restart. The migration is merged into `gpu.c3l` (pull request 673, on
-2026-12-05), which pins c3sl as the submodule `lib/c3sl` (architecture,
-section 10.1). The six designed items of language section 17 are
-implemented: `GpuConstPtr`, the `float` and texel atomics, `Atomic{Type}`,
-the barrier warning, the subgroup barrier and rotate, and
-`--without shaderInt64`. Phase 6 stays deferred.
+c3sl v0.1.0 (2026-12-05) implements the design: the compute, graphics,
+mesh, and ray tracing stages, the language breadth, the run-time compile
+(`lib/c3slc.c3l`), and the six designed items of language section 17.
+Phase 6, the Shokado backend, stays deferred. `gpu.c3l` is the main user: it
+pins c3sl as the submodule `lib/c3sl` and runs c3sl shaders in its GPU
+tests. Git tags mark the releases.
 These documents are the source of truth:
 
 - [docs/architecture.md](docs/architecture.md): the parts of the system, the
@@ -54,7 +33,8 @@ These documents are the source of truth:
   files.
 - Read the section of the design that owns the behavior. A change of
   behavior updates that section in the same change.
-- Work in the order of the roadmap. The first phase is the compute stage.
+- Follow the roadmap (architecture, section 13). Phases 1 to 5 are done, and
+  phase 6 waits for Shokado.
 - Do not change a confirmed decision of the decision record without the
   agreement of the repository owner.
 
