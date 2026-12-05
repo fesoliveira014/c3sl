@@ -470,7 +470,12 @@ beside `store(value)`. The index operators do the indexed access.
   that the host gives it. The host must keep the memory alive.
 - The address must have the C3 alignment of the pointee type. `c3slc` writes
   that alignment on every load and store. There is no separate
-  "reference alignment" setting as in GLSL.
+  "reference alignment" setting as in GLSL. A host that puts several records
+  in one buffer must round the offset of each record up to the
+  `Type::alignment` of that record. A record without the padding of its
+  std430 form can be smaller, so records that were aligned back to back can
+  lose their alignment. A load from a misaligned address reads wrong values,
+  and neither compiler can report it.
 - **In GPU memory** a `GpuPtr` is one unsigned 64-bit integer. The push
   constant block therefore stays flat.
 - A record with a plain `GpuAddress` member still works. A shader makes a
