@@ -48,6 +48,7 @@ struct GlobalInfo {
     TypeId type;
     GlobalKind kind;
     bool noinit;
+    bool dynamic;
     uint constant;
     uint set;
     uint binding;
@@ -81,7 +82,12 @@ fn uint Checker.read_global(&self, uint symbol, Decl decl, SourceSpan span) {
     AttributeSet attributes = self.read_attributes(context, decl.attributes);
     Tag* binding = self.find_tag(attributes, "c3sl.binding");
     Tag* buffer = self.find_tag(attributes, "c3sl.buffer");
-    if (buffer) return self.read_buffer_global(symbol, decl, binding, buffer, span);
+    bool dynamic = self.find_tag(attributes, "c3sl.offset") != null;
+    if (buffer) return self.read_buffer_global(symbol, decl, binding, buffer, dynamic, span);
+    if (dynamic) {
+        self.error(span, "'@Dynamic' needs '@Uniform' or '@Storage': only a buffer binding has a dynamic offset");
+        return 0;
+    }
     if (binding) return self.read_resource_global(symbol, decl, binding, span);
     Tag* storage = self.find_tag(attributes, "c3sl.storage");
     bool workgroup = storage && storage.value.kind == STRING && storage.value.text == "workgroup";

@@ -170,6 +170,7 @@ struct Global {
     TypeId type;
     GlobalKind kind;
     bool noinit;
+    bool dynamic;
     uint constant;
     uint set;
     uint binding;

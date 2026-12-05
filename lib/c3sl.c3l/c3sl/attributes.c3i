@@ -71,5 +71,6 @@ attrdef @CallableData   = @tag("c3sl.io", "callable_data");
 attrdef @Binding(set, binding) = @tag("c3sl.binding", { set, binding });
 attrdef @Uniform               = @tag("c3sl.buffer", "uniform");
 attrdef @Storage               = @tag("c3sl.buffer", "storage");
+attrdef @Dynamic               = @tag("c3sl.offset", "dynamic");
 attrdef @Workgroup             = @tag("c3sl.storage", "workgroup");
 attrdef @Std430                = @tag("c3sl.layout", "std430");

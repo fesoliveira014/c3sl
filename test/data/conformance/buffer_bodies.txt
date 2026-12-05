@@ -34,3 +34,10 @@ float[] totals @Binding(0, 0) @Storage; @@ f = atomic::fetch_add(&totals[u], 1.5
 struct Counters { Atomic{uint} visible; uint plain; } Counters counters @Binding(0, 0) @Storage; @@ u = counters.visible.add(1u);
 uint[] bins @Binding(0, 0) @Storage; fn void bump(uint* bin) { atomic::fetch_add(bin, 1u); } @@ bump(&bins[u]); bump(&bins[0]);
 uint[] bins @Binding(0, 0) @Storage; fn void clear(uint* bin) { *bin = 0; } @@ clear(&bins[u]);
+
+# Buffers with a dynamic offset
+struct Frame { float time; uint count; } Frame frame @Binding(0, 0) @Uniform @Dynamic; @@ f = frame.time;
+float[] weights @Binding(0, 0) @Storage @Dynamic; @@ if (u < weights.len) weights[u] = f;
+uint total @Binding(0, 0) @Storage @Dynamic; @@ atomic::fetch_add(&total, 1u);
+reject: tlocal uint n @Dynamic; @@ n = u; # only a buffer binding has a dynamic offset
+reject: Image2d{float} picture @Binding(0, 0) @Dynamic; @@ fv = picture.load({ 0, 0 }).xyz; # only a buffer binding has a dynamic offset

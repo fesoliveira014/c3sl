@@ -91,6 +91,7 @@ fn Module lower_program(Checker* checker, Allocator allocator) {
                 .type     = global.type,
                 .kind     = global.kind,
                 .noinit   = global.noinit,
+                .dynamic  = global.dynamic,
                 .constant = constant,
                 .set         = global.set,
                 .binding     = global.binding,

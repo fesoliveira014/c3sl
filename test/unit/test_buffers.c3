@@ -112,6 +112,19 @@ fn void compute(uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) 
     assert(!reflection.needs_scalar_block_layout);
 }
 
+fn void test_reflection_of_dynamic_buffers() @test {
+    c3sl::EntryReflection reflection = reflect_shader(`
+struct Frame { float time; uint count; }
+Frame  frame  @Binding(0, 0) @Uniform @Dynamic;
+uint[] counts @Binding(0, 1) @Storage @Dynamic;
+fn void compute(uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {
+    if (id.x < counts.len) counts[id.x] = frame.count;
+}`);
+    assert(reflection.bindings.len == 2, "%d", reflection.bindings.len);
+    assert(binding_is(reflection.bindings[0], set: 0, binding: 0, count: 1, descriptor_type: 8));
+    assert(binding_is(reflection.bindings[1], set: 0, binding: 1, count: 1, descriptor_type: 9));
+}
+
 fn void test_a_store_in_a_vertex_shader_needs_its_feature() @test {
     c3sl::EntryReflection reflection = reflect_shader(BUFFERS +++ `
 fn float[<4>] vertex(uint index @VertexIndex) @Vertex {
@@ -173,4 +186,6 @@ fn void test_buffer_errors() @test {
     expect_check_error(
         compute_text(BUFFERS, "foreach (p : particles) { frame.time; }"), "can only be indexed", "particles) {");
     expect_check_error(compute_text(BUFFERS, "uint n = particles.size;"), "has only '.len'", "size;");
+    expect_check_error(
+        compute_text("tlocal uint n @Dynamic;", "n = 1;"), "'@Dynamic' needs '@Uniform' or '@Storage'", "n @");
 }

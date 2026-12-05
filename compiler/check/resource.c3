@@ -138,7 +138,9 @@ fn bool Checker.binding_numbers(&self, Tag* binding, uint[2]* numbers) {
 <* Read a module variable with `@Uniform` or `@Storage`: a buffer binding (language, section 9.1). Its type is
    data that can be in GPU memory. A storage buffer can also hold an array without a length, written as a
    slice. The result is an index + 1 into `globals`, or 0 after an error. *>
-fn uint Checker.read_buffer_global(&self, uint symbol, Decl decl, Tag* binding, Tag* buffer, SourceSpan span) {
+fn uint Checker.read_buffer_global(
+    &self, uint symbol, Decl decl, Tag* binding, Tag* buffer, bool dynamic, SourceSpan span
+) {
     Context context = self.decl_context(self.symbols[symbol].decl);
     String name = self.symbols[symbol].name;
     bool storage = buffer.value.kind == STRING && buffer.value.text == "storage";
@@ -181,6 +183,7 @@ fn uint Checker.read_buffer_global(&self, uint symbol, Decl decl, Tag* binding, 
         .name    = name,
         .type    = type,
         .kind    = storage ? GlobalKind.STORAGE_BUFFER : GlobalKind.UNIFORM_BUFFER,
+        .dynamic = dynamic,
         .set     = numbers[0],
         .binding = numbers[1],
     });

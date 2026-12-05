@@ -737,6 +737,7 @@ C3 requires that the name of a user attribute starts with an uppercase letter.
 |---|---|---|
 | `@Binding(set, binding)` | A global variable | A resource at that descriptor set and binding |
 | `@Uniform`, `@Storage` | A global variable with `@Binding` | A uniform or a storage buffer binding (section 9.1) |
+| `@Dynamic` | A buffer binding | The binding takes a dynamic offset (section 9.1) |
 | `@Workgroup` | A global variable | One copy of the variable for each workgroup. Its invocations share it (section 16.2). |
 | `@Std430` | A struct | Always check this struct with the `std430` rules |
 
@@ -1423,6 +1424,36 @@ fn void update(uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(frame::GROU
   `minUniformBufferOffsetAlignment`, and the offset of a storage buffer range
   a multiple of `minStorageBufferOffsetAlignment`
   (VUID-VkWriteDescriptorSet-descriptorType-00327 and -00328).
+
+**Dynamic offsets.** With `@Dynamic`, the host gives the offset of the buffer
+range when it binds the descriptor set, so one descriptor can select another
+record for each draw or dispatch:
+
+```c3
+Frame frame @Binding(0, 0) @Uniform @Dynamic;
+```
+
+The reflection data then gives the descriptor type
+`VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC` (8) or
+`VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC` (9). The shader code does not
+change: the Vulkan specification maps both descriptor types of a uniform
+buffer, and both of a storage buffer, to the same SPIR-V (the tables "Shader
+Resource and Descriptor Type Correspondence" and "Shader Resource and Storage
+Class Correspondence"). `@Dynamic` on a variable that is not a buffer binding
+is an error. `c3c` accepts it, because for C3 it is only an attribute.
+`test/data/conformance/buffer_bodies.txt` checks these declarations with
+both compilers. Vulkan has these rules for the host:
+
+- `vkCmdBindDescriptorSets` takes the offsets in the order of the set, then
+  of the binding number (Vulkan specification, "Descriptor Set Binding").
+  The `bindings` of the reflection data have the same order.
+- Each offset is a multiple of `minUniformBufferOffsetAlignment` or
+  `minStorageBufferOffsetAlignment` (VUID-vkCmdBindDescriptorSets-pDynamicOffsets-01971
+  and -01972).
+- A dynamic buffer cannot be in a push descriptor set, in a descriptor
+  buffer, or in a set layout with an update-after-bind binding
+  (VUID-VkDescriptorSetLayoutCreateInfo-flags-00280, -flags-08000, and
+  -descriptorType-03001).
 
 **Layout.** The buffer has the C3 layout of its type, as GPU memory has
 (section 5). A storage buffer has the rules of GPU memory: an array without a

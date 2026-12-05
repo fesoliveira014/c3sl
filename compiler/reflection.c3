@@ -23,6 +23,8 @@ const uint VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE = 2;
 const uint VK_DESCRIPTOR_TYPE_STORAGE_IMAGE = 3;
 const uint VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER = 6;
 const uint VK_DESCRIPTOR_TYPE_STORAGE_BUFFER = 7;
+const uint VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC = 8;
+const uint VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC = 9;
 const uint VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR = 1000150000;
 
 <* The reflection data of the entry point `entry` (architecture, section 8). `bindings` and `push_pointers` are in
@@ -71,9 +73,7 @@ fn c3sl::EntryReflection entry_reflection(Compilation* compilation, uint entry, 
                     .set             = info.set,
                     .binding         = info.binding,
                     .count           = 1,
-                    .descriptor_type = info.kind == UNIFORM_BUFFER
-                        ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
-                        : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                    .descriptor_type = buffer_descriptor_type(info),
                 });
             default:
                 break;
@@ -195,6 +195,16 @@ fn uint[] entry_globals(ir::Module* program, uint entry) {
         }
     }
     return globals.array_view();
+}
+
+<* The descriptor type of a buffer binding: a uniform or a storage buffer, dynamic with `@Dynamic`. The
+   SPIR-V is the same for both forms (Vulkan specification, "Shader Resource and Descriptor Type
+   Correspondence"). *>
+fn uint buffer_descriptor_type(ir::Global* global) {
+    if (global.kind == UNIFORM_BUFFER) {
+        return global.dynamic ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC : VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    }
+    return global.dynamic ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
 }
 
 fn c3sl::ReflectedBinding reflected_binding(TypeTable* types, ir::Global* global) {
