@@ -142,12 +142,14 @@ fn void? check_modules(Compilation* compilation) {
 
 <* Lower the checked functions to the c3sl IR. `compilation.program` holds the result. The lowering reports
    the errors that only show in the copy of a function for each pointer target, such as a read of a mesh output.
+   Then the barrier check adds its warnings (language, section 17.4).
    @param [&inout] compilation : "A compilation after check_modules, without errors."
    @return "Nothing; SOURCE_ERRORS when the lowering reports an error." *>
 fn void? lower_modules(Compilation* compilation) {
     compilation.program = ir::lower_program(&compilation.checker, compilation.allocator);
     compilation.has_program = true;
     if (compilation.diagnostics.error_count > 0) return SOURCE_ERRORS~;
+    ir::check_barriers(&compilation.program, &compilation.diagnostics);
 }
 
 <* Write one SPIR-V file for each entry point: `<module>.<entry>.spv` in `output_dir`, where `<module>` is the

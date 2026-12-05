@@ -266,8 +266,10 @@ flowchart TD
    instantiated, and bitstruct fields are shift and mask operations. The
    lowering reports the errors that show only in the copy of a function for
    one pointer target (section 5), such as a read of a mesh output through a
-   pointer. `c3slc --check` runs the stages up to this one and writes no
-   file.
+   pointer. Then a uniformity analysis on the IR warns at a
+   `workgroup_barrier` call that a varying condition controls (language,
+   section 17.4). `c3slc --check` runs the stages up to this one and writes
+   no file.
 5. **Write SPIR-V.** The writer turns the c3sl IR into a SPIR-V 1.6 binary. A
    region of the IR maps to one SPIR-V selection or loop construct. A local
    variable maps to an `OpVariable` with the `Function` storage class. The

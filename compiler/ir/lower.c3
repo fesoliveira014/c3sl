@@ -456,6 +456,7 @@ fn void Lowerer.lower_loop(&self, ExprId condition, StmtId body, uint[] steps, b
     ValueId test = NO_VALUE;
     ValueId back = NO_VALUE;
     if (!at_end && condition != syntax::NO_EXPR) {
+        ir.item(item).span = self.checker.expr_span(self.file, condition);
         self.block = condition_block;
         test = self.condition(condition);
     }

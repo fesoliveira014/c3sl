@@ -1826,8 +1826,8 @@ Rules:
   call.** Do not put the call after an early `return`, or inside an `if` or a
   loop that only some invocations of the workgroup run. Otherwise the
   behavior is undefined. This is a rule of SPIR-V for `OpControlBarrier`, and
-  GLSL has the same rule for `barrier()`. `c3slc` does not check this rule in
-  the first versions.
+  GLSL has the same rule for `barrier()`. `c3slc` gives a warning when a
+  varying condition decides whether the call runs (section 17.4).
 - The values of `BarrierMemory` are the SPIR-V bits for the kinds of memory.
   `c3slc` adds the ordering bit that Vulkan needs.
 - A third function, `subgroup_barrier`, takes the same argument and waits
@@ -2257,6 +2257,29 @@ the author knows. For example, `if (id.x < 64)` is true in every invocation
 of a workgroup of 64 invocations. The check does not apply to
 `subgroup_barrier` (section 17.5): the SPIR-V rule is for the workgroup
 scope or larger.
+
+**State.** Implemented in `compiler/ir/uniformity.c3`. The check runs after
+the lowering, on every function. It repeats its walk until no value, local
+variable, parameter, or loop changes from uniform to varying, then walks
+once more to report. The note is at the `if` or `switch` keyword, or at the
+condition of a loop. When a loop is varying because of a `break` or
+`continue`, the note is at the condition of that exit. These limits apply:
+
+- The analysis does not follow the order of the statements in one function.
+  A local variable that gets a varying value at one store is varying at
+  every load.
+- A `tlocal` module variable is varying in all functions after one store
+  of a varying value. A workgroup variable, the task payload, and the mesh
+  outputs are read as uniform.
+- A call under a varying condition does not make the stores of the callee
+  varying, apart from the stores through a `by_pointer` parameter.
+- There is one warning for each source position. A function with more than
+  one copy in the IR, one for each pointer target, gets one warning.
+
+The unit tests in `test/unit/test_uniformity.c3` check the warning and the
+note for an `if`, an early `return`, a loop condition, a local variable, a
+parameter, and an atomic result, and check that a reduction loop gets no
+warning. The 53 shaders of `gpu.c3l` get no warning.
 
 ### 17.5 The subgroup barrier and the subgroup rotate operations
 
