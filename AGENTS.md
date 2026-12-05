@@ -31,9 +31,9 @@ port of the remaining GLSL test shaders, the device feature checks, and the
 `.abi` retirement are done. Phase 5, the run-time compile, is done: the
 binding has the reflection data, the compiler is also a library
 (`lib/c3slc.c3l`), and a `gpu.c3l` sample reloads a shader without a
-restart. The review is open as pull request 673 of `gpu.c3l`, which pins
-c3sl as the submodule `lib/c3sl` (architecture, section 10.1). Phase 6
-stays deferred.
+restart. The migration is merged into `gpu.c3l` (pull request 673, on
+2026-12-05), which pins c3sl as the submodule `lib/c3sl` (architecture,
+section 10.1). Phase 6 stays deferred.
 These documents are the source of truth:
 
 - [docs/architecture.md](docs/architecture.md): the parts of the system, the
@@ -73,11 +73,9 @@ These documents are the source of truth:
   boundary between the front end and code generation.
 - **One SPIR-V file for each entry point**, and one generated C3 binding file
   for each shader module.
-- **c3sl is self-contained.** The branch `feat/c3sl-migration` of `gpu.c3l`
-  does the migration and is the test bench. It reached parity (the `.abi`
-  forms, no GLSL test shader, and the run-time compile of phase 5) and is
-  in review (architecture section 10.1). `gpu.c3l` pins c3sl as a submodule,
-  so a change of c3sl reaches `gpu.c3l` only when the submodule moves.
+- **c3sl is self-contained.** Its tests need no GPU and no `gpu.c3l`.
+  `gpu.c3l` is its main user and pins c3sl as a submodule, so a change of
+  c3sl reaches `gpu.c3l` only when the submodule moves.
 
 ## C3 style
 
