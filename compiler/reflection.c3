@@ -43,7 +43,7 @@ fn c3sl::EntryReflection entry_reflection(Compilation* compilation, uint entry, 
             break;
     }
     foreach (&param : function.params) {
-        if (param.role == PUSH) reflection.push_size = program.types.get(param.type).size;
+        if (param.role == PUSH) reflection.push_size = push_block_end(program.types, param.type, 0);
     }
     List{c3sl::ReflectedBinding} bindings;
     bindings.tinit();
@@ -73,6 +73,21 @@ fn c3sl::EntryReflection entry_reflection(Compilation* compilation, uint entry, 
     };
     reflection.layout_hash = writer.layout_hash();
     return reflection;
+}
+
+<* The end of the push block of a push parameter of type `type` at `offset`: the end of its last leaf member.
+   The SPIR-V writer replaces each struct member by its members (language, section 8.1), so the block has no
+   tail padding, and it can be smaller than the C3 size of the push struct. *>
+fn uint push_block_end(TypeTable* types, TypeId type, uint offset) {
+    TypeId flat = types.flat(type);
+    TypeInfo* info = types.get(flat);
+    if (info.kind != STRUCT || info.is_gpu_ptr) return offset + info.size;
+    uint end = offset;
+    foreach (member : types.members_of(flat)) {
+        uint member_end = push_block_end(types, member.type, offset + member.offset);
+        if (member_end > end) end = member_end;
+    }
+    return end;
 }
 
 <* The VkShaderStageFlagBits value of a stage. *>

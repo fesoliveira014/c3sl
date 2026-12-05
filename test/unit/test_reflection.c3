@@ -108,6 +108,33 @@ fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compu
     assert(features.shader_image_float32_atomics && !features.shader_image_float32_atomic_add);
 }
 
+fn void test_push_size_ends_at_the_last_member() @test {
+    c3sl::EntryReflection flat = reflect_shader(`
+struct CountPush {
+    GpuPtr{DoublerRoot} root;
+    uint                count;
+}
+fn void compute(CountPush push @Push) @Compute @LocalSize(1, 1, 1) {
+    if (push.count > 0) push.root.store({});
+}`);
+    assert(flat.push_size == 12, "%d", flat.push_size);
+    c3sl::EntryReflection nested = reflect_shader(`
+struct Payload {
+    uint  texture;
+    uint  sampler;
+    float pulse;
+}
+struct HeaderPush {
+    GpuPtr{DoublerRoot} vertex_root;
+    GpuPtr{DoublerRoot} fragment_root;
+    Payload             payload;
+}
+fn float[<4>] fragment(HeaderPush push @Push) @Fragment {
+    return { push.payload.pulse, 0.0f, 0.0f, 1.0f };
+}`);
+    assert(nested.push_size == 28, "%d", nested.push_size);
+}
+
 fn void test_binding_lists_the_device_features_by_name() @test {
     Compilation compilation = check_text(string::tformat("%s%s", CHECK_PREFIX, `
 fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {

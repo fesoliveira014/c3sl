@@ -535,8 +535,12 @@ struct EntryReflection {
 - `stage` is the `VkShaderStageFlagBits` value of the stage.
 - `local_size` is the workgroup size of a compute, task, or mesh entry
   point, and zero for the other stages.
-- `push_size` is the size of the push block, or 0 when the entry point has
-  none.
+- `push_size` is the size of the push block in the SPIR-V: the end of its
+  last member, or 0 when the entry point has none. The block holds the leaf
+  members of the push struct (language, section 8.1), so it has no tail
+  padding, and `push_size` can be smaller than the C3 size of the push
+  struct. A host can compare it with the size that it reflects from the
+  SPIR-V.
 - `workgroup_memory_size` is the sum of the sizes of the workgroup
   variables that the entry point uses.
 - `subgroup_operations` and `needs_scalar_block_layout` have the values of
