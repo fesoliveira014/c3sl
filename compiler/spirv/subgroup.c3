@@ -16,6 +16,19 @@ fn uint subgroup_capability(uint group) {
     }
 }
 
+<* `OpGroupNonUniformRotateKHR`, with a cluster size for SUBGROUP_CLUSTERED_REDUCE (language, section 17.5). *>
+fn uint Writer.subgroup_rotate(&self, uint form, uint result, uint[] args) {
+    self.add_capability(CAPABILITY_GROUP_NON_UNIFORM_ROTATE_KHR);
+    self.add_extension("SPV_KHR_subgroup_rotate");
+    self.features.shader_subgroup_rotate = true;
+    if (form == check::SUBGROUP_CLUSTERED_REDUCE) self.features.shader_subgroup_rotate_clustered = true;
+    List{uint} operands;
+    operands.tinit();
+    operands.push(self.uint_constant(SCOPE_SUBGROUP));
+    foreach (arg : args) operands.push(self.value((ValueId)arg));
+    return self.op(OP_GROUP_NON_UNIFORM_ROTATE_KHR, result, operands.array_view());
+}
+
 <* The instruction of an arithmetic subgroup function for values with the scalar type `scalar`. *>
 fn ushort Writer.subgroup_arithmetic(&self, SubgroupFunction function, TypeId scalar) {
     TypeInfo info = *self.types.get(self.flat(scalar));
@@ -45,6 +58,7 @@ fn uint Writer.subgroup(&self, Inst* inst, uint[] args) {
     self.add_capability(CAPABILITY_GROUP_NON_UNIFORM);
     self.add_capability(subgroup_capability(group));
     uint result = self.type_id(inst.type);
+    if (function == ROTATE) return self.subgroup_rotate(form, result, args);
     List{uint} operands;
     operands.tinit();
     operands.push(self.uint_constant(SCOPE_SUBGROUP));
@@ -83,6 +97,8 @@ fn uint Writer.subgroup(&self, Inst* inst, uint[] args) {
         case QUAD_SWAP_VERTICAL:
         case QUAD_SWAP_DIAGONAL:
             op = OP_GROUP_NON_UNIFORM_QUAD_SWAP;
+        case ROTATE:
+            unreachable("subgroup_rotate writes the rotate");
     }
     foreach (arg : args) operands.push(self.value((ValueId)arg));
     if (function == QUAD_SWAP_HORIZONTAL || function == QUAD_SWAP_VERTICAL || function == QUAD_SWAP_DIAGONAL) {

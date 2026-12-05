@@ -6,7 +6,7 @@ import c3slc::check @public, c3slc::ir @public;
    *>
 fn void Writer.use_ray_tracing(&self) {
     self.add_capability(CAPABILITY_RAY_TRACING_KHR);
-    self.ray_tracing = true;
+    self.add_extension("SPV_KHR_ray_tracing");
 }
 
 fn uint ray_tracing_model(Stage stage) {

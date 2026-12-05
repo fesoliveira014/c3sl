@@ -359,8 +359,8 @@ fn bool Checker.is_addressable(&self, uint file, ExprId id) {
 
 // --- Barriers ---
 
-<* Check a call of `workgroup_barrier` or `memory_barrier` (language, section 16.4). The memory argument must
-   be a constant with at least one `BarrierMemory` value. *>
+<* Check a call of `workgroup_barrier`, `subgroup_barrier`, or `memory_barrier` (language, sections 16.4 and
+   17.5). The memory argument must be a constant with at least one `BarrierMemory` value. *>
 fn TypeId Checker.check_barrier(&self, Context context, ExprId id, uint function, uint[] args, SourceSpan span) {
     bool args_valid = self.check_args(
         context:     context,
@@ -391,6 +391,6 @@ fn TypeId Checker.check_barrier(&self, Context context, ExprId id, uint function
     ExprFacts* facts = self.facts(context.file, id);
     facts.operation = BARRIER;
     facts.index = (uint)bits;
-    facts.function = name == "workgroup_barrier" ? 1 : 0;
+    facts.function = name == "workgroup_barrier" ? 1 : name == "subgroup_barrier" ? 2 : 0;
     return VOID_TYPE;
 }

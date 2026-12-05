@@ -1,0 +1,19 @@
+module shader_test::rotate;
+import c3sl, shader_test::doubler, shader_test::quad;
+
+fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId, uint lane @SubgroupInvocationId)
+    @Compute @LocalSize(doubler::GROUP_SIZE, 1, 1) {
+    DoublerRoot root = push.root.load();
+    bool active = id.x < root.count;
+    float value = active ? root.input[id.x] : 0.0f;
+    float next = c3sl::subgroup_rotate(value, 1);
+    float pair = c3sl::subgroup_clustered_rotate(value, 1, 2);
+    c3sl::subgroup_barrier(WORKGROUP | BUFFER);
+    if (active) root.output[id.x] = next + pair + (float)lane;
+}
+
+fn float[<4>] fragment(QuadPush push @Push, float[<4>] position @Position) @Fragment {
+    c3sl::subgroup_barrier();
+    float x = c3sl::subgroup_rotate(position.x, 1);
+    return { x, position.y, 0.0f, 1.0f };
+}

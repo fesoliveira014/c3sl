@@ -20,7 +20,8 @@ const ItemId NO_ITEM = (ItemId)0;
    GPU_ATOMIC: a = address, b = AtomicKind; args = the values (for COMPARE_EXCHANGE: the compare value, then
    the new value). GLOBAL_ATOMIC: a = module variable, b = AtomicKind, c = path length; args = path, then the
    values. The type is the result, or void for STORE.
-   BARRIER: a = 1 for `workgroup_barrier`, 0 for `memory_barrier`; b = the BarrierMemory bits.
+   BARRIER: a = 1 for `workgroup_barrier`, 2 for `subgroup_barrier`, 0 for `memory_barrier`; b = the
+   BarrierMemory bits.
    MESH_OUTPUTS: a, b = the vertex and the primitive count. EMIT_MESH_TASKS: a, b, c = the group counts; it
    ends the invocation.
    SLOT_POINTER: a = slot; the type is the type of the slot. An argument of a CALL uses it to pass the slot to

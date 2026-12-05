@@ -12,6 +12,8 @@ const uint SUBGROUP_SHUFFLE = 0x10;
 const uint SUBGROUP_SHUFFLE_RELATIVE = 0x20;
 const uint SUBGROUP_CLUSTERED = 0x40;
 const uint SUBGROUP_QUAD = 0x80;
+const uint SUBGROUP_ROTATE = 0x200;
+const uint SUBGROUP_ROTATE_CLUSTERED = 0x400;
 
 <* The SPIR-V GroupOperation of an arithmetic operation, and of a ballot bit count. *>
 const uint SUBGROUP_REDUCE = 0;
@@ -19,9 +21,10 @@ const uint SUBGROUP_INCLUSIVE = 1;
 const uint SUBGROUP_EXCLUSIVE = 2;
 const uint SUBGROUP_CLUSTERED_REDUCE = 3;
 
-<* The subgroup functions of the support library (language, section 16.6). An arithmetic function and a ballot
-   bit count also have a form: SUBGROUP_REDUCE, SUBGROUP_INCLUSIVE, SUBGROUP_EXCLUSIVE, or
-   SUBGROUP_CLUSTERED_REDUCE. *>
+<* The subgroup functions of the support library (language, sections 16.6 and 17.5). An arithmetic function and
+   a ballot bit count also have a form: SUBGROUP_REDUCE, SUBGROUP_INCLUSIVE, SUBGROUP_EXCLUSIVE, or
+   SUBGROUP_CLUSTERED_REDUCE. ROTATE has SUBGROUP_REDUCE, or SUBGROUP_CLUSTERED_REDUCE for the clustered
+   rotate. *>
 enum SubgroupFunction {
     ELECT,
     ALL,
@@ -50,6 +53,7 @@ enum SubgroupFunction {
     QUAD_SWAP_HORIZONTAL,
     QUAD_SWAP_VERTICAL,
     QUAD_SWAP_DIAGONAL,
+    ROTATE,
 }
 
 <* The function and the form of the support library name `name`, such as `subgroup_exclusive_add`. False for
@@ -76,6 +80,9 @@ fn bool subgroup_named(String name, SubgroupFunction* function, uint* form) {
         case "and": *function = AND;
         case "or": *function = OR;
         case "xor": *function = XOR;
+        case "rotate":
+            if (*form == SUBGROUP_INCLUSIVE || *form == SUBGROUP_EXCLUSIVE) return false;
+            *function = ROTATE;
         default:
             if (*form != SUBGROUP_REDUCE) return false;
             switch (rest) {
@@ -111,7 +118,8 @@ fn bool subgroup_named(String name, SubgroupFunction* function, uint* form) {
     return true;
 }
 
-<* The group of a subgroup function: one SUBGROUP_* bit. Each group also needs SUBGROUP_BASIC. *>
+<* The group of a subgroup function: one SUBGROUP_* bit, or two for the clustered rotate, which also needs
+   SUBGROUP_ROTATE. Each group also needs SUBGROUP_BASIC. *>
 fn uint subgroup_group(SubgroupFunction function, uint form) {
     switch (function) {
         case ELECT:
@@ -139,6 +147,8 @@ fn uint subgroup_group(SubgroupFunction function, uint form) {
         case QUAD_SWAP_VERTICAL:
         case QUAD_SWAP_DIAGONAL:
             return SUBGROUP_QUAD;
+        case ROTATE:
+            return form == SUBGROUP_CLUSTERED_REDUCE ? SUBGROUP_ROTATE | SUBGROUP_ROTATE_CLUSTERED : SUBGROUP_ROTATE;
         default:
             return SUBGROUP_BALLOT;
     }
@@ -170,6 +180,8 @@ fn TypeId Checker.check_subgroup(
         case SHUFFLE_DOWN:
         case QUAD_BROADCAST:
             count = 2;
+        case ROTATE:
+            count = form == SUBGROUP_CLUSTERED_REDUCE ? 3 : 2;
         default:
             if (form == SUBGROUP_CLUSTERED_REDUCE) count = 2;
     }
@@ -219,19 +231,18 @@ fn TypeId Checker.check_subgroup(
                 result = function == ALL_EQUAL ? BOOL_TYPE : type;
         }
     }
-    if (count == 2) {
-        ExprId second = self.arg_value(context.file, (ExprId)args[1]);
-        if (!self.check_typed_arg(context, second, UINT_TYPE)) return POISON_TYPE;
-        ConstValue* constant = self.constant_of(context.file, second);
-        if (form == SUBGROUP_CLUSTERED_REDUCE) {
+    for (uint i = 1; i < count; i++) {
+        ExprId arg = self.arg_value(context.file, (ExprId)args[i]);
+        if (!self.check_typed_arg(context, arg, UINT_TYPE)) return POISON_TYPE;
+        ConstValue* constant = self.constant_of(context.file, arg);
+        if (form == SUBGROUP_CLUSTERED_REDUCE && i == count - 1) {
             if (!constant || constant.integer < 1 || (constant.integer & (constant.integer - 1)) != 0) {
-                self.error(
-                    self.expr_span(context.file, second), "the cluster size must be a constant power of two");
+                self.error(self.expr_span(context.file, arg), "the cluster size must be a constant power of two");
                 return POISON_TYPE;
             }
         }
         if (function == QUAD_BROADCAST && constant && constant.integer > 3) {
-            self.error(self.expr_span(context.file, second), "a quad has the indices 0 to 3");
+            self.error(self.expr_span(context.file, arg), "a quad has the indices 0 to 3");
             return POISON_TYPE;
         }
     }

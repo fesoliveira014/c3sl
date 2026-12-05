@@ -1826,6 +1826,8 @@ Rules:
   the first versions.
 - The values of `BarrierMemory` are the SPIR-V bits for the kinds of memory.
   `c3slc` adds the ordering bit that Vulkan needs.
+- A third function, `subgroup_barrier`, takes the same argument and waits
+  for the invocations of one subgroup only (section 17.5).
 
 ### 16.5 Examples
 
@@ -1965,6 +1967,8 @@ part in a subgroup operation.
 | Shuffle relative | `subgroup_shuffle_up(value, delta)`, `subgroup_shuffle_down(value, delta)` |
 | Clustered | The seven arithmetic operations with a cluster size, such as `subgroup_clustered_add(value, cluster_size)` |
 | Quad | `subgroup_quad_broadcast(value, index)`, `subgroup_quad_swap_horizontal(value)`, `subgroup_quad_swap_vertical(value)`, `subgroup_quad_swap_diagonal(value)` |
+| Rotate | `subgroup_rotate(value, delta)` (section 17.5) |
+| Rotate clustered | `subgroup_clustered_rotate(value, delta, cluster_size)` (section 17.5) |
 
 - The names are the GLSL names in C3 spelling: `subgroupExclusiveAdd` is
   `subgroup_exclusive_add`. Each function has the GLSL meaning.
@@ -2021,9 +2025,9 @@ The first draft had four open questions. This is their state on 2026-12-02:
 | Mutable module variables | Decided: they are in the language, with the syntax of sections 16.1 and 16.2. |
 | Atomics, barriers, and workgroup-shared memory | Decided: the design in section 16. |
 
-Six items are deferred. Each one has a design since 2026-12-04 (step 2 of
-the plan to parity, architecture section 10.1), and `c3slc` implements none
-of them yet. The designs are in sections 17.1 to 17.6.
+Six items were deferred. Each one got a design on 2026-12-04 (step 2 of the
+plan to parity, architecture section 10.1). The designs are in sections 17.1
+to 17.6, and each section ends with its state in `c3slc`.
 
 These checks were made for the designs:
 
@@ -2255,6 +2259,19 @@ dynamically uniform.
   16.6. `spirv-val` rejects a cluster size that is not a constant: "ClusterSize
   must come from a constant instruction."
 - These are device features, so they use the feature list of section 14.
+  Vulkan 1.4 also reports them as subgroup operations:
+  `VK_SUBGROUP_FEATURE_ROTATE_BIT` (0x200) and
+  `VK_SUBGROUP_FEATURE_ROTATE_CLUSTERED_BIT` (0x400) of `vk.xml`, which
+  the extension `VK_KHR_shader_subgroup_rotate` also defines. So
+  `<ENTRY>_SUBGROUP_OPERATIONS` has these bits as well, and the clustered
+  form sets both.
+
+**State.** Implemented. `subgroup_barrier` also declares the
+`GroupNonUniform` capability, as `glslang` does for `subgroupBarrier()`, so
+that a host sees the basic group in the SPIR-V. `test/shaders/rotate.c3sl`
+calls the three functions in a compute and a fragment entry point, and
+`spirv-val` accepts both files. The conformance cases are in
+`test/data/conformance/subgroup_bodies.txt`.
 
 ### 17.6 Shaders for devices without `shaderInt64`
 

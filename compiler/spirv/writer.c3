@@ -83,9 +83,7 @@ struct Writer {
     List{uint} global_variables;
     List{uint} mesh_variables;
     List{uint} mesh_members;
-    bool mesh_shading;
-    bool ray_query;
-    bool ray_tracing;
+    List{String} extensions;
     uint matrix_4x3;
     List{PushMember} push_members;
     ir::Function* function;
@@ -139,6 +137,7 @@ fn uint[] write_entry_point(
 
 fn void Writer.init_lists(&self) {
     self.capabilities.tinit();
+    self.extensions.tinit();
     self.names.tinit();
     self.decorations.tinit();
     self.globals.tinit();
@@ -238,7 +237,11 @@ fn uint Writer.new_id(&self) => self.next_id++;
 <* Use the extension SPV_EXT_mesh_shader and its capability. *>
 fn void Writer.use_mesh_shading(&self) {
     self.add_capability(CAPABILITY_MESH_SHADING_EXT);
-    self.mesh_shading = true;
+    self.add_extension("SPV_EXT_mesh_shader");
+}
+
+fn void Writer.add_extension(&self, String name) {
+    if (!array::contains(self.extensions.array_view(), name)) self.extensions.push(name);
 }
 
 fn void Writer.add_capability(&self, uint capability) {
@@ -875,6 +878,10 @@ fn void Writer.write_inst(&self, ValueId id) {
             if (inst.a == 1) {
                 uint workgroup = self.uint_constant(SCOPE_WORKGROUP);
                 emit(&self.code, OP_CONTROL_BARRIER, { workgroup, workgroup, semantics });
+            } else if (inst.a == 2) {
+                self.add_capability(CAPABILITY_GROUP_NON_UNIFORM);
+                uint subgroup = self.uint_constant(SCOPE_SUBGROUP);
+                emit(&self.code, OP_CONTROL_BARRIER, { subgroup, subgroup, semantics });
             } else {
                 emit(&self.code, OP_MEMORY_BARRIER, { self.uint_constant(SCOPE_DEVICE), semantics });
             }
@@ -1597,11 +1604,7 @@ fn uint[] Writer.assemble(&self, uint entry) {
     words.push(self.next_id);
     words.push(0);
     foreach (capability : self.capabilities) emit(&words, OP_CAPABILITY, { capability });
-    if (self.mesh_shading) emit_with_string(section: &words, op: OP_EXTENSION, before: {}, text: "SPV_EXT_mesh_shader");
-    if (self.ray_query) emit_with_string(section: &words, op: OP_EXTENSION, before: {}, text: "SPV_KHR_ray_query");
-    if (self.ray_tracing) {
-        emit_with_string(section: &words, op: OP_EXTENSION, before: {}, text: "SPV_KHR_ray_tracing");
-    }
+    foreach (name : self.extensions) emit_with_string(section: &words, op: OP_EXTENSION, before: {}, text: name);
     if (self.glsl_std != 0) {
         emit_with_string(section: &words, op: OP_EXT_INST_IMPORT, before: { self.glsl_std }, text: "GLSL.std.450");
     }

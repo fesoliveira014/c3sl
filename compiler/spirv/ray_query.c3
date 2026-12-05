@@ -5,7 +5,7 @@ import c3slc::check @public, c3slc::ir @public;
 <* Use the extension SPV_KHR_ray_query and its capability. *>
 fn void Writer.use_ray_query(&self) {
     self.add_capability(CAPABILITY_RAY_QUERY_KHR);
-    self.ray_query = true;
+    self.add_extension("SPV_KHR_ray_query");
 }
 
 <* A method of a ray query (language, section 8.6). `args` holds the pointer to the ray query, then the

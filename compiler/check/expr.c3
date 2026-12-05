@@ -44,7 +44,8 @@ enum Operation {
    in a DERIVATIVE call, the ResourceMethod of a RESOURCE_METHOD call, the RayQueryMethod of a
    RAY_QUERY_METHOD call, the MathFunction of a MATH call, and
    the SubgroupFunction (bits 0 to 7) and the form (bits 8 to 15) of a SUBGROUP call.
-   `function` is the called function of a CALL, 1 for a BARRIER call of `workgroup_barrier`, and 1 for a MATH
+   `function` is the called function of a CALL, 1 for a BARRIER call of `workgroup_barrier` and 2 for one of
+   `subgroup_barrier`, and 1 for a MATH
    call in the form of a method, where the receiver is the first argument. *>
 struct ExprFacts {
     TypeId type;
@@ -1870,7 +1871,7 @@ fn TypeId Checker.check_function_call(
         self.report_body_error(function, name);
         return POISON_TYPE;
     }
-    if (info.is_builtin && (name == "workgroup_barrier" || name == "memory_barrier")) {
+    if (info.is_builtin && (name == "workgroup_barrier" || name == "subgroup_barrier" || name == "memory_barrier")) {
         return self.check_barrier(
             context:  context,
             id:       id,
