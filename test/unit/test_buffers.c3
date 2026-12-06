@@ -275,3 +275,26 @@ fn void test_buffer_array_errors() @test {
         compute_text("tlocal uint[2] n @BufferArray;", "n[0] = 1;"), "'@BufferArray' needs '@Uniform' or '@Storage'",
         "n @");
 }
+
+fn void test_uniform_marker_drops_non_uniform_indexing() @test {
+    uint[] words = spirv_text(`
+struct Frame { float scale; }
+struct Push { uint frame; int layer; }
+Frame[2] frames @Binding(0, 0) @Uniform @BufferArray;
+Texture2d{float}[4] albedo @Binding(0, 1);
+Sampler linear @Binding(0, 2);
+fn float[<4>] fragment(Push push @Push) @Fragment {
+    float[<4>] color = albedo[c3sl::uniform(push.layer)].sample(linear, { 0.5f, 0.5f });
+    return color * frames[c3sl::uniform(push.frame % 2)].scale;
+}`, "fragment");
+    assert(has_capability(words, spirv::CAPABILITY_UNIFORM_BUFFER_ARRAY_DYNAMIC_INDEXING));
+    assert(has_capability(words, spirv::CAPABILITY_SAMPLED_IMAGE_ARRAY_DYNAMIC_INDEXING));
+    assert(!has_capability(words, spirv::CAPABILITY_SHADER_NON_UNIFORM));
+    assert(!has_capability(words, spirv::CAPABILITY_UNIFORM_BUFFER_ARRAY_NON_UNIFORM_INDEXING));
+    assert(count_decorations(words, spirv::DECORATION_NON_UNIFORM) == 0);
+}
+
+fn void test_uniform_marker_errors() @test {
+    expect_check_error(
+        compute_text("", "float x = c3sl::uniform(1.0f);"), "'uniform' takes an integer", "uniform(1.0f)");
+}

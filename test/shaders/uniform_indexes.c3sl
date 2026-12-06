@@ -1,0 +1,23 @@
+module shader_test::uniform_indexes;
+import c3sl;
+
+struct Material {
+    float[<4>] tint;
+}
+
+struct Push {
+    uint material;
+    int  layer;
+}
+
+Material[4]       materials @Binding(0, 0) @Uniform @BufferArray;
+Texture2d{float}[8] albedo  @Binding(0, 1);
+Sampler           linear    @Binding(0, 2);
+Image2d{uint}[2]  counters  @Binding(0, 3) @Format("r32ui");
+
+fn float[<4>] fragment(Push push @Push, float[<2>] uv @Location(0)) @Fragment {
+    float[<4>] tint = materials[c3sl::uniform(push.material % 4)].tint;
+    float[<4>] color = albedo[c3sl::uniform(push.layer)].sample(linear, uv);
+    counters[c3sl::uniform(push.material)].atomic_add({ 0, 0 }, 1u);
+    return tint * color;
+}

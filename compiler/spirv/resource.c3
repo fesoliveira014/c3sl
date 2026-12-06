@@ -157,6 +157,7 @@ fn void Writer.alias_images(&self, uint index) {
 fn uint Writer.image_atomic(&self, Inst* inst, uint[] args) {
     AtomicKind kind = AtomicKind::from_ordinal((inst.a >> 8) & 0xFF);
     bool non_uniform = (inst.a & ir::IMAGE_ATOMIC_NON_UNIFORM) != 0;
+    bool uniform_index = (inst.a & ir::IMAGE_ATOMIC_UNIFORM_INDEX) != 0;
     ir::Global global = self.program.globals[(sz)inst.b];
     TypeId image = self.types.resource_of(global.type);
     TypeId texel = self.flat(self.types.get(image).element);
@@ -174,6 +175,7 @@ fn uint Writer.image_atomic(&self, Inst* inst, uint[] args) {
         self.index_descriptors(
             CAPABILITY_STORAGE_IMAGE_ARRAY_DYNAMIC_INDEXING, CAPABILITY_STORAGE_IMAGE_ARRAY_NON_UNIFORM_INDEXING);
     }
+    if (uniform_index) self.add_capability(CAPABILITY_STORAGE_IMAGE_ARRAY_DYNAMIC_INDEXING);
     return self.atomic(
         kind:    kind,
         memory:  IMAGE,
@@ -193,8 +195,9 @@ fn bool Writer.is_non_uniform(&self, uint value) {
 }
 
 <* Load a resource. An element of an array of resources is loaded through `OpAccessChain`. When its index
-   is not a constant, the pointer and the loaded value are `NonUniform`, as the Vulkan specification
-   requires for a resource that is not dynamically uniform. *>
+   is not a constant (`c` is 1), the pointer and the loaded value are `NonUniform`, as the Vulkan
+   specification requires for a resource that is not dynamically uniform. An index marked with `c3sl::uniform`
+   (`c` is 2) needs only the dynamic indexing capability. *>
 fn uint Writer.resource_value(&self, Inst* inst) {
     uint type = self.type_id(inst.type);
     uint variable = self.global_variable(inst.a);
@@ -202,6 +205,13 @@ fn uint Writer.resource_value(&self, Inst* inst) {
     uint pointer_type = self.pointer_id(STORAGE_CLASS_UNIFORM_CONSTANT, type);
     uint pointer = self.op(OP_ACCESS_CHAIN, pointer_type, { variable, self.value((ValueId)inst.b) });
     uint value = self.op(OP_LOAD, type, { pointer });
+    if (inst.c == 2) {
+        ResourceKind kind = self.types.get(inst.type).resource;
+        if (kind.is_image()) self.add_capability(CAPABILITY_STORAGE_IMAGE_ARRAY_DYNAMIC_INDEXING);
+        if (kind != ACCELERATION_STRUCTURE && !kind.is_image()) {
+            self.add_capability(CAPABILITY_SAMPLED_IMAGE_ARRAY_DYNAMIC_INDEXING);
+        }
+    }
     if (inst.c == 1) {
         self.non_uniform(pointer);
         self.non_uniform(value);

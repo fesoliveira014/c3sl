@@ -952,6 +952,8 @@ fn void Writer.write_inst(&self, ValueId id) {
         case DEMOTE:
             self.add_capability(CAPABILITY_DEMOTE_TO_HELPER_INVOCATION);
             emit(&self.code, OP_DEMOTE_TO_HELPER_INVOCATION, {});
+        case UNIFORM:
+            result = self.value((ValueId)inst.a);
         case IS_HELPER_INVOCATION:
             self.add_capability(CAPABILITY_DEMOTE_TO_HELPER_INVOCATION);
             self.add_extension("SPV_EXT_demote_to_helper_invocation");

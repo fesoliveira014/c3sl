@@ -746,6 +746,8 @@ fn ValueId Lowerer.lower_call(&self, ExprId id, Expr expr, ExprFacts facts) {
             return NO_VALUE;
         case IS_HELPER_INVOCATION:
             return self.emit({ .op = IS_HELPER_INVOCATION, .type = check::BOOL_TYPE });
+        case UNIFORM_VALUE:
+            return self.emit({ .op = UNIFORM, .type = facts.type, .a = (uint)self.lower_expr((ExprId)args[0]) });
         case MESH_OUTPUTS:
         case EMIT_MESH_TASKS:
             uint[3] counts;
@@ -1396,7 +1398,14 @@ fn ValueId Lowerer.lower_resource(&self, ExprId id) {
     return self.emit(inst);
 }
 
-<* The RESOURCE instruction of the resource expression `id`, without emitting it. *>
+<* How an index into an array of resources varies: 0 for a constant, 2 for an index marked with
+   `c3sl::uniform`, and 1, non-uniform, for any other index (language, section 9). *>
+fn uint Lowerer.index_kind(&self, ExprId expr, ValueId index) {
+    if (self.checker.constant_of(self.file, expr) != null) return 0;
+    return self.current().inst(index).op == UNIFORM ? 2 : 1;
+}
+
+<* The RESOURCE instruction of the resource expression `id`, without emitting it. `c` is its index kind. *>
 fn Inst Lowerer.resource_inst(&self, ExprId id) {
     Expr expr = *self.tree().expr(id);
     while (expr.kind == PAREN) {
@@ -1407,8 +1416,7 @@ fn Inst Lowerer.resource_inst(&self, ExprId id) {
     if (expr.kind == INDEX) {
         uint global = self.facts(expr.a).index;
         ValueId index = self.lower_expr(expr.b);
-        bool constant = self.checker.constant_of(self.file, expr.b) != null;
-        return { .op = RESOURCE, .type = type, .a = global, .b = (uint)index, .c = constant ? 0 : 1 };
+        return { .op = RESOURCE, .type = type, .a = global, .b = (uint)index, .c = self.index_kind(expr.b, index) };
     }
     return { .op = RESOURCE, .type = type, .a = self.facts(id).index, .b = (uint)NO_VALUE };
 }
@@ -1428,6 +1436,7 @@ fn ValueId Lowerer.lower_resource_method(&self, Expr expr, ExprFacts facts) {
         inst.b = resource.a;
         inst.c = resource.b;
         if (resource.c == 1) inst.a |= IMAGE_ATOMIC_NON_UNIFORM;
+        if (resource.c == 2) inst.a |= IMAGE_ATOMIC_UNIFORM_INDEX;
         values.push((uint)NO_VALUE);
     } else {
         values.push((uint)self.lower_resource(tree.expr(expr.a).a));

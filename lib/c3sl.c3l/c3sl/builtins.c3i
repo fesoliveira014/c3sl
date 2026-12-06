@@ -35,6 +35,7 @@ constdef BarrierMemory : uint {
 fn void discard() @feat(C3SL);
 fn void demote() @feat(C3SL);
 fn bool is_helper_invocation() @feat(C3SL);
+macro uniform(value) @feat(C3SL) => value;
 macro ddx(value) @feat(C3SL) => value;
 macro ddy(value) @feat(C3SL) => value;
 macro fwidth(value) @feat(C3SL) => value;

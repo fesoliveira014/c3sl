@@ -237,6 +237,7 @@ fn Exits Uniformity.walk_inst(&self, Item item, Control control) {
         case BIT_NOT:
         case NOT:
         case CONVERT:
+        case UNIFORM:
         case SPLAT:
         case DERIVATIVE:
             varying = self.varying((ValueId)inst.a);

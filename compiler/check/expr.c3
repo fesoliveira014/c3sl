@@ -28,6 +28,7 @@ enum Operation {
     DISCARD,
     DEMOTE,
     IS_HELPER_INVOCATION,
+    UNIFORM_VALUE,
     DERIVATIVE,
     RESOURCE_METHOD,
     RAY_QUERY_METHOD,
@@ -1853,6 +1854,7 @@ fn TypeId Checker.check_call(&self, Context context, ExprId id, Expr expr) {
                     return self.check_derivative(context, id, name, args, span);
                 }
                 if (name == "inverse") return self.check_inverse(context, id, args, span);
+                if (name == "uniform") return self.check_uniform(context, id, args, span);
                 SubgroupFunction subgroup;
                 uint form;
                 if (subgroup_named(name, &subgroup, &form)) {
@@ -2443,4 +2445,22 @@ fn String Checker.gpu_type_problem(&self, TypeId type) {
         default:
             return "";
     }
+}
+
+<* `c3sl::uniform(i)`: the integer `i`, which the shader promises is the same for each invocation of the draw
+   or dispatch command. An index into an array of resources or of buffers that it marks is not `NonUniform`
+   (language, section 9). *>
+fn TypeId Checker.check_uniform(&self, Context context, ExprId id, uint[] args, SourceSpan span) {
+    if (args.len != 1) {
+        self.error(span, "'uniform' takes one argument");
+        return POISON_TYPE;
+    }
+    TypeId type = self.check_expr(context, (ExprId)args[0]);
+    if (type == POISON_TYPE) return POISON_TYPE;
+    if (!self.types.is_integer(self.cast_base(type))) {
+        self.error(span, "'uniform' takes an integer, not '%s'", self.types.name(type));
+        return POISON_TYPE;
+    }
+    self.facts(context.file, id).operation = UNIFORM_VALUE;
+    return type;
 }

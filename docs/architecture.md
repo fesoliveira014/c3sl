@@ -976,13 +976,18 @@ Notes on decision 16, the choices made in the owner's absence on 2026-12-05:
   cannot mark it: `Frame[4] frames @Uniform` is one buffer that holds an
   array, which is a common use and the meaning that C3 gives the type. An
   attribute keeps `frames[i].tint` valid C3. The owner asked for arrays of
-  buffers on 2026-12-06. The attribute name waits for the owner's
-  confirmation.
+  buffers on 2026-12-06 and confirmed the name `@BufferArray` the same day.
 - An index into an array of buffers that is not a constant is non-uniform,
   as an index into an array of resources is. Both now also declare the
   `DynamicIndexing` capability that Vulkan requires for such an index, and
   the reflection data lists the eight indexing features. So
   `c3sl::DeviceFeatures` grew from a `uint` to a `ulong`.
+- The non-uniform features are optional, and some devices do not have them.
+  So on 2026-12-06 the owner asked for a way out: `c3sl::uniform(i)` marks an
+  index as dynamically uniform, and the access then needs only the
+  `DynamicIndexing` capability. The default stays non-uniform, because a
+  wrong uniform index gives undefined results and a wrong non-uniform index
+  only costs a feature. `c3slc` does not check the promise.
 
 Notes on decision 1:
 

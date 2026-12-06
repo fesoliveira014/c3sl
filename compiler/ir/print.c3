@@ -252,6 +252,7 @@ fn void? write_inst(Module* program, Function* function, ValueId id, OutStream o
         case BIT_NOT:
         case NOT:
         case CONVERT:
+        case UNIFORM:
         case SPLAT:
             io::fprintf(out, " %%%d", inst.a)!;
         default:

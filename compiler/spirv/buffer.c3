@@ -117,23 +117,29 @@ fn uint Writer.buffer_pointer(&self, uint global, TypeId type, uint[] path) {
 }
 
 <* Mark `pointer`, which selects one buffer of the array of buffers `global` by the index `index`,
-   `NonUniform` when the index is not a constant, and declare the capabilities of such an index. *>
+   `NonUniform` when the index is not a constant and not marked with `c3sl::uniform`, and declare the
+   capabilities of the index. *>
 fn void Writer.index_buffers(&self, uint global, uint index, uint pointer) {
     Op op = self.function.inst((ValueId)index).op;
     if (op == CONSTANT || op == ZERO) return;
-    self.non_uniform(pointer);
+    if (op != UNIFORM) self.non_uniform(pointer);
     bool uniform = self.program.globals[(sz)global].kind == UNIFORM_BUFFER;
     self.index_descriptors(
-        uniform ? CAPABILITY_UNIFORM_BUFFER_ARRAY_DYNAMIC_INDEXING : CAPABILITY_STORAGE_BUFFER_ARRAY_DYNAMIC_INDEXING,
-        uniform ? CAPABILITY_UNIFORM_BUFFER_ARRAY_NON_UNIFORM_INDEXING
-                : CAPABILITY_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING);
+        dynamic:       uniform ? CAPABILITY_UNIFORM_BUFFER_ARRAY_DYNAMIC_INDEXING
+                               : CAPABILITY_STORAGE_BUFFER_ARRAY_DYNAMIC_INDEXING,
+        non_uniform:   uniform ? CAPABILITY_UNIFORM_BUFFER_ARRAY_NON_UNIFORM_INDEXING
+                               : CAPABILITY_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING,
+        uniform_index: op == UNIFORM,
+    );
 }
 
 <* Declare the capabilities of an index into an array of descriptors that is not a constant: `dynamic`, which
    any index that is not a constant needs (VUID-StandaloneSpirv-UniformBufferArrayDynamicIndexing-10127 to
-   10130), and `non_uniform` with `ShaderNonUniform`, because c3slc treats such an index as non-uniform. *>
-fn void Writer.index_descriptors(&self, uint dynamic, uint non_uniform) {
+   10130), and `non_uniform` with `ShaderNonUniform`, because c3slc treats such an index as non-uniform. An
+   index marked with `c3sl::uniform` (`uniform_index`) needs only `dynamic`. *>
+fn void Writer.index_descriptors(&self, uint dynamic, uint non_uniform, bool uniform_index = false) {
     self.add_capability(dynamic);
+    if (uniform_index) return;
     self.add_capability(CAPABILITY_SHADER_NON_UNIFORM);
     self.add_capability(non_uniform);
 }

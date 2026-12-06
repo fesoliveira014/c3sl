@@ -12,6 +12,7 @@ const BlockId NO_BLOCK = (BlockId)0;
 const ItemId NO_ITEM = (ItemId)0;
 <* In `a` of a RESOURCE_METHOD of an atomic method: the index of the image is not a constant. *>
 const uint IMAGE_ATOMIC_NON_UNIFORM = 0x10000;
+const uint IMAGE_ATOMIC_UNIFORM_INDEX = 0x20000;
 
 <* The instructions. `a`, `b`, `c`, and the argument list of an `Inst` mean:
    CONSTANT: a = index into `Module.constants`. ZERO: no operands; the zero value of the type.
@@ -57,6 +58,7 @@ enum Op {
     DISCARD,
     DEMOTE,
     IS_HELPER_INVOCATION,
+    UNIFORM,
     MESH_OUTPUTS,
     EMIT_MESH_TASKS,
     DERIVATIVE,

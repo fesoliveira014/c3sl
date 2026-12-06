@@ -1309,7 +1309,27 @@ Built-in methods read and write resources:
 | `image.load(coord)`, `image.store(coord, value)` | Storage image access |
 
 When the index of a resource array is not a constant, `c3slc` marks the access
-as non-uniform. The shader author does not write a qualifier for this.
+as non-uniform. The shader author does not write a qualifier for this. A
+non-uniform access needs an optional device feature, such as
+`shaderSampledImageArrayNonUniformIndexing`, which some devices do not have.
+
+`c3sl::uniform(i)` gives the integer `i` and marks it as *dynamically
+uniform*: the same for each invocation of the draw command, or of the
+workgroup of a compute dispatch. An index into an array of resources or of
+buffers that is exactly such a call is not non-uniform. It needs only the
+`DynamicIndexing` capability and its feature. For example,
+`albedo[c3sl::uniform(push.layer)]` and
+`materials[c3sl::uniform(push.material % 4)]` are uniform, but
+`materials[c3sl::uniform(push.material) % 4]` is not, because the call is
+not the whole index. Vulkan requires the descriptor of an access without the
+`NonUniformIndexing` capability to be dynamically uniform within the
+invocation group or subgroup
+(VUID-RuntimeSpirv-UniformBufferArrayNonUniformIndexing-10134 to
+VUID-RuntimeSpirv-StorageImageArrayNonUniformIndexing-10137). So a value that
+differs between invocations gives undefined results; `c3slc` does not check
+the promise. A value from the push constants or a uniform buffer is the same
+for each invocation of a draw. `test/shaders/uniform_indexes.c3sl` uses each
+kind of array, and `spirv-val` accepts its SPIR-V.
 
 `c3slc` applies these rules to resources:
 
@@ -1375,7 +1395,8 @@ of `glslc` for the same GLSL code, and `spirv-val` accepts them for Vulkan
   capabilities for a storage image. Vulkan requires the `DynamicIndexing`
   capability for each index that is not a constant
   (VUID-StandaloneSpirv-SampledImageArrayDynamicIndexing-10128 and
-  VUID-StandaloneSpirv-StorageImageArrayDynamicIndexing-10130).
+  VUID-StandaloneSpirv-StorageImageArrayDynamicIndexing-10130). An index
+  marked with `c3sl::uniform` adds only that capability.
 - `size` is `OpImageQuerySizeLod`, or `OpImageQuerySize` for a multisampled
   texture and a storage image, with the `ImageQuery` capability. `levels`
   and `samples` are `OpImageQueryLevels` and `OpImageQuerySamples`, with the
@@ -1575,7 +1596,8 @@ Totals[4]  totals  @Binding(0, 2) @Storage @BufferArray @Dynamic;
   without a length has no `.len`, because SPIR-V cannot read the descriptor
   count. The host must pass the count, for example in a uniform buffer.
 - **An index that is not a constant is non-uniform**, as for resources
-  (section 9). `c3slc` decorates the `OpAccessChain` with `NonUniform`, and
+  (section 9), unless `c3sl::uniform` marks it. A marked index adds only
+  the `DynamicIndexing` capability. `c3slc` decorates the `OpAccessChain` with `NonUniform`, and
   adds the capabilities `ShaderNonUniform`,
   `UniformBufferArrayDynamicIndexing` and
   `UniformBufferArrayNonUniformIndexing`, or the two `StorageBufferArray`
@@ -1817,6 +1839,7 @@ functions:
 - `discard()`, `demote()`, `is_helper_invocation()`; `ddx(v)`, `ddy(v)`,
   `fwidth(v)` in a fragment shader;
 - `inverse(m)` for a matrix;
+- `uniform(i)`, which marks an index as dynamically uniform (section 9);
 - `smoothstep`, `step`, `fract`, `saturate`, which C3 does not have. The
   support library also gives them a body for the host;
 - `set_mesh_outputs` and `emit_mesh_tasks` (section 8.4);
