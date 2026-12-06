@@ -371,7 +371,9 @@ fn TypeId Checker.check_name(&self, Context context, ExprId id, Expr expr, TypeI
     SyntaxTree* tree = self.tree(context.file);
     SourceSpan span = tree.span(expr.token);
     if (expr.list.count > 0) {
-        self.error(span, "generic functions are planned for phase 3");
+        self.error(
+            span, "generic arguments can only follow a generic function in a call, as in 'twice{float}(x)': c3sl "
+            "has no function values");
         return POISON_TYPE;
     }
     String text = tree.text(expr.token);
@@ -2034,7 +2036,7 @@ fn TypeId Checker.check_user_method(
         return POISON_TYPE;
     }
     if (decl.generic_params.count > 0) {
-        self.error(span, "generic functions are planned for phase 3");
+        self.error(span, "the method '%s' cannot have generic parameters", name);
         return POISON_TYPE;
     }
     uint function = self.function_of(symbol, POISON_TYPE);

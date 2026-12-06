@@ -691,3 +691,14 @@ fn void compute(uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(1, 1, 1) {
     expect_check_error(compute_text("", "int $n = 2; $n = (int)id.x;"), "must be known at compile time", "(int)id.x");
     expect_check_error(compute_text("", "var $x; uint y = $x;"), "has no value yet", "$x; }");
 }
+
+fn void test_generic_arguments_outside_a_call() @test {
+    expect_check_error(
+        compute_text("fn Type twice(Type value) <Type> => value + value;", "float x = twice{float};"),
+        "generic arguments can only follow a generic function in a call", "twice{float};");
+    expect_check_error(
+        compute_text("", "int v = 1; int w = v{int};"), "generic arguments can only follow", "v{int};");
+    expect_check_error(
+        compute_text("struct Counter { int n; }\nfn Type Counter.scaled(&self, Type by) <Type> => by;", ""),
+        "a method cannot have generic parameters", "scaled(");
+}

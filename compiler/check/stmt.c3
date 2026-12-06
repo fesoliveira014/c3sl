@@ -369,7 +369,9 @@ fn void Checker.check_declaration(&self, uint symbol) {
             self.symbol_constant(symbol);
         case FUNCTION:
             if (decl.generic_params.count > 0) {
-                if (decl.owner != syntax::NO_TYPE) self.error(span, "generic methods are not supported yet");
+                if (decl.owner != syntax::NO_TYPE) {
+                    self.error(span, "a method cannot have generic parameters, as in C3; make the struct generic");
+                }
                 return;
             }
             if (decl.owner != syntax::NO_TYPE && !self.check_method_decl(symbol)) return;
