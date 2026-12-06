@@ -180,6 +180,8 @@ fn TypeId Checker.check_expr(&self, Context context, ExprId id, TypeId expected 
     self.current.resource_allowed = false;
     bool runtime_array_allowed = self.current.runtime_array_allowed;
     self.current.runtime_array_allowed = false;
+    bool buffer_array_allowed = self.current.buffer_array_allowed;
+    self.current.buffer_array_allowed = false;
     bool ray_query_allowed = self.current.ray_query_allowed;
     self.current.ray_query_allowed = false;
     self.current.ray_query_here = ray_query_allowed;
@@ -205,6 +207,12 @@ fn TypeId Checker.check_expr(&self, Context context, ExprId id, TypeId expected 
         self.error(
             self.expr_span(context.file, id), "the array without a length of a storage buffer can only be "
             "indexed, as in 'items[i]', or give its length with '.len' (language, section 9.1)");
+        return POISON_TYPE;
+    }
+    if (type != POISON_TYPE && !buffer_array_allowed && self.types.get(type).is_buffer_array) {
+        self.error(
+            self.expr_span(context.file, id), "an array of buffers can only be indexed, as in 'frames[i]', or give "
+            "its length with '.len' (language, section 9.1)");
         return POISON_TYPE;
     }
     if (type != POISON_TYPE && !ray_query_allowed && self.types.kind(type) == RAY_QUERY) {
@@ -1487,9 +1495,17 @@ fn TypeId Checker.check_member(&self, Context context, ExprId id, Expr expr) {
     }
     self.current.pointer_allowed = true;
     self.current.runtime_array_allowed = true;
+    self.current.buffer_array_allowed = true;
     TypeId base = self.check_expr(context, expr.a);
     if (base == POISON_TYPE) return POISON_TYPE;
     ExprFacts base_facts = *self.facts(context.file, expr.a);
+    TypeInfo* buffers = self.types.get(base);
+    if (buffers.is_buffer_array && (name != "len" || buffers.length == 0)) {
+        self.error(span, buffers.length == 0
+            ? "an array of buffers without a length has no '.len': the shader cannot read the descriptor count"
+            : "an array of buffers has only '.len'; index it to reach a buffer, as in 'frames[i].%s'", name);
+        return POISON_TYPE;
+    }
     if (self.types.is_runtime_array(base)) {
         if (name != "len") {
             self.error(span, "the array without a length of a storage buffer has only '.len'");
@@ -1616,6 +1632,7 @@ fn TypeId Checker.check_index(&self, Context context, ExprId id, Expr expr) {
     SourceSpan span = tree.span(expr.token);
     self.current.resource_allowed = true;
     self.current.runtime_array_allowed = true;
+    self.current.buffer_array_allowed = true;
     TypeId base = self.check_expr(context, expr.a);
     Expr index_expr = *tree.expr(expr.b);
     if (index_expr.kind == UNARY && index_expr.op == CARET) {

@@ -1,0 +1,36 @@
+module shader_test::buffer_arrays;
+import std::atomic, c3sl, shader_test::frame;
+
+Frame[2]   frames  @Binding(0, 0) @Uniform @BufferArray;
+Sprite[][] batches @Binding(0, 1) @Storage @BufferArray;
+Totals[4]  totals  @Binding(0, 2) @Storage @BufferArray @Dynamic;
+
+fn void count(uint* counter) {
+    atomic::fetch_add(counter, 1u);
+}
+
+fn void update(uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(frame::GROUP_SIZE, 1, 1) {
+    uint batch = id.y;
+    uint index = id.x;
+    if (index >= batches[batch].len) return;
+    Frame current = frames[0];
+    Sprite sprite = batches[batch][index];
+    sprite.position += sprite.velocity * current.delta_time;
+    sprite.age += current.delta_time;
+    batches[batch][index] = sprite;
+    uint slot = batch % totals.len;
+    if (sprite.age > 4.0f) {
+        count(&totals[slot].expired);
+    } else {
+        count(&totals[slot].alive);
+    }
+}
+
+fn Vec4f vertex(uint index @VertexIndex, uint instance @InstanceIndex) @Vertex {
+    Vec3f position = batches[instance][index].position;
+    return frames[instance % 2].view_projection * (Vec4f){ position.x, position.y, position.z, 1.0f };
+}
+
+fn Vec4f fragment() @Fragment {
+    return frames[1].tint * (float)totals[0].alive;
+}

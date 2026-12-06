@@ -3,7 +3,7 @@ module c3sl;
 <* The optional Vulkan features that an entry point needs (language, section 14). Each member is the Vulkan
    feature of the same name in snake case: `shader_int64` is `shaderInt64`. The stage features, such as
    `meshShader`, are not here: `EntryReflection.stage` implies them. *>
-bitstruct DeviceFeatures : uint {
+bitstruct DeviceFeatures : ulong {
     bool shader_int64;
     bool shader_int16;
     bool shader_int8;
@@ -32,6 +32,14 @@ bitstruct DeviceFeatures : uint {
     bool vertex_pipeline_stores_and_atomics;
     bool fragment_stores_and_atomics;
     bool uniform_buffer_standard_layout;
+    bool shader_uniform_buffer_array_dynamic_indexing;
+    bool shader_sampled_image_array_dynamic_indexing;
+    bool shader_storage_buffer_array_dynamic_indexing;
+    bool shader_storage_image_array_dynamic_indexing;
+    bool shader_uniform_buffer_array_non_uniform_indexing;
+    bool shader_sampled_image_array_non_uniform_indexing;
+    bool shader_storage_buffer_array_non_uniform_indexing;
+    bool shader_storage_image_array_non_uniform_indexing;
 }
 
 <* One `@Binding` variable that an entry point uses. `count` is the length of a resource array, 1 for one

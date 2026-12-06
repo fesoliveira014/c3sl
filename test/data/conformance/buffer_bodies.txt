@@ -41,3 +41,18 @@ float[] weights @Binding(0, 0) @Storage @Dynamic; @@ if (u < weights.len) weight
 uint total @Binding(0, 0) @Storage @Dynamic; @@ atomic::fetch_add(&total, 1u);
 reject: tlocal uint n @Dynamic; @@ n = u; # only a buffer binding has a dynamic offset
 reject: Image2d{float} picture @Binding(0, 0) @Dynamic; @@ fv = picture.load({ 0, 0 }).xyz; # only a buffer binding has a dynamic offset
+
+# Arrays of buffers
+struct Frame { float time; uint count; } Frame[3] frames @Binding(0, 0) @Uniform @BufferArray; @@ f = frames[u % 3].time; u = frames[1].count;
+struct Frame { float time; uint count; } Frame[3] frames @Binding(0, 0) @Uniform @BufferArray; @@ Frame copy = frames[2]; u = copy.count + frames.len;
+struct Frame { float time; uint count; } Frame[] frames @Binding(0, 0) @Uniform @BufferArray; @@ f = frames[u].time;
+float[][4] layers @Binding(0, 0) @Storage @BufferArray; @@ if (u < layers[u % 4].len) layers[u % 4][u] *= 2.0f;
+float[][] heap @Binding(0, 0) @Storage @BufferArray; @@ f = heap[u][0] + heap[0][u];
+uint[4] counters @Binding(0, 0) @Storage @BufferArray @Dynamic; @@ atomic::fetch_add(&counters[u % 4], 1u); counters[0] = u;
+struct Cell { float weight; uint hits; } Cell[][2] cells @Binding(0, 0) @Storage @BufferArray; fn void hit(uint* hits) { atomic::fetch_add(hits, 1u); } @@ hit(&cells[u % 2][u].hits);
+reject: struct Frame { float time; uint count; } Frame[3] frames @Binding(0, 0) @Uniform @BufferArray; @@ frames[0].count = u; # a uniform buffer is read-only
+reject: struct Frame { float time; uint count; } Frame[3] frames @Binding(0, 0) @Uniform @BufferArray; @@ Frame[3] copy = frames; # an array of buffers can only be indexed
+reject: struct Frame { float time; uint count; } Frame[3] frames @Binding(0, 0) @Uniform @BufferArray; @@ foreach (frame : frames) f += frame.time; # an array of buffers can only be indexed
+reject: float[][] heap @Binding(0, 0) @Storage @BufferArray; @@ u = (uint)heap.len; # an array of buffers without a length has no length
+reject: uint counter @Binding(0, 0) @Storage @BufferArray; @@ counter = u; # @BufferArray needs an array type
+reject: tlocal uint[2] counters @BufferArray; @@ counters[0] = u; # @BufferArray needs a buffer binding

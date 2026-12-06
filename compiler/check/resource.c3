@@ -137,13 +137,16 @@ fn bool Checker.binding_numbers(&self, Tag* binding, uint[2]* numbers) {
 
 <* Read a module variable with `@Uniform` or `@Storage`: a buffer binding (language, section 9.1). Its type is
    data that can be in GPU memory. A storage buffer can also hold an array without a length, written as a
-   slice. The result is an index + 1 into `globals`, or 0 after an error. *>
-fn uint Checker.read_buffer_global(
-    &self, uint symbol, Decl decl, Tag* binding, Tag* buffer, bool dynamic, SourceSpan span
-) {
+   slice. With `@BufferArray`, the outer array of the type is an array of buffers: one descriptor for each
+   element, or an array of descriptors without a length for a slice. The result is an index + 1 into
+   `globals`, or 0 after an error. *>
+fn uint Checker.read_buffer_global(&self, uint symbol, Decl decl, AttributeSet attributes, SourceSpan span) {
     Context context = self.decl_context(self.symbols[symbol].decl);
     String name = self.symbols[symbol].name;
+    Tag* binding = self.find_tag(attributes, "c3sl.binding");
+    Tag* buffer = self.find_tag(attributes, "c3sl.buffer");
     bool storage = buffer.value.kind == STRING && buffer.value.text == "storage";
+    bool array = self.find_tag(attributes, "c3sl.array") != null;
     String attribute = storage ? "@Storage" : "@Uniform";
     if (!binding) {
         self.error(span, "the buffer '%s' needs '@Binding(set, binding)' beside '%s'", name, attribute);
@@ -161,20 +164,25 @@ fn uint Checker.read_buffer_global(
         self.error(self.expr_span(context.file, decl.value), "a buffer cannot have an initializer");
         return 0;
     }
-    TypeRef ref = *self.tree(context.file).type(decl.type);
     TypeId type;
-    if (ref.kind == SLICE) {
-        if (!storage) {
+    if (array) {
+        TypeRef ref = *self.tree(context.file).type(decl.type);
+        if (ref.kind != ARRAY && ref.kind != SLICE) {
             self.error(
-                span, "a uniform buffer cannot hold an array without a length; use '@Storage', or give the length");
+                span, "'@BufferArray' needs an array type, as in 'Frame[4]' or 'Frame[]': one buffer for each element");
             return 0;
         }
-        TypeId element = self.resolve_type(context, ref.inner);
-        if (element == POISON_TYPE || !self.check_gpu_type(element, span)) return 0;
-        type = self.types.array(element, 0);
+        uint length = 0;
+        if (ref.kind == ARRAY) {
+            length = self.length_of(context, ref.length);
+            if (length == 0) return 0;
+        }
+        TypeId element = self.buffer_type(context, ref.inner, storage, span);
+        if (element == POISON_TYPE) return 0;
+        type = self.types.buffer_array(element, length);
     } else {
-        type = self.resolve_type(context, decl.type);
-        if (type == POISON_TYPE || !self.check_gpu_type(type, span)) return 0;
+        type = self.buffer_type(context, decl.type, storage, span);
+        if (type == POISON_TYPE) return 0;
     }
     uint[2] numbers;
     if (!self.binding_numbers(binding, &numbers)) return 0;
@@ -183,18 +191,36 @@ fn uint Checker.read_buffer_global(
         .name    = name,
         .type    = type,
         .kind    = storage ? GlobalKind.STORAGE_BUFFER : GlobalKind.UNIFORM_BUFFER,
-        .dynamic = dynamic,
+        .dynamic = self.find_tag(attributes, "c3sl.offset") != null,
         .set     = numbers[0],
         .binding = numbers[1],
     });
     return (uint)self.globals.len();
 }
 
+<* The type of one buffer, from the type `id` of a buffer binding: data that can be in GPU memory, or, in a
+   storage buffer, an array without a length, written as a slice. POISON_TYPE after an error. *>
+fn TypeId Checker.buffer_type(&self, Context context, TypeRefId id, bool storage, SourceSpan span) {
+    TypeRef ref = *self.tree(context.file).type(id);
+    if (ref.kind != SLICE) {
+        TypeId type = self.resolve_type(context, id);
+        if (type == POISON_TYPE || !self.check_gpu_type(type, span)) return POISON_TYPE;
+        return type;
+    }
+    if (!storage) {
+        self.error(span, "a uniform buffer cannot hold an array without a length; use '@Storage', or give the length");
+        return POISON_TYPE;
+    }
+    TypeId element = self.resolve_type(context, ref.inner);
+    if (element == POISON_TYPE || !self.check_gpu_type(element, span)) return POISON_TYPE;
+    return self.types.array(element, 0);
+}
+
 <* True when `type` is the array without a length of a storage buffer: an array of length 0 of data, not of
-   resources. *>
+   resources, and not an array of buffers. *>
 fn bool TypeTable.is_runtime_array(&self, TypeId type) {
     TypeInfo* info = self.get(type);
-    return info.kind == ARRAY && info.length == 0 && self.kind(info.element) != RESOURCE;
+    return info.kind == ARRAY && info.length == 0 && !info.is_buffer_array && self.kind(info.element) != RESOURCE;
 }
 
 <* Check a call of a built-in method of a resource, such as `texture.sample(sampler, uv)`. `symbol` is the

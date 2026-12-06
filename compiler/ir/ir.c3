@@ -24,8 +24,8 @@ const uint IMAGE_ATOMIC_NON_UNIFORM = 0x10000;
    values. The type is the result, or void for STORE.
    BARRIER: a = 1 for `workgroup_barrier`, 2 for `subgroup_barrier`, 0 for `memory_barrier`; b = the
    BarrierMemory bits.
-   ARRAY_LENGTH: a = the module variable of a storage buffer that holds an array without a length; the type is
-   uint.
+   ARRAY_LENGTH: a = the module variable of a storage buffer that holds an array without a length; args = the
+   index of the buffer in an array of buffers, or nothing; the type is uint.
    MESH_OUTPUTS: a, b = the vertex and the primitive count. EMIT_MESH_TASKS: a, b, c = the group counts; it
    ends the invocation.
    SLOT_POINTER: a = slot; the type is the type of the slot. An argument of a CALL uses it to pass the slot to

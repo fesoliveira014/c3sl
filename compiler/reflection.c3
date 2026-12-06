@@ -69,10 +69,11 @@ fn c3sl::EntryReflection entry_reflection(Compilation* compilation, uint entry, 
                 bindings.push(reflected_binding(program.types, info));
             case UNIFORM_BUFFER:
             case STORAGE_BUFFER:
+                TypeInfo* type = program.types.get(info.type);
                 bindings.push({
                     .set             = info.set,
                     .binding         = info.binding,
-                    .count           = 1,
+                    .count           = type.is_buffer_array ? type.length : 1,
                     .descriptor_type = buffer_descriptor_type(info),
                 });
             default:

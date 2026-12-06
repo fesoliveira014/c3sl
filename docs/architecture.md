@@ -315,7 +315,9 @@ decisions, so the SPIR-V writer does not see them:
   write, and an atomic operation use `GLOBAL_LOAD`, `GLOBAL_STORE`, and
   `GLOBAL_ATOMIC`, as for a workgroup variable, and a local pointer to a part
   of a storage buffer has the target form of a module variable. `.len` of
-  the array without a length of a storage buffer is `ARRAY_LENGTH`. The type
+  the array without a length of a storage buffer is `ARRAY_LENGTH`. In an
+  array of buffers, the first step of the path, and the argument of
+  `ARRAY_LENGTH`, is the index of the buffer. The type
   of each buffer is in `Function.gpu_uses`, so the layout checks and the
   profiles see it. The type of a uniform buffer is marked, because it has
   its own rules.
@@ -569,14 +571,14 @@ fn bool EntryReflection.push_is_aligned(&self, char[] push);
 - `subgroup_operations` and `needs_scalar_block_layout` have the values of
   the two constants above.
 - `features` lists the optional device features that the SPIR-V needs. Its
-  type is the bitstruct `c3sl::DeviceFeatures`, with one `bool` member for
-  each feature (language definition, section 14). The binding names the
-  members that are set, as in `{ .shader_int64 = true }`, and leaves out the
-  field when none is set.
+  type is the bitstruct `c3sl::DeviceFeatures : ulong`, with one `bool`
+  member for each feature (language definition, section 14). The binding
+  names the members that are set, as in `{ .shader_int64 = true }`, and
+  leaves out the field when none is set.
 - `bindings` has one element for each `@Binding` variable that the entry
   point uses, in the order of the set and then the binding. `count` is the
-  length of a resource array, 1 for one resource, and 0 for an array without
-  a length. `descriptor_type` is a `VkDescriptorType` value: `SAMPLER` (0)
+  length of a resource array or an array of buffers, 1 for one resource or
+  one buffer, and 0 for an array without a length. `descriptor_type` is a `VkDescriptorType` value: `SAMPLER` (0)
   for a sampler, `SAMPLED_IMAGE` (2) for a texture, `STORAGE_IMAGE` (3) for
   an image, and `ACCELERATION_STRUCTURE_KHR` (1000150000) for an
   acceleration structure, `UNIFORM_BUFFER` (6) for a uniform buffer,
@@ -939,7 +941,7 @@ deferred until Shokado has physical pointers and push constants.
 | 13 | Tests on a GPU | c3sl is self-contained: its tests need no GPU and no host library. The main user, `gpu.c3l`, is the real application test: it runs c3sl shaders in its GPU tests. | Confirmed on 2026-12-03. Changed on 2026-12-04. The migration of `gpu.c3l` that it planned was merged on 2026-12-05. |
 | 14 | Run-time compile | The compiler library is `lib/c3slc.c3l`. A host library can keep its run-time compile behind a feature flag, so a program without the flag does not link the compiler. `c3slc` writes the reflection data in the binding (decision 5), and the host can compare it with the SPIR-V. A reload compares the layout hash of the new entry point with the hash in the binding, and fails when they differ. | Confirmed on 2026-12-04. A reload that starts to use another shared struct also fails, and that is accepted: the `.c3i` files define the ABI, most shaders use it as it is, and new data usually comes with a new struct, which needs a rebuild in any case. |
 | 15 | How a host library gets c3sl | The c3sl repository is public, under the MIT license. A host library pins it as a git submodule. Git tags mark the releases of c3sl. A host needs the support library `c3sl.c3l` for its shared files, and `c3slc` for its shaders. | Confirmed on 2026-12-04. The first tag, `v0.1.0`, is from 2026-12-05. |
-| 16 | Buffer bindings | `@Binding(set, binding)` with `@Uniform` or `@Storage` on a module variable of data makes a uniform or a storage buffer binding, and `@Dynamic` gives it a dynamic offset. A storage buffer can hold an array without a length (language definition, section 9.1). A module that does not read or write through a `GpuPtr` uses the `Logical` addressing model, so it needs no `bufferDeviceAddress`. The reflection data lists that feature, the store features of the vertex and fragment stages, and `uniformBufferStandardLayout`. | Confirmed on 2026-12-05 at the owner's request, so that a project can use c3sl without buffer device addresses. The details were chosen in the owner's absence and are in the notes below. |
+| 16 | Buffer bindings | `@Binding(set, binding)` with `@Uniform` or `@Storage` on a module variable of data makes a uniform or a storage buffer binding, and `@Dynamic` gives it a dynamic offset. A storage buffer can hold an array without a length, and `@BufferArray` makes an array of buffers (language definition, section 9.1). A module that does not read or write through a `GpuPtr` uses the `Logical` addressing model, so it needs no `bufferDeviceAddress`. The reflection data lists that feature, the store features of the vertex and fragment stages, and `uniformBufferStandardLayout`. | Confirmed on 2026-12-05 at the owner's request, so that a project can use c3sl without buffer device addresses. The details were chosen in the owner's absence and are in the notes below. |
 
 The confirmations of decisions 1 to 12 are from 2026-12-02. On 2026-12-05,
 with the owner's agreement, decisions 1, 6, 7, 8, 13, 14, and 15 were
@@ -970,7 +972,17 @@ Notes on decision 16, the choices made in the owner's absence on 2026-12-05:
 - A buffer with a dynamic offset has `@Dynamic` next to `@Uniform` or
   `@Storage`. Its SPIR-V does not change. Only the descriptor type in the
   reflection data changes.
-- Not done: arrays of buffers.
+- An array of buffers has the attribute `@BufferArray`. The C3 type alone
+  cannot mark it: `Frame[4] frames @Uniform` is one buffer that holds an
+  array, which is a common use and the meaning that C3 gives the type. An
+  attribute keeps `frames[i].tint` valid C3. The owner asked for arrays of
+  buffers on 2026-12-06. The attribute name waits for the owner's
+  confirmation.
+- An index into an array of buffers that is not a constant is non-uniform,
+  as an index into an array of resources is. Both now also declare the
+  `DynamicIndexing` capability that Vulkan requires for such an index, and
+  the reflection data lists the eight indexing features. So
+  `c3sl::DeviceFeatures` grew from a `uint` to a `ulong`.
 
 Notes on decision 1:
 

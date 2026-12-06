@@ -501,7 +501,8 @@ fn ValueId Lowerer.lower_value(&self, ExprId id, ExprFacts facts) {
         case INDEX:
             if (facts.operation == ARRAY_LENGTH) {
                 Place buffer = self.place(expr.a);
-                return self.emit({ .op = ARRAY_LENGTH, .type = facts.type, .a = (uint)buffer.slot });
+                Inst length = { .op = ARRAY_LENGTH, .type = facts.type, .a = (uint)buffer.slot };
+                return self.emit(length, buffer.path[:buffer.path_count]);
             }
             if (self.types.kind(facts.type) == RESOURCE) return self.lower_resource(id);
             if (facts.ref == BIT_FIELD) return self.lower_bit_field(expr, facts);
@@ -1192,15 +1193,17 @@ fn void Lowerer.note_gpu_use(&self, TypeId type, bool indexed, bool uniform = fa
 }
 
 <* Note the type of the module variable `global` as a use of GPU memory when it is a buffer binding. An array
-   without a length is the use of its element, with an index. *>
+   without a length is the use of its element, with an index. An array of buffers is the use of one buffer. *>
 fn void Lowerer.note_buffer_use(&self, uint global) {
     ir::Global* info = self.program.globals.get_ref((sz)global);
     if (info.kind != UNIFORM_BUFFER && info.kind != STORAGE_BUFFER) return;
-    if (self.types.is_runtime_array(info.type)) {
-        self.note_gpu_use(self.types.get(info.type).element, true);
+    TypeId type = info.type;
+    if (self.types.get(type).is_buffer_array) type = self.types.get(type).element;
+    if (self.types.is_runtime_array(type)) {
+        self.note_gpu_use(self.types.get(type).element, true);
         return;
     }
-    self.note_gpu_use(info.type, false, info.kind == UNIFORM_BUFFER);
+    self.note_gpu_use(type, false, info.kind == UNIFORM_BUFFER);
 }
 
 <* The part `index` of a struct, an array, or a vector place, with the type `type`. `constant` is the index

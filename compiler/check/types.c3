@@ -72,7 +72,8 @@ struct DeclRef {
    `TypeTable.args`. `is_gpu_ptr` marks a `GpuPtr` and a `GpuConstPtr`, and `is_read_only` a `GpuConstPtr`.
    `is_atomic` marks `Atomic{Type}` of `std::atomic`: a struct with the one member `data`, of the type
    `element`, that the table makes itself. `is_gpu_address` marks the typedef `GpuAddress` of the support
-   library. *>
+   library. `is_buffer_array` marks the array of buffers of a buffer binding with `@BufferArray`: an ARRAY
+   whose elements are buffers, each with its own descriptor (language, section 9.1). *>
 struct TypeInfo {
     TypeKind kind;
     String name;
@@ -84,6 +85,7 @@ struct TypeInfo {
     bool is_read_only;
     bool is_atomic;
     bool is_gpu_address;
+    bool is_buffer_array;
     ResourceKind resource;
     LayoutState state;
     TypeId element;
@@ -177,7 +179,9 @@ fn MemberInfo[] TypeTable.members_of(&self, TypeId id) {
 
 fn TypeId TypeTable.find_composite(&self, TypeKind kind, TypeId element, uint length) {
     foreach (index, &info : self.types) {
-        if (info.kind == kind && info.element == element && info.length == length) return (TypeId)index;
+        if (info.kind == kind && info.element == element && info.length == length && !info.is_buffer_array) {
+            return (TypeId)index;
+        }
     }
     return POISON_TYPE;
 }
@@ -261,6 +265,18 @@ fn TypeId TypeTable.array(&self, TypeId element, uint length) {
         .element   = element,
         .length    = length,
     });
+}
+
+<* The array of buffers of a buffer binding with `@BufferArray`: `length` buffers of the type `element`, or an
+   array without a length when `length` is 0. It is another type than the array of the same element. *>
+fn TypeId TypeTable.buffer_array(&self, TypeId element, uint length) {
+    foreach (index, &info : self.types) {
+        if (info.is_buffer_array && info.element == element && info.length == length) return (TypeId)index;
+    }
+    TypeId array = self.array(element, length);
+    TypeInfo info = *self.get(array);
+    info.is_buffer_array = true;
+    return self.add(info);
 }
 
 fn TypeId TypeTable.pointer(&self, TypeId element) {

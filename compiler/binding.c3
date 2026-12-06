@@ -106,12 +106,12 @@ fn void append_reflection(DString* text, String name, c3sl::EntryReflection* ref
     text.appendf("    .push_size                 = %d,\n", reflection.push_size);
     text.appendf("    .workgroup_memory_size     = %d,\n", reflection.workgroup_memory_size);
     text.appendf("    .subgroup_operations       = 0x%x,\n", reflection.subgroup_operations);
-    if ((uint)reflection.features != 0) {
+    if ((ulong)reflection.features != 0) {
         text.append("    .features                  = {");
-        uint bits = (uint)reflection.features;
+        ulong bits = (ulong)reflection.features;
         String separator = " ";
         $foreach $i, $member : c3sl::DeviceFeatures::members:
-            if (bits & 1u << $i) {
+            if (bits & 1ul << $i) {
                 text.appendf("%s.%s = true", separator, $member.name);
                 separator = ", ";
             }

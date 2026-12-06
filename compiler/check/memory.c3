@@ -81,11 +81,14 @@ fn uint Checker.read_global(&self, uint symbol, Decl decl, SourceSpan span) {
     String name = self.symbols[symbol].name;
     AttributeSet attributes = self.read_attributes(context, decl.attributes);
     Tag* binding = self.find_tag(attributes, "c3sl.binding");
-    Tag* buffer = self.find_tag(attributes, "c3sl.buffer");
-    bool dynamic = self.find_tag(attributes, "c3sl.offset") != null;
-    if (buffer) return self.read_buffer_global(symbol, decl, binding, buffer, dynamic, span);
-    if (dynamic) {
+    if (self.find_tag(attributes, "c3sl.buffer")) return self.read_buffer_global(symbol, decl, attributes, span);
+    if (self.find_tag(attributes, "c3sl.offset")) {
         self.error(span, "'@Dynamic' needs '@Uniform' or '@Storage': only a buffer binding has a dynamic offset");
+        return 0;
+    }
+    if (self.find_tag(attributes, "c3sl.array")) {
+        self.error(
+            span, "'@BufferArray' needs '@Uniform' or '@Storage'; an array of resources needs no attribute");
         return 0;
     }
     if (binding) return self.read_resource_global(symbol, decl, binding, span);

@@ -85,6 +85,7 @@ struct Writer {
     uint push_variable;
     List{uint} global_variables;
     List{uint} atomic_image_variables;
+    List{uint} buffer_blocks;
     List{SampledImageType} atomic_image_types;
     List{uint} mesh_variables;
     List{uint} mesh_members;
@@ -166,6 +167,8 @@ fn void Writer.init_lists(&self) {
     foreach (g : self.program.globals) self.global_variables.push(0);
     self.atomic_image_variables.tinit();
     foreach (g : self.program.globals) self.atomic_image_variables.push(0);
+    self.buffer_blocks.tinit();
+    foreach (g : self.program.globals) self.buffer_blocks.push(0);
     self.atomic_image_types.tinit();
     self.mesh_variables.tinit();
     self.mesh_members.tinit();
@@ -271,6 +274,22 @@ fn void Writer.add_capability(&self, uint capability) {
         case CAPABILITY_RUNTIME_DESCRIPTOR_ARRAY: self.features.runtime_descriptor_array = true;
         case CAPABILITY_RAY_QUERY_KHR: self.features.ray_query = true;
         case CAPABILITY_PHYSICAL_STORAGE_BUFFER_ADDRESSES: self.features.buffer_device_address = true;
+        case CAPABILITY_UNIFORM_BUFFER_ARRAY_DYNAMIC_INDEXING:
+            self.features.shader_uniform_buffer_array_dynamic_indexing = true;
+        case CAPABILITY_SAMPLED_IMAGE_ARRAY_DYNAMIC_INDEXING:
+            self.features.shader_sampled_image_array_dynamic_indexing = true;
+        case CAPABILITY_STORAGE_BUFFER_ARRAY_DYNAMIC_INDEXING:
+            self.features.shader_storage_buffer_array_dynamic_indexing = true;
+        case CAPABILITY_STORAGE_IMAGE_ARRAY_DYNAMIC_INDEXING:
+            self.features.shader_storage_image_array_dynamic_indexing = true;
+        case CAPABILITY_UNIFORM_BUFFER_ARRAY_NON_UNIFORM_INDEXING:
+            self.features.shader_uniform_buffer_array_non_uniform_indexing = true;
+        case CAPABILITY_SAMPLED_IMAGE_ARRAY_NON_UNIFORM_INDEXING:
+            self.features.shader_sampled_image_array_non_uniform_indexing = true;
+        case CAPABILITY_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING:
+            self.features.shader_storage_buffer_array_non_uniform_indexing = true;
+        case CAPABILITY_STORAGE_IMAGE_ARRAY_NON_UNIFORM_INDEXING:
+            self.features.shader_storage_image_array_non_uniform_indexing = true;
         default: break;
     }
 }
@@ -905,7 +924,7 @@ fn void Writer.write_inst(&self, ValueId id) {
                 values:  values,
             );
         case ARRAY_LENGTH:
-            result = self.array_length(inst.a);
+            result = self.array_length(inst.a, args);
         case SLOT_POINTER:
             result = self.slot_variables[(sz)inst.a];
         case RESOURCE:

@@ -738,6 +738,7 @@ C3 requires that the name of a user attribute starts with an uppercase letter.
 | `@Binding(set, binding)` | A global variable | A resource at that descriptor set and binding |
 | `@Uniform`, `@Storage` | A global variable with `@Binding` | A uniform or a storage buffer binding (section 9.1) |
 | `@Dynamic` | A buffer binding | The binding takes a dynamic offset (section 9.1) |
+| `@BufferArray` | A buffer binding of an array type | The outer array is an array of buffers, with one descriptor for each element (section 9.1) |
 | `@Workgroup` | A global variable | One copy of the variable for each workgroup. Its invocations share it (section 16.2). |
 | `@Std430` | A struct | Always check this struct with the `std430` rules |
 
@@ -1300,9 +1301,13 @@ of `glslc` for the same GLSL code, and `spirv-val` accepts them for Vulkan
   the `Lod` operand. `spirv-val` accepts both in
   `test/shaders/textures.c3sl`.
 - A non-uniform access decorates the `OpAccessChain`, the loaded resource,
-  and the `OpSampledImage` with `NonUniform`. It adds `ShaderNonUniform` and
-  `SampledImageArrayNonUniformIndexing` or
-  `StorageImageArrayNonUniformIndexing`.
+  and the `OpSampledImage` with `NonUniform`. It adds `ShaderNonUniform`,
+  `SampledImageArrayDynamicIndexing`, and
+  `SampledImageArrayNonUniformIndexing`, or the two `StorageImageArray`
+  capabilities for a storage image. Vulkan requires the `DynamicIndexing`
+  capability for each index that is not a constant
+  (VUID-StandaloneSpirv-SampledImageArrayDynamicIndexing-10128 and
+  VUID-StandaloneSpirv-StorageImageArrayDynamicIndexing-10130).
 - `size` is `OpImageQuerySizeLod`, or `OpImageQuerySize` for a multisampled
   texture and a storage image, with the `ImageQuery` capability. `fetch` on
   a multisampled texture uses the `Sample` image operand.
@@ -1417,8 +1422,7 @@ fn void update(uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(frame::GROU
   in both.
 - **A storage buffer takes atomic operations and local pointers.** Its parts
   are targets of the atomic operations of section 16.3 and of local pointers
-  (section 4.5), as `count(&totals.alive)` shows. An array of buffers is not
-  available.
+  (section 4.5), as `count(&totals.alive)` shows.
 - **The host aligns the range that it binds.** Vulkan requires that the
   offset of a uniform buffer range is a multiple of
   `minUniformBufferOffsetAlignment`, and the offset of a storage buffer range
@@ -1454,6 +1458,49 @@ both compilers. Vulkan has these rules for the host:
   buffer, or in a set layout with an update-after-bind binding
   (VUID-VkDescriptorSetLayoutCreateInfo-flags-00280, -flags-08000, and
   -descriptorType-03001).
+
+**Arrays of buffers.** With `@BufferArray`, the outer array of the type is an
+array of buffers, with one descriptor for each element. Without the
+attribute, the same type is one buffer that holds an array. These are the
+declarations of `test/shaders/buffer_arrays.c3sl`, which
+`scripts/check_shaders.py` checks with `c3c`:
+
+```c3
+Frame[2]   frames  @Binding(0, 0) @Uniform @BufferArray;
+Sprite[][] batches @Binding(0, 1) @Storage @BufferArray;
+Totals[4]  totals  @Binding(0, 2) @Storage @BufferArray @Dynamic;
+```
+
+| Declaration | Descriptors | The reflection data |
+|---|---|---|
+| `Frame[2] frames ... @Uniform @BufferArray;` | Two uniform buffers of `Frame` | `count` 2 |
+| `Sprite[][] batches ... @Storage @BufferArray;` | Storage buffers without a fixed count. Each holds an array of `Sprite` without a length. | `count` 0, and `features.runtime_descriptor_array` |
+| `Totals[4] totals ... @Storage @BufferArray @Dynamic;` | Four storage buffers, each with a dynamic offset | `count` 4, `descriptor_type` 9 |
+
+`c3slc` applies these rules to an array of buffers:
+
+- **The shader indexes it.** `frames[i]` is one buffer, with the rules above:
+  `frames[i].tint` reads a member, `Frame f = frames[1];` reads a whole
+  buffer, and `batches[i].len` is the length of the array in buffer `i`.
+  Another use of the whole array, such as a copy or `foreach`, is an error.
+- **`.len` is the number of buffers.** It is a constant. An array of buffers
+  without a length has no `.len`, because SPIR-V cannot read the descriptor
+  count. The host must pass the count, for example in a uniform buffer.
+- **An index that is not a constant is non-uniform**, as for resources
+  (section 9). `c3slc` decorates the `OpAccessChain` with `NonUniform`, and
+  adds the capabilities `ShaderNonUniform`,
+  `UniformBufferArrayDynamicIndexing` and
+  `UniformBufferArrayNonUniformIndexing`, or the two `StorageBufferArray`
+  capabilities. Vulkan requires the `DynamicIndexing` capability for each
+  such index (VUID-StandaloneSpirv-UniformBufferArrayDynamicIndexing-10127
+  and VUID-StandaloneSpirv-StorageBufferArrayDynamicIndexing-10129). A
+  constant index needs neither.
+- **The SPIR-V** is an `OpTypeArray`, or an `OpTypeRuntimeArray` with the
+  `RuntimeDescriptorArray` capability, of the `Block` struct of one buffer.
+  `spirv-val` accepts each form for Vulkan 1.3.
+- **With `@Dynamic`**, each buffer has its own offset. `vkCmdBindDescriptorSets`
+  takes them in the order of the array element (Vulkan specification,
+  "Descriptor Set Binding").
 
 **Layout.** The buffer has the C3 layout of its type, as GPU memory has
 (section 5). A storage buffer has the rules of GPU memory: an array without a
@@ -1771,8 +1818,9 @@ data. An optional feature in one entry point has no effect on the other entry
 points of the shader file.
 
 The list is the member `features` of the reflection data (architecture,
-section 8). Its type is the bitstruct `c3sl::DeviceFeatures`. Each member is
-one optional Vulkan feature, with the Vulkan name in snake case:
+section 8). Its type is the bitstruct `c3sl::DeviceFeatures`, a `ulong`.
+Each member is one optional Vulkan feature, with the Vulkan name in snake
+case:
 
 | Member | Set when the entry point |
 |---|---|
@@ -1785,7 +1833,11 @@ one optional Vulkan feature, with the Vulkan name in snake case:
 | `shader_clip_distance` | writes `@ClipDistance` |
 | `shader_draw_parameters` | reads `@DrawIndex` |
 | `geometry_shader` | is a fragment shader that reads `@PrimitiveId` |
-| `runtime_descriptor_array` | uses a resource array without a length |
+| `runtime_descriptor_array` | uses a resource array or an array of buffers without a length |
+| `shader_sampled_image_array_dynamic_indexing`, `shader_sampled_image_array_non_uniform_indexing` | indexes an array of textures or samplers with an index that is not a constant (section 9) |
+| `shader_storage_image_array_dynamic_indexing`, `shader_storage_image_array_non_uniform_indexing` | indexes an array of images with an index that is not a constant |
+| `shader_uniform_buffer_array_dynamic_indexing`, `shader_uniform_buffer_array_non_uniform_indexing` | indexes an array of uniform buffers with an index that is not a constant (section 9.1) |
+| `shader_storage_buffer_array_dynamic_indexing`, `shader_storage_buffer_array_non_uniform_indexing` | indexes an array of storage buffers with an index that is not a constant |
 | `ray_query` | uses a `RayQuery` |
 | `buffer_device_address` | reads or writes through a `GpuPtr` (section 9.1) |
 | `vertex_pipeline_stores_and_atomics`, `fragment_stores_and_atomics` | is a vertex or a fragment entry point that changes a storage buffer or an image (section 9.1) |

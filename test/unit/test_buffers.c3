@@ -189,3 +189,89 @@ fn void test_buffer_errors() @test {
     expect_check_error(
         compute_text("tlocal uint n @Dynamic;", "n = 1;"), "'@Dynamic' needs '@Uniform' or '@Storage'", "n @");
 }
+
+const String BUFFER_ARRAYS = `
+struct Frame { float time; uint count; }
+struct Particle { float[<3>] position; float age; }
+Frame[2]     frames  @Binding(0, 0) @Uniform @BufferArray;
+Particle[][] batches @Binding(0, 1) @Storage @BufferArray;
+uint[4]      alive   @Binding(1, 0) @Storage @BufferArray @Dynamic;
+`;
+
+const String INDEXED_BUFFERS = `
+fn void compute(uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {
+    if (id.x >= batches[id.y].len) return;
+    batches[id.y][id.x].age += frames[id.y % 2].time;
+    atomic::fetch_add(&alive[id.y % 4], 1u);
+}`;
+
+fn void test_an_array_of_buffers_has_one_descriptor_for_each_buffer() @test {
+    uint[] words = spirv_text(BUFFER_ARRAYS +++ INDEXED_BUFFERS);
+    assert(count_instructions(words, spirv::OP_TYPE_ARRAY) == 2);
+    assert(count_decorations(words, spirv::DECORATION_BLOCK) == 3);
+    assert(count_decorations(words, spirv::DECORATION_NON_UNIFORM) == 5);
+    assert(has_capability(words, spirv::CAPABILITY_RUNTIME_DESCRIPTOR_ARRAY));
+    assert(has_capability(words, spirv::CAPABILITY_UNIFORM_BUFFER_ARRAY_DYNAMIC_INDEXING));
+    assert(has_capability(words, spirv::CAPABILITY_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING));
+    assert(!has_capability(words, spirv::CAPABILITY_PHYSICAL_STORAGE_BUFFER_ADDRESSES));
+    c3sl::EntryReflection reflection = reflect_shader(BUFFER_ARRAYS +++ INDEXED_BUFFERS);
+    assert(reflection.bindings.len == 3, "%d", reflection.bindings.len);
+    assert(binding_is(reflection.bindings[0], set: 0, binding: 0, count: 2, descriptor_type: 6));
+    assert(binding_is(reflection.bindings[1], set: 0, binding: 1, count: 0, descriptor_type: 7));
+    assert(binding_is(reflection.bindings[2], set: 1, binding: 0, count: 4, descriptor_type: 9));
+    assert(reflection.features.runtime_descriptor_array);
+    assert(reflection.features.shader_uniform_buffer_array_dynamic_indexing);
+    assert(reflection.features.shader_uniform_buffer_array_non_uniform_indexing);
+    assert(reflection.features.shader_storage_buffer_array_dynamic_indexing);
+    assert(reflection.features.shader_storage_buffer_array_non_uniform_indexing);
+}
+
+const String CONSTANT_INDEXES = `
+fn float[<4>] fragment() @Fragment {
+    Frame frame = frames[1];
+    return { frame.time, (float)alive[3], batches[0][2].age, (float)frames.len };
+}`;
+
+fn void test_a_constant_buffer_index_needs_no_indexing_feature() @test {
+    uint[] words = spirv_text(BUFFER_ARRAYS +++ CONSTANT_INDEXES, "fragment");
+    assert(count_decorations(words, spirv::DECORATION_NON_UNIFORM) == 0);
+    assert(count_decorations(words, spirv::DECORATION_NON_WRITABLE) == 2);
+    c3sl::EntryReflection reflection = reflect_shader(BUFFER_ARRAYS +++ CONSTANT_INDEXES);
+    assert(!reflection.features.shader_uniform_buffer_array_dynamic_indexing);
+    assert(!reflection.features.shader_storage_buffer_array_non_uniform_indexing);
+    assert(reflection.features.runtime_descriptor_array);
+}
+
+fn void test_an_image_index_that_is_not_constant_needs_dynamic_indexing() @test {
+    c3sl::EntryReflection reflection = reflect_shader(IMAGES +++ `
+fn void compute(uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(1, 1, 1) {
+    layers[id.x % 4].store({ 0, 0 }, { 1.0f, 1.0f, 1.0f, 1.0f });
+}`);
+    assert(reflection.features.shader_storage_image_array_dynamic_indexing);
+    assert(reflection.features.shader_storage_image_array_non_uniform_indexing);
+    assert(!reflection.features.shader_sampled_image_array_dynamic_indexing);
+}
+
+fn void test_buffer_array_errors() @test {
+    expect_check_error(
+        compute_text(BUFFER_ARRAYS, "Frame[2] copy = frames;"), "an array of buffers can only be indexed", "frames;");
+    expect_check_error(
+        compute_text(BUFFER_ARRAYS, "float t = frames.time;"), "an array of buffers has only '.len'", "time; }");
+    expect_check_error(
+        compute_text(BUFFER_ARRAYS, "uint n = (uint)batches.len;"), "has no '.len'", "len;");
+    expect_check_error(
+        compute_text(BUFFER_ARRAYS, "foreach (f : frames) { f.time; }"), "can only be indexed", "frames) {");
+    expect_check_error(
+        compute_text(BUFFER_ARRAYS, "frames[0].count = 1;"), "the uniform buffer 'frames' is read-only", "frames[0]");
+    expect_check_error(
+        compute_text(BUFFER_ARRAYS, "uint n = alive[4];"), "out of range", "4]; }");
+    expect_check_error(
+        compute_text("Frame frame @Binding(0, 0) @Uniform @BufferArray;", "frame;"),
+        "'@BufferArray' needs an array type", "frame @");
+    expect_check_error(
+        compute_text("float[][2] w @Binding(0, 0) @Uniform @BufferArray;", "float x = w[0][0];"),
+        "a uniform buffer cannot hold an array without a length", "w @");
+    expect_check_error(
+        compute_text("tlocal uint[2] n @BufferArray;", "n[0] = 1;"), "'@BufferArray' needs '@Uniform' or '@Storage'",
+        "n @");
+}

@@ -153,8 +153,8 @@ fn uint Writer.image_atomic(&self, Inst* inst, uint[] args) {
     if (non_uniform) {
         self.non_uniform(image_pointer);
         self.non_uniform(texel_pointer);
-        self.add_capability(CAPABILITY_SHADER_NON_UNIFORM);
-        self.add_capability(CAPABILITY_STORAGE_IMAGE_ARRAY_NON_UNIFORM_INDEXING);
+        self.index_descriptors(
+            CAPABILITY_STORAGE_IMAGE_ARRAY_DYNAMIC_INDEXING, CAPABILITY_STORAGE_IMAGE_ARRAY_NON_UNIFORM_INDEXING);
     }
     return self.atomic(
         kind:    kind,
@@ -187,13 +187,16 @@ fn uint Writer.resource_value(&self, Inst* inst) {
     if (inst.c == 1) {
         self.non_uniform(pointer);
         self.non_uniform(value);
-        self.add_capability(CAPABILITY_SHADER_NON_UNIFORM);
         ResourceKind kind = self.types.get(inst.type).resource;
         bool storage = kind == IMAGE_2D || kind == IMAGE_3D;
-        if (kind != ACCELERATION_STRUCTURE) {
-            self.add_capability(
-                storage ? CAPABILITY_STORAGE_IMAGE_ARRAY_NON_UNIFORM_INDEXING
-                        : CAPABILITY_SAMPLED_IMAGE_ARRAY_NON_UNIFORM_INDEXING);
+        if (kind == ACCELERATION_STRUCTURE) {
+            self.add_capability(CAPABILITY_SHADER_NON_UNIFORM);
+        } else if (storage) {
+            self.index_descriptors(
+                CAPABILITY_STORAGE_IMAGE_ARRAY_DYNAMIC_INDEXING, CAPABILITY_STORAGE_IMAGE_ARRAY_NON_UNIFORM_INDEXING);
+        } else {
+            self.index_descriptors(
+                CAPABILITY_SAMPLED_IMAGE_ARRAY_DYNAMIC_INDEXING, CAPABILITY_SAMPLED_IMAGE_ARRAY_NON_UNIFORM_INDEXING);
         }
     }
     return value;
