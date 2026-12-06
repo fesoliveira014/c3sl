@@ -625,7 +625,8 @@ checks the C3 layout against those restrictions. It never changes the layout.
 
 The profile is a compiler option for the whole build: `--profile scalar` or
 `--profile std430`. The default is `scalar`. Use `std430` for a project that
-must run on a device without the `scalarBlockLayout` feature.
+must run on a device without the `scalarBlockLayout` feature. A proposal at
+the end of this section puts this rule in the source.
 
 With the `std430` profile, every type that an entry point uses in GPU memory
 must pass the `std430` rules. A type that the entry point indexes as
@@ -645,6 +646,107 @@ The attribute `@Std430` on a struct makes `c3slc` check that one struct with
 the `std430` rules in every build that uses it, whatever the profile. The
 size of the struct must also be a multiple of its `std430` alignment, so an
 array of it passes too. Use it for records that must work on every device.
+
+#### Proposal: the rules in the source
+
+**Status: proposed, not implemented.** Decision 17 of the architecture
+records it as open. Nothing in this subsection changes `c3slc` until the
+owner agrees.
+
+**The problem.** The profile and the option `--without` (section 17.6) are
+options for the whole build. A shader cannot say which rules it needs. So a
+shader that must run without `scalarBlockLayout` depends on the build
+command, not on its source.
+
+C3 has no preprocessor and no pragma. A file cannot set a feature flag for
+itself: a flag comes only from `-D` or from the `features` key of the
+project file. A module section takes only `@private`, `@local`, `@public`,
+`@feat`, and generic parameters. `c3c` refuses a custom attribute there with
+"Custom attributes cannot be used with 'module'".
+
+**The proposal.** Each rule goes on the declaration that it describes, as
+an attribute:
+
+| Attribute | On | Meaning |
+|---|---|---|
+| `@Std430` | A struct | As today: the struct passes the `std430` rules in every build. |
+| `@Std430` | An entry point | New. Every type that the entry point uses in GPU memory must pass the `std430` rules. It is the `std430` profile for that entry point only, so the entry point never needs `scalarBlockLayout`. |
+| `@Without(features)` | An entry point | New. The entry point must run on a device without the listed features. The argument is a `DeviceFeatures` value (section 14). Where `c3slc` can write another form, it writes it, as for `shaderInt64` (section 17.6). Otherwise each use that needs a listed feature is an error at that use. |
+
+The new attribute is declared in the support library:
+
+```c3
+attrdef @Without(DeviceFeatures features) = @tag("c3sl.without", features);
+```
+
+A shader module with these rules:
+
+```c3
+module particles;
+import c3sl;
+
+struct Particle @Std430
+{
+    float[<4>] position;
+    float[<4>] velocity;
+}
+
+Particle[] particles @Binding(0, 0) @Storage;
+
+fn void update(uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) @Std430
+    @Without({ .shader_int64 = true, .shader_float16 = true })
+{
+    particles[id.x].position += particles[id.x].velocity;
+}
+```
+
+`c3c` 0.8.6 accepts this module with `-D C3SL`, the support library, and
+the `attrdef` above. `c3slc` does not accept it yet, so it is not a test
+shader. `c3c` checks the argument of `@Without`: a misspelled member, such
+as `.shader_int46`, gives "This is not a valid member of 'DeviceFeatures'".
+
+**The build options.** The options stay. They are rules for every entry
+point of the build: `--profile std430` is `@Std430` on every entry point,
+and `--without shaderInt64` is `@Without({ .shader_int64 = true })` on every
+entry point. The rules of the source and of the build add up. Each one only
+removes something that an entry point may use, so they cannot conflict, and
+an option can never relax a rule of the source.
+
+**A target.** A rule that depends on the output, such as a module that
+supports only Vulkan, needs no new attribute. `c3slc` would define one
+feature flag for each target, as it defines `C3SL` today, and the module
+checks it with a `$assert` at the top level:
+
+```c3
+$assert !$feat(C3SL) || !$feat(C3SL_WEBGPU) : "this module is Vulkan only";
+```
+
+Only the Vulkan target exists today. `docs/webgpu.md` assesses a second one.
+
+**Why this form.**
+
+- Each rule is on the thing that it describes. A layout belongs to the
+  shared data. A device feature belongs to a pipeline, and a pipeline has
+  one entry point (architecture, decision 4).
+- `c3c` checks the rules, so a wrong rule is an error before `c3slc` runs.
+- No new mechanism exists. `c3slc` reads the tags as it reads `@Compute`.
+- The reflection data does not change. It still lists the features that each
+  entry point needs. `@Without` only makes sure that some are absent.
+
+**Forms that were rejected.**
+
+| Form | Reason |
+|---|---|
+| An attribute on the module section, `module particles @Std430;` | `c3c` refuses it. |
+| One rules constant for each module, `const Rules RULES @ShaderRules = { ... };` | `c3c` accepts it. But it sets rules for a whole module, and the rules belong to types and entry points. It stays possible later as a default for a module. |
+| A manifest, or the `features` key of the project file | The rules stay outside the source. |
+| An import that selects the rules, `import c3sl::profile::std430;` | In C3 an import only controls visibility. It would get a hidden meaning. |
+| A contract, `<* @require ... *>` | C3 has a fixed set of contract keywords. |
+
+**Limits of C3 0.8.6.** An attribute can occur only one time on a
+declaration ("Repeat of attribute"). An attribute parameter cannot be
+variadic or have a default value. So `@Without` takes one `DeviceFeatures`
+value, not one attribute for each feature.
 
 ### 5.3 Example
 
