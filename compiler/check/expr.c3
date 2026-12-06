@@ -326,6 +326,8 @@ fn TypeId Checker.check_expr_kind(&self, Context context, ExprId id, Expr expr, 
             return self.check_index(context, id, expr);
         case MEMBER:
             return self.check_member(context, id, expr);
+        case TYPE_ACCESS:
+            return self.check_type_property(context, id, expr);
         case CAST:
             return self.check_cast(context, id, expr);
         case INIT_LIST:
@@ -1504,8 +1506,8 @@ fn TypeId Checker.check_member(&self, Context context, ExprId id, Expr expr) {
             case FAILED:
                 return POISON_TYPE;
             case NONE:
-                self.error(span, "'%s' has no value '%s'; c3sl does not support type properties yet",
-                    self.types.name(owner), name);
+                self.error(span, "'%s' has no value '%s'; as in C3, a type property is written '%s::%s'",
+                    self.types.name(owner), name, self.types.name(owner), name);
                 return POISON_TYPE;
         }
     }
@@ -2629,4 +2631,103 @@ fn bool Checker.fold_designator_value(&self, uint file, uint slot, TypeId type, 
     }
     self.constants.set(slot, result);
     return true;
+}
+
+<* `Type::property`, a constant (language, section 11): `size` and `alignment` in the C3 layout, `len` of an
+   array, a vector, or an enum, `min` and `max` of an integer or a float type, and `inf` and `nan` of a
+   float type. C3 gives `size`, `alignment`, and `len` the type `usz`; c3sl has no `usz`, so they are `uint`
+   (section 12). *>
+fn TypeId Checker.check_type_property(&self, Context context, ExprId id, Expr expr) {
+    SyntaxTree* tree = self.tree(context.file);
+    SourceSpan span = tree.span(expr.token);
+    String name = tree.text(expr.token);
+    Expr owner_expr = *tree.expr(expr.a);
+    if (owner_expr.kind != TYPE) {
+        self.error(span, "c3sl supports '::%s' only after a type", name);
+        return POISON_TYPE;
+    }
+    TypeId owner = self.resolve_type(context, owner_expr.type);
+    if (owner == POISON_TYPE || !self.complete(owner)) return POISON_TYPE;
+    TypeId plain = owner;
+    while (self.types.kind(plain) == TYPEDEF) plain = self.types.get(plain).element;
+    TypeInfo info = *self.types.get(plain);
+    String owner_name = self.types.name(owner);
+    ConstValue value;
+    TypeId result = UINT_TYPE;
+    switch (name) {
+        case "size":
+        case "alignment":
+            switch (info.kind) {
+                case BOOL:
+                case INTEGER:
+                case FLOAT:
+                case VECTOR:
+                case STRUCT:
+                case ENUM:
+                case CONSTDEF:
+                case BITSTRUCT:
+                case MATRIX:
+                    break;
+                case ARRAY:
+                    if (info.length > 0) break;
+                    nextcase default;
+                default:
+                    self.error(span, "'%s' has no size in c3sl", owner_name);
+                    return POISON_TYPE;
+            }
+            value = int_value(name == "size" ? info.size : info.alignment);
+        case "len":
+            if ((info.kind == ARRAY && info.length > 0) || info.kind == VECTOR) {
+                value = int_value(info.length);
+            } else if (info.kind == ENUM) {
+                Decl decl = *self.tree(info.decl.file).decl(info.decl.decl);
+                value = int_value(self.tree(info.decl.file).ids(decl.members).len);
+            } else {
+                self.error(span, "'%s' has no '::len'; an array, a vector, or an enum has one", owner_name);
+                return POISON_TYPE;
+            }
+        case "min":
+        case "max":
+        case "inf":
+        case "nan":
+            bool number = info.kind == INTEGER || info.kind == FLOAT;
+            if (!number || (info.kind == INTEGER && (name == "inf" || name == "nan"))) {
+                self.error(span, "'%s' has no '::%s'; %s", owner_name, name, name == "inf" || name == "nan"
+                    ? "a float type has one" : "an integer or a float type has one");
+                return POISON_TYPE;
+            }
+            result = owner;
+            value = number_limit(info, name);
+        default:
+            self.error(span, "c3sl does not support '%s::%s'; it has '::size', '::alignment', '::len', '::min', "
+                "'::max', '::inf', and '::nan'", owner_name, name);
+            return POISON_TYPE;
+    }
+    self.facts(context.file, id).constant = self.add_constant(value);
+    return result;
+}
+
+<* `min`, `max`, `inf`, or `nan` of an integer or a float type. As in C3, `min` of a float type is the most
+   negative finite value. *>
+fn ConstValue number_limit(TypeInfo info, String name) {
+    if (info.kind == INTEGER) {
+        uint bits = info.size * 8;
+        if (info.is_signed) {
+            int128 high = ((int128)1 << (bits - 1)) - 1;
+            return int_value(name == "max" ? high : -high - 1);
+        }
+        return int_value(name == "max" ? ((int128)1 << bits) - 1 : 0);
+    }
+    double max;
+    switch (info.size) {
+        case 2: max = 65504.0;
+        case 4: max = 3.4028234663852886e38;
+        default: max = double::max;
+    }
+    switch (name) {
+        case "max": return float_value(max);
+        case "min": return float_value(-max);
+        case "inf": return float_value(double::inf);
+        default: return float_value(double::nan);
+    }
 }

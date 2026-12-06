@@ -1737,6 +1737,7 @@ calls it.
 | Labels on `while`, `do while`, `for`, `foreach`, and `switch`; `break` and `continue` with a label | Done after phase 5 |
 | A label on `if`; `nextcase` with a label, an expression, or `default`; `nextcase` before the end of a case | Later |
 | `$if`, `$assert`, `$feat(...)` on constants; constant initializer lists | Done in phase 3 |
+| The type properties `::size`, `::alignment`, `::len`, `::min`, `::max`, `::inf`, and `::nan` | Done after phase 5 |
 | `$switch`, `$for`, `$foreach`, compile-time variables, the other `$` functions, and `@if` | Later |
 | `try`, `catch`, `!`, `!!`, `??`, `~` | Not available |
 
@@ -1810,6 +1811,15 @@ The compile-time forms also follow C3:
   too, so `$if SETTINGS.passes > 1:` works. In SPIR-V, the list is an
   `OpConstantComposite`. A constant matrix comes later.
 - `.len` of a fixed array or a vector is a `uint` constant.
+- A type property is a constant, written `Type::property` as in C3 0.8.6:
+  `::size` and `::alignment` in the C3 layout, `::len` of an array, a
+  vector, or an enum type, `::min` and `::max` of an integer or a float
+  type, and `::inf` and `::nan` of a float type. As in C3, `float::min` is
+  the most negative finite value. `size`, `alignment`, and `len` are `uint`,
+  where C3 gives `usz` (section 12). So `uint[Particle::size] words;` and
+  `const uint STRIDE = Particle::size;` work. C3 0.8.6 has no `.sizeof`;
+  `Particle::sizeof` is an error in both compilers. The other properties of
+  C3, such as `::name` and `::members`, are not available.
 
 `test/shaders/compile_time.c3sl` uses each of these forms, and
 `test/data/conformance/compile_time_bodies.txt` holds the cases that `c3slc`
@@ -1849,7 +1859,7 @@ Expressions follow C3:
 | Recursion, function pointers | Allowed | Errors |
 | Optionals, faults, `any`, interfaces, strings, heap allocation | Available | Not available |
 | Unions | Available | Not available |
-| `usz`, `sz` | 64-bit integers | Not available. The `.len` of an array is a `uint` constant, and the index of `foreach` is a `uint` by default (section 11). The `.len` of the array without a length of a storage buffer is a `uint` value, where C3 gives a `usz` (section 9.1). |
+| `usz`, `sz` | 64-bit integers | Not available. The `.len` of an array is a `uint` constant, and the index of `foreach` is a `uint` by default (section 11). The `.len` of the array without a length of a storage buffer is a `uint` value, where C3 gives a `usz` (section 9.1). The type properties `::size`, `::alignment`, and `::len` are `uint` constants (section 11). |
 | `tlocal` variables | One copy for each thread | One copy for each invocation (section 16.1) |
 | Other mutable global variables | One copy for the program. All threads share it. | Legal only with `@Workgroup`: one copy for each workgroup, and its invocations share it (section 16.2) |
 | The ordering argument of an atomic operation | Selects the memory ordering | No effect (section 16.3) |

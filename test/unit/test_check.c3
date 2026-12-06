@@ -621,3 +621,28 @@ fn void test_designator_errors() @test {
     expect_check_error(compute_text("", "uint[4] x = { [1] = 2, [1] = 3 };"), "set twice", "[1] = 3");
     expect_check_error(compute_text("", "uint[4] x = { .x = 2 };"), "has no members", "x = 2 };");
 }
+
+fn void test_type_properties_fold() @test {
+    String text = CHECK_PREFIX +++ `
+struct Particle { float[<3>] position; uint age; }
+enum Kind : uint { A, B, C }
+const uint SIZE = Particle::size;
+const uint ALIGN = Particle::alignment;
+const uint KINDS = Kind::len;
+const uint LANES = float[<3>]::len;
+const int LOW = int::min;
+const ulong HIGH = ulong::max;
+const float BIG = float::max;
+const float LOWEST = float::min;`;
+    Compilation compilation = check_text(text);
+    defer c3slc::destroy_compilation(&compilation);
+    assert_no_check_errors(&compilation);
+    assert(constant_named(&compilation, "SIZE").integer == 16);
+    assert(constant_named(&compilation, "ALIGN").integer == 4);
+    assert(constant_named(&compilation, "KINDS").integer == 3);
+    assert(constant_named(&compilation, "LANES").integer == 3);
+    assert(constant_named(&compilation, "LOW").integer == -2147483648);
+    assert(constant_named(&compilation, "HIGH").integer == 18446744073709551615);
+    assert(constant_named(&compilation, "BIG").real == 3.4028234663852886e38);
+    assert(constant_named(&compilation, "LOWEST").real == -3.4028234663852886e38);
+}

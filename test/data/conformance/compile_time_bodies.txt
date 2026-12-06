@@ -35,3 +35,18 @@ $switch (u) $case 1: f = 1; $endswitch
 struct Pair { int a; int b; } @@ Pair p = { .a = 1, .a = 2 };
 struct Pair { int a; int b; } @@ Pair p = { .b = 1, .a = 2 }; i = p.a;
 struct Pair { int a; int b; } @@ Pair p = { .b = i, .a = 2, .b = 3 };
+
+# Type properties
+struct Particle { float[<3>] position; uint age; } @@ u = Particle::size + Particle::alignment;
+struct Particle { float[<3>] position; uint age; } const uint STRIDE = Particle::size; @@ uint[STRIDE] words; u = words.len;
+@@ u = uint::max; i = int::min; f = float::max; d = double::min;
+@@ f = float::inf; d = double::nan;
+@@ u = float[<3>]::len + int[4]::len;
+enum Kind : uint { A, B, C } @@ u = Kind::len;
+typedef Meters = float; @@ Meters m = Meters::max; f = (float)m;
+@@ c = char::max; l = long::min;
+@@ ushort s = ushort::max; u = s;
+@@ u = uint::inf;
+@@ u = (uint)bool::max;
+struct Particle { float[<3>] position; uint age; } @@ u = Particle::sizeof;
+reject: struct Particle { float[<3>] position; uint age; } @@ u = (uint)Particle::members.len; # c3sl has size, alignment, len, min, max, inf, and nan
