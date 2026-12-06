@@ -53,7 +53,9 @@ fn uint Writer.buffer_variable(&self, uint index) {
     return variable;
 }
 
-fn bool Writer.is_buffer_array(&self, uint global) => self.types.get(self.program.globals[(sz)global].type).is_buffer_array;
+fn bool Writer.is_buffer_array(&self, uint global) {
+    return self.types.get(self.program.globals[(sz)global].type).is_buffer_array;
+}
 
 <* True when the entry point, or a function that it calls, changes the module variable `global`: a store or an
    atomic operation that is not a load, on a storage buffer; or the `store` method or an atomic method, on an
