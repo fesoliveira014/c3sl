@@ -267,7 +267,60 @@ fn uint Writer.resource_method(&self, Inst* inst, uint[] args) {
             self.add_capability(CAPABILITY_STORAGE_IMAGE_WRITE_WITHOUT_FORMAT);
             emit(&self.code, OP_IMAGE_WRITE, { resource, self.value((ValueId)args[1]), self.value((ValueId)args[2]) });
             return 0;
+        case GATHER:
+            uint sampled = self.sampled_image(args, false);
+            uint[] operands = { sampled, self.value((ValueId)args[2]), self.value((ValueId)args[3]) };
+            return self.op(OP_IMAGE_GATHER, result, operands);
+        case GATHER_OFFSET:
+            uint sampled = self.sampled_image(args, false);
+            self.add_capability(CAPABILITY_IMAGE_GATHER_EXTENDED);
+            uint[] operands = {
+                sampled, self.value((ValueId)args[2]), self.value((ValueId)args[3]), self.offset_operand(args[4]),
+                self.value((ValueId)args[4]),
+            };
+            return self.op(OP_IMAGE_GATHER, result, operands);
+        case GATHER_COMPARE:
+            uint sampled = self.sampled_image(args, true);
+            return self.op(
+                OP_IMAGE_DREF_GATHER, result, { sampled, self.value((ValueId)args[2]), self.value((ValueId)args[3]) });
+        case SAMPLE_GRAD:
+            uint sampled = self.sampled_image(args, false);
+            uint[] operands = {
+                sampled, self.value((ValueId)args[2]), IMAGE_OPERANDS_GRAD, self.value((ValueId)args[3]),
+                self.value((ValueId)args[4]),
+            };
+            return self.op(OP_IMAGE_SAMPLE_EXPLICIT_LOD, result, operands);
+        case SAMPLE_BIAS:
+            uint sampled = self.sampled_image(args, false);
+            uint[] operands = {
+                sampled, self.value((ValueId)args[2]), IMAGE_OPERANDS_BIAS, self.value((ValueId)args[3]) };
+            return self.op(OP_IMAGE_SAMPLE_IMPLICIT_LOD, result, operands);
+        case SAMPLE_OFFSET:
+            uint sampled = self.sampled_image(args, false);
+            uint[] operands = {
+                sampled, self.value((ValueId)args[2]), IMAGE_OPERANDS_CONST_OFFSET, self.value((ValueId)args[3]) };
+            return self.op(OP_IMAGE_SAMPLE_IMPLICIT_LOD, result, operands);
+        case SAMPLE_LOD_OFFSET:
+            uint sampled = self.sampled_image(args, false);
+            uint[] operands = {
+                sampled, self.value((ValueId)args[2]), IMAGE_OPERANDS_LOD | IMAGE_OPERANDS_CONST_OFFSET,
+                self.value((ValueId)args[3]), self.value((ValueId)args[4]),
+            };
+            return self.op(OP_IMAGE_SAMPLE_EXPLICIT_LOD, result, operands);
+        case LEVELS:
+            self.add_capability(CAPABILITY_IMAGE_QUERY);
+            return self.op(OP_IMAGE_QUERY_LEVELS, result, { resource });
+        case SAMPLES:
+            self.add_capability(CAPABILITY_IMAGE_QUERY);
+            return self.op(OP_IMAGE_QUERY_SAMPLES, result, { resource });
         case ATOMIC:
             unreachable("image_atomic writes the atomic methods");
     }
+}
+
+<* The image operand of the offset `value` of `gather_offset`: `ConstOffset` for a constant, and `Offset`
+   for another value. *>
+fn uint Writer.offset_operand(&self, uint value) {
+    Op op = self.function.inst((ValueId)value).op;
+    return op == CONSTANT || op == ZERO ? IMAGE_OPERANDS_CONST_OFFSET : IMAGE_OPERANDS_OFFSET;
 }

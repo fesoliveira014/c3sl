@@ -41,6 +41,7 @@ bitstruct DeviceFeatures : ulong {
     bool shader_storage_buffer_array_non_uniform_indexing;
     bool shader_storage_image_array_non_uniform_indexing;
     bool image_cube_array;
+    bool shader_image_gather_extended;
 }
 
 <* One `@Binding` variable that an entry point uses. `count` is the length of a resource array, 1 for one

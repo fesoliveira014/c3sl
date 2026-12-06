@@ -56,3 +56,52 @@ fn void test_layered_coordinates_have_the_layer() @test {
         "", "{ 0.5f, 0.5f }");
     expect_check_error(compute_text(LAYERS, "tiles.store({ 1, 2 }, { 1, 1, 1, 1 });"), "", "{ 1, 2 }");
 }
+
+const String SAMPLED = `
+Texture2d{float}   albedo @Binding(0, 0);
+Texture2dMs{float} ms     @Binding(0, 1);
+Sampler            linear @Binding(0, 2);
+`;
+
+fn void test_texture_methods_write_their_instructions() @test {
+    uint[] words = spirv_text(SAMPLED +++ `
+fn float[<4>] fragment(float[<2>] uv @Location(0)) @Fragment {
+    float[<4>] a = albedo.gather(linear, uv, 1) + albedo.gather_offset(linear, uv, 0, { 1, -1 });
+    float[<4>] b = albedo.gather_compare(linear, uv, 0.5f);
+    float[<4>] c = albedo.sample_grad(linear, uv, { 0.1f, 0.0f }, { 0.0f, 0.1f });
+    float[<4>] d = albedo.sample_bias(linear, uv, 1.0f) + albedo.sample_offset(linear, uv, { 2, 0 });
+    float[<4>] e = albedo.sample_lod_offset(linear, uv, 1.0f, { 0, 2 });
+    return a + b + c + d + e + (float)(albedo.levels() + ms.samples());
+}`, "fragment");
+    assert(count_instructions(words, spirv::OP_IMAGE_GATHER) == 2);
+    assert(count_instructions(words, spirv::OP_IMAGE_DREF_GATHER) == 1);
+    assert(count_instructions(words, spirv::OP_IMAGE_SAMPLE_EXPLICIT_LOD) == 2);
+    assert(count_instructions(words, spirv::OP_IMAGE_SAMPLE_IMPLICIT_LOD) == 2);
+    assert(count_instructions(words, spirv::OP_IMAGE_QUERY_LEVELS) == 1);
+    assert(count_instructions(words, spirv::OP_IMAGE_QUERY_SAMPLES) == 1);
+    assert(has_capability(words, spirv::CAPABILITY_IMAGE_GATHER_EXTENDED));
+    assert(has_capability(words, spirv::CAPABILITY_IMAGE_QUERY));
+}
+
+fn void test_texture_method_operands_that_must_be_constants() @test {
+    expect_check_error(
+        compute_text(SAMPLED, "float[<4>] a = albedo.gather(linear, { 0.5f, 0.5f }, (int)id.x);"),
+        "the component of 'gather' is a constant from 0 to 3", "(int)id.x");
+    expect_check_error(
+        compute_text(SAMPLED, "float[<4>] a = albedo.gather(linear, { 0.5f, 0.5f }, 4);"),
+        "a constant from 0 to 3", "4);");
+    expect_check_error(
+        compute_text(
+            SAMPLED,
+            "int[<2>] o = { 1, 0 }; float[<4>] a = albedo.sample_lod_offset(linear, { 0.5f, 0.5f }, 0.0f, o);"),
+        "the offset of 'sample_lod_offset' is a constant", "o);");
+}
+
+fn void test_implicit_level_methods_are_for_the_fragment_stage() @test {
+    expect_check_error(
+        compute_text(SAMPLED, "float[<4>] a = albedo.sample_bias(linear, { 0.5f, 0.5f }, 1.0f);"), "sample_bias",
+        "compute");
+    expect_check_error(
+        compute_text(SAMPLED, "float[<4>] a = albedo.sample_offset(linear, { 0.5f, 0.5f }, { 1, 0 });"),
+        "sample_offset", "compute");
+}

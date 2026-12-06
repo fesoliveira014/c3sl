@@ -14,6 +14,15 @@ enum ResourceMethod {
     LOAD,
     STORE,
     ATOMIC,
+    GATHER,
+    GATHER_OFFSET,
+    GATHER_COMPARE,
+    SAMPLE_GRAD,
+    SAMPLE_BIAS,
+    SAMPLE_OFFSET,
+    SAMPLE_LOD_OFFSET,
+    LEVELS,
+    SAMPLES,
 }
 
 <* The AtomicKind of an atomic method of an image, such as `atomic_add`. False for another name. *>
@@ -259,12 +268,21 @@ fn TypeId Checker.check_resource_method(
         case "size": method = SIZE;
         case "load": method = LOAD;
         case "store": method = STORE;
+        case "gather": method = GATHER;
+        case "gather_offset": method = GATHER_OFFSET;
+        case "gather_compare": method = GATHER_COMPARE;
+        case "sample_grad": method = SAMPLE_GRAD;
+        case "sample_bias": method = SAMPLE_BIAS;
+        case "sample_offset": method = SAMPLE_OFFSET;
+        case "sample_lod_offset": method = SAMPLE_LOD_OFFSET;
+        case "levels": method = LEVELS;
+        case "samples": method = SAMPLES;
         default:
             if (method == ATOMIC) break;
             self.error(span, "the method '%s' is not supported yet", name);
             return POISON_TYPE;
     }
-    bool compare = method == SAMPLE_COMPARE || method == SAMPLE_COMPARE_LOD;
+    bool compare = method == SAMPLE_COMPARE || method == SAMPLE_COMPARE_LOD || method == GATHER_COMPARE;
     if (compare && self.types.flat(self.types.get(receiver).element) != FLOAT_TYPE) {
         self.error(span, "depth comparison needs a texture of 'float', not '%s'", self.types.name(receiver));
         return POISON_TYPE;
@@ -278,11 +296,70 @@ fn TypeId Checker.check_resource_method(
         first_param: 1,
     );
     if (!args_valid) return POISON_TYPE;
+    if (!self.check_constant_operands(context, expr, method, name)) return POISON_TYPE;
     ExprFacts* facts = self.facts(context.file, id);
     facts.operation = RESOURCE_METHOD;
     facts.function = function;
     facts.index = (uint)method.ordinal;
     if (method == ATOMIC) facts.index |= (uint)atomic.ordinal << 8;
-    if (method == SAMPLE || method == SAMPLE_COMPARE) self.note_fragment_use(name);
+    if (method == SAMPLE || method == SAMPLE_COMPARE || method == SAMPLE_BIAS || method == SAMPLE_OFFSET) {
+        self.note_fragment_use(name);
+    }
     return self.functions[function].result;
+}
+
+<* Check the arguments that SPIR-V needs as constants: the component of `gather` and `gather_offset`, which
+   is 0 to 3 (VUID-StandaloneSpirv-OpImageGather-04664), and the offset of `sample_offset` and
+   `sample_lod_offset`, which is a `ConstOffset` operand. An `Offset` operand that is not a constant is valid
+   only on a gather without `maintenance8` (VUID-RuntimeSpirv-Offset-10213). False after an error. *>
+fn bool Checker.check_constant_operands(&self, Context context, Expr expr, ResourceMethod method, String name) {
+    switch (method) {
+        case GATHER:
+        case GATHER_OFFSET:
+            ExprId component = self.method_arg(context, expr, 2);
+            ConstValue* value = self.constant_of(context.file, component);
+            if (!value || value.integer < 0 || value.integer > 3) {
+                self.error(
+                    self.expr_span(context.file, component), "the component of '%s' is a constant from 0 to 3", name);
+                return false;
+            }
+            if (method == GATHER_OFFSET) (void)self.fold_operand(context.file, self.method_arg(context, expr, 3));
+        case SAMPLE_OFFSET:
+        case SAMPLE_LOD_OFFSET:
+            ExprId offset = self.method_arg(context, expr, method == SAMPLE_OFFSET ? 2 : 3);
+            if (!self.fold_operand(context.file, offset)) {
+                self.error(
+                    self.expr_span(context.file, offset), "the offset of '%s' is a constant; only 'gather_offset' "
+                    "takes an offset that is not a constant", name);
+                return false;
+            }
+        default:
+            break;
+    }
+    return true;
+}
+
+<* True when the argument `id` is known at compile time. An initializer list of constants gets its constant
+   value here, so that the lowering writes a SPIR-V constant for it. *>
+fn bool Checker.fold_operand(&self, uint file, ExprId id) {
+    if (self.constant_of(file, id)) return true;
+    ConstValue list;
+    if (self.tree(file).expr(id).kind != INIT_LIST || !self.list_constant(file, id, &list)) return false;
+    self.facts(file, id).constant = self.add_constant(list);
+    return true;
+}
+
+<* The argument of the method call `expr` for the parameter `param`, counted after the receiver, also when the
+   call names it. *>
+fn ExprId Checker.method_arg(&self, Context context, Expr expr, uint param) {
+    SyntaxTree* tree = self.tree(context.file);
+    foreach (position, arg : tree.ids(expr.list)) {
+        Expr item = *tree.expr((ExprId)arg);
+        if (item.kind != NAMED_ARG) {
+            if (position == param) return (ExprId)arg;
+            continue;
+        }
+        if (self.facts(context.file, (ExprId)arg).index == param) return item.a;
+    }
+    unreachable("check_args accepted a call without the argument %d", param);
 }

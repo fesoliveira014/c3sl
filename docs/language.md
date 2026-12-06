@@ -1265,6 +1265,12 @@ Built-in methods read and write resources:
 | `texture.sample_compare(sampler, uv, reference)` | Depth comparison with automatic level of detail. Fragment stage only, and a texture of `float` only. |
 | `texture.sample_compare_lod(sampler, uv, reference, lod)` | Depth comparison at an explicit level. Any stage, a 2D texture of `float` only. |
 | `texture.fetch(coord, lod)`, `texture.size(lod)` | Read one texel; query the size |
+| `texture.sample_grad(sampler, uv, ddx, ddy)` | Sample with explicit derivatives. Any stage. Not on `Texture2dMs`. |
+| `texture.sample_bias(sampler, uv, bias)` | Sample with automatic level of detail plus a bias. Fragment stage only. |
+| `texture.sample_offset(sampler, uv, offset)`, `texture.sample_lod_offset(sampler, uv, lod, offset)` | Sample with a constant texel offset. `sample_offset` is for the fragment stage only. `Texture2d`, `Texture3d`, and `Texture2dArray` only. |
+| `texture.gather(sampler, uv, component)`, `texture.gather_offset(sampler, uv, component, offset)` | Read one component of the four texels that bilinear filtering uses. `component` is a constant from 0 to 3. Any stage. Not on `Texture3d` and `Texture2dMs`; `gather_offset` only on `Texture2d` and `Texture2dArray`. |
+| `texture.gather_compare(sampler, uv, reference)` | The depth comparison of the four texels, for a texture of `float`. Any stage. |
+| `texture.levels()`, `texture.samples()` | The number of mip levels, and the number of samples of a `Texture2dMs` |
 | `image.load(coord)`, `image.store(coord, value)` | Storage image access |
 
 When the index of a resource array is not a constant, `c3slc` marks the access
@@ -1281,8 +1287,9 @@ as non-uniform. The shader author does not write a qualifier for this.
   one. It cannot be a local variable, a parameter, a return value, a struct
   member, or data in GPU memory. A function that needs a texture takes its
   index, as `sample_2d` below does.
-- An entry point that is not a fragment shader cannot reach `sample` or
-  `sample_compare`, directly or through a call (section 8.1).
+- An entry point that is not a fragment shader cannot reach `sample`,
+  `sample_compare`, `sample_bias`, or `sample_offset`, directly or through a
+  call (section 8.1). These choose the level of detail from the derivatives.
 
 `c3slc` writes a resource as a `UniformConstant` variable with the
 `DescriptorSet` and `Binding` decorations. These forms come from the output
@@ -1318,7 +1325,27 @@ of `glslc` for the same GLSL code, and `spirv-val` accepts them for Vulkan
   (VUID-StandaloneSpirv-SampledImageArrayDynamicIndexing-10128 and
   VUID-StandaloneSpirv-StorageImageArrayDynamicIndexing-10130).
 - `size` is `OpImageQuerySizeLod`, or `OpImageQuerySize` for a multisampled
-  texture and a storage image, with the `ImageQuery` capability. `fetch` on
+  texture and a storage image, with the `ImageQuery` capability. `levels`
+  and `samples` are `OpImageQueryLevels` and `OpImageQuerySamples`, with the
+  same capability.
+- `sample_grad` is `OpImageSampleExplicitLod` with the `Grad` operand, and
+  `sample_bias` is `OpImageSampleImplicitLod` with the `Bias` operand.
+- An offset of `sample_offset` and `sample_lod_offset` is the `ConstOffset`
+  operand, so it must be a constant: Vulkan allows the `Offset` operand on
+  a sampling instruction only with the `maintenance8` feature
+  (VUID-RuntimeSpirv-Offset-10213). The value must be in the range from
+  `minTexelOffset` to `maxTexelOffset` of the device
+  (VUID-RuntimeSpirv-OpImageSample-06435 and -06436).
+- `gather` and `gather_offset` are `OpImageGather`, and `gather_compare` is
+  `OpImageDrefGather`. The component must be a constant
+  (VUID-StandaloneSpirv-OpImageGather-04664). `gather_offset` takes any
+  offset: a constant is `ConstOffset`, and another value is `Offset`. Both
+  need the `ImageGatherExtended` capability, which lists
+  `shader_image_gather_extended`. The offset is in the range from
+  `minTexelGatherOffset` to `maxTexelGatherOffset`
+  (VUID-RuntimeSpirv-OpImage-06376 and -06377).
+- `test/shaders/texture_methods.c3sl` uses each method, and `spirv-val`
+  accepts its SPIR-V. `fetch` on
   a multisampled texture uses the `Sample` image operand.
 
 A host library can ship its conventions as a c3sl module: the resource
@@ -1849,6 +1876,7 @@ case:
 | `shader_storage_buffer_array_dynamic_indexing`, `shader_storage_buffer_array_non_uniform_indexing` | indexes an array of storage buffers with an index that is not a constant |
 | `ray_query` | uses a `RayQuery` |
 | `image_cube_array` | uses a `TextureCubeArray` (section 9) |
+| `shader_image_gather_extended` | calls `gather_offset` (section 9) |
 | `buffer_device_address` | reads or writes through a `GpuPtr` (section 9.1) |
 | `vertex_pipeline_stores_and_atomics`, `fragment_stores_and_atomics` | is a vertex or a fragment entry point that changes a storage buffer or an image (section 9.1) |
 | `uniform_buffer_standard_layout` | has a uniform buffer whose type passes the std430 rules but not the std140 rules (section 9.1) |

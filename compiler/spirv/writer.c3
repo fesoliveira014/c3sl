@@ -275,6 +275,7 @@ fn void Writer.add_capability(&self, uint capability) {
         case CAPABILITY_RAY_QUERY_KHR: self.features.ray_query = true;
         case CAPABILITY_PHYSICAL_STORAGE_BUFFER_ADDRESSES: self.features.buffer_device_address = true;
         case CAPABILITY_SAMPLED_CUBE_ARRAY: self.features.image_cube_array = true;
+        case CAPABILITY_IMAGE_GATHER_EXTENDED: self.features.shader_image_gather_extended = true;
         case CAPABILITY_UNIFORM_BUFFER_ARRAY_DYNAMIC_INDEXING:
             self.features.shader_uniform_buffer_array_dynamic_indexing = true;
         case CAPABILITY_SAMPLED_IMAGE_ARRAY_DYNAMIC_INDEXING:

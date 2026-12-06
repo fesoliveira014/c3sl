@@ -1,0 +1,52 @@
+module shader_test::texture_methods;
+import c3sl;
+
+Texture2d{float}        albedo   @Binding(0, 0);
+Texture2d{float}        depth    @Binding(0, 1);
+Texture3d{float}        volume   @Binding(0, 2);
+TextureCube{float}      sky      @Binding(0, 3);
+Texture2dArray{float}   cascades @Binding(0, 4);
+TextureCubeArray{float} probes   @Binding(0, 5);
+Texture2dMs{float}      resolved @Binding(0, 6);
+Texture2d{uint}         ids      @Binding(0, 7);
+Sampler                 linear   @Binding(0, 8);
+
+struct Varyings {
+    float[<4>] position @Position;
+    float[<2>] uv       @Location(0);
+    float[<3>] normal   @Location(1);
+}
+
+fn float shadow(float[<2>] uv, float reference) {
+    float[<4>] taps = depth.gather_compare(linear, uv, reference);
+    return (taps.x + taps.y + taps.z + taps.w) * 0.25f;
+}
+
+fn float[<4>] fragment(Varyings input) @Fragment {
+    float[<4>] base = albedo.sample_bias(linear, input.uv, -0.5f);
+    float[<4>] left = albedo.sample_offset(linear, input.uv, { -1, 0 });
+    float[<4>] right = albedo.sample_lod_offset(linear, input.uv, 0.0f, { 1, 0 });
+    float[<4>] reds = albedo.gather(linear, input.uv, 0);
+    float[<4>] greens = albedo.gather_offset(linear, input.uv, 1, { 1, 1 });
+    uint[<4>] owners = ids.gather(linear, input.uv, 0);
+    float[<4>] env = sky.sample_bias(linear, input.normal, 1.0f) + sky.gather(linear, input.normal, 2);
+    float[<4>] layer = cascades.sample_offset(linear, { input.uv.x, input.uv.y, 1.0f }, { 0, 1 });
+    float[<4>] probe = probes.gather(linear, { input.normal.x, input.normal.y, input.normal.z, 0.0f }, 3);
+    int levels = albedo.levels() + sky.levels() + volume.levels() + cascades.levels() + probes.levels();
+    int count = resolved.samples();
+    float lit = shadow(input.uv, 0.5f);
+    return (base + left + right + reds + greens + env + layer + probe) * lit + (float)(levels + count + (int)owners.x);
+}
+
+fn void compute(uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(8, 8, 1) {
+    float[<2>] uv = { (float)id.x / 64.0f, (float)id.y / 64.0f };
+    float[<2>] step = { 1.0f / 64.0f, 0.0f };
+    float[<4>] a = albedo.sample_grad(linear, uv, step, step.yx);
+    float[<4>] b = volume.sample_grad(linear, { uv.x, uv.y, 0.5f }, { step.x, 0.0f, 0.0f }, { 0.0f, step.x, 0.0f });
+    float[<4>] c = sky.sample_grad(linear, { uv.x, uv.y, 1.0f }, { step.x, 0.0f, 0.0f }, { 0.0f, step.x, 0.0f });
+    float[<4>] d = cascades.sample_grad(linear, { uv.x, uv.y, 2.0f }, step, step.yx);
+    float[<4>] e = volume.sample_lod_offset(linear, { uv.x, uv.y, 0.5f }, 0.0f, { 1, 0, -1 });
+    int[<2>] shift = { (int)id.x % 3 - 1, (int)id.y % 3 - 1 };
+    float[<4>] f = albedo.gather_offset(linear, uv, 0, shift);
+    float g = shadow(uv, 0.25f);
+}
