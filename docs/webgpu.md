@@ -24,9 +24,10 @@ of the work is in three other places:
   layouts cannot be written in WGSL. A WebGPU layout profile must reject
   them, as the `std430` profile does for Vulkan.
 - **Atomics.** WGSL allows an atomic operation only on a value of the type
-  `atomic<u32>` or `atomic<i32>`. c3sl, like C3, does atomic operations on
-  plain integers. The WGSL writer must find the members that atomic
-  operations use and declare them atomic.
+  `atomic<u32>` or `atomic<i32>`. c3sl has the C3 type `Atomic{Type}`,
+  which maps to it directly. But c3sl, like C3, also does atomic operations,
+  such as `atomic::fetch_add`, on plain integers. For those, the WGSL writer
+  must find the members that atomic operations use and declare them atomic.
 
 The recommended path is a WGSL writer from the IR (section 4, option A),
 with `naga` as the validator of the output in the tests, as `spirv-val` is
@@ -88,7 +89,8 @@ The first step of the layout work is to read them and write the profile.
 
 | c3sl feature | WGSL | Outcome |
 |---|---|---|
-| Atomic operations on `uint` and `int` | Only on `atomic<u32>` and `atomic<i32>`, in `workgroup` or `read_write` `storage` memory (WGSL 6.2.8) | Lower: declare each member that an atomic operation reaches as atomic, and write each other access with `atomicLoad` and `atomicStore`. A struct that is atomic in one place and plain in another needs two WGSL forms. |
+| `Atomic{uint}` and `Atomic{int}` | `atomic<u32>` and `atomic<i32>`, in `workgroup` or `read_write` `storage` memory (WGSL 6.2.8) | Direct |
+| Atomic operations on a plain `uint` or `int`, such as `atomic::fetch_add(&x, 1)` | Only on an atomic type (WGSL 6.2.8) | Lower: declare each member that an atomic operation reaches as atomic, and write each other access with `atomicLoad` and `atomicStore`. A struct that is atomic in one place and plain in another needs two WGSL forms. Or reject, and ask for `Atomic{Type}`. |
 | Atomics on `long`, `float`, and images | Not found in WGSL. `atomic<vec2<u32>>` with `atomic_vec2u_min_max` is the only 64-bit form (WGSL 6.2.8). | Reject |
 | `switch` with `nextcase` | No fallthrough (WGSL 9.4.2) | Lower: copy the next body, or use a loop with a state value |
 | Labelled `break` and `continue` | No labels (WGSL 9.4.6, 9.4.8) | Direct: the IR already writes them as structured exits |
@@ -108,7 +110,7 @@ The first step of the layout work is to read them and write the profile.
 | Task, mesh, and the ray tracing stages, `RayQuery` | Not found in WGSL or WebGPU | Reject |
 | `@Position`, `@VertexIndex`, `@InstanceIndex`, `@FrontFacing`, `@FragDepth`, `@SampleIndex`, `@SampleMask`, the compute ids | `position`, `vertex_index`, `instance_index`, `front_facing`, `frag_depth`, `sample_index`, `sample_mask`, `global_invocation_id` and the others (WGSL 3.8.2) | Direct. Whether `vertex_index` includes the base vertex, as the Vulkan value does, was not checked. |
 | `@ClipDistance`, `@PrimitiveId`, subgroup values | `clip_distances`, `primitive_index`, `subgroup_size`, and others, each behind an enable extension (WGSL 3.8.2) | Direct, behind a feature |
-| `@Layer`, `@ViewportIndex`, `@ViewIndex`, `@BaseVertex`, `@BaseInstance`, `@PointCoord`, `@PointSize`, `@HelperInvocation`, `@DrawIndex`, `@CullDistance`, `@BaryCoord` | Not in the WGSL list (WGSL 3.8.2) | Reject |
+| `@Layer`, `@ViewportIndex`, `@ViewIndex`, `@BaseVertex`, `@BaseInstance`, `@PointCoord`, `@PointSize`, `@HelperInvocation`, `@DrawIndex`, `@BaryCoord`, `@BaryCoordNoPersp` | Not in the WGSL list (WGSL 3.8.2) | Reject |
 | `Texture2d`, `Texture3d`, `TextureCube`, `Texture2dArray`, `TextureCubeArray`, `Texture2dMs` | `texture_2d<T>` and the others, `texture_multisampled_2d<T>` (WGSL 6.6.2, 6.6.3) | Direct |
 | `sample_compare` on a `Texture2d{float}` | A separate type, `texture_depth_2d`, and a separate sampler type, `sampler_comparison` (WGSL 6.6.6) | Lower: one binding that only comparisons use becomes a depth texture. A binding used both ways is an error. The same holds for a `Sampler`. |
 | `Image2d`, `Image3d`, `Image2dArray` | `texture_storage_2d<format, access>` and the others (WGSL 6.6.5). Each needs a format from a short list (WGSL 6.6.1). `read` and `read_write` need the language extension `readonly_and_readwrite_storage_textures`. | Direct with `@Format`. An image without `@Format`, or with a format outside the list, is an error. |
@@ -192,6 +194,8 @@ largest part of the writer. The other steps are smaller and independent.
    conventions, or provide a second form of them.
 5. Should a C3 layout that WGSL cannot write be an error, or should the
    writer copy such members through arrays of scalars?
+6. Should an atomic operation on a plain integer be lowered (section 3.2),
+   or should the WebGPU target require `Atomic{Type}`?
 
 ## 7. What was checked
 
