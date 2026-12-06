@@ -164,7 +164,7 @@ fn void? lower_modules(Compilation* compilation) {
    the file.
    @param [&inout] compilation : "A compilation after lower_modules."
    @param output_dir : "The directory for the files. It must exist."
-   @param debug_lines : "Put the source files and the source line of each statement in the SPIR-V."
+   @param debug_lines : "Put the debug information of NonSemantic.Shader.DebugInfo.100 in the SPIR-V."
    @return "Nothing, or the fault of the file write." *>
 fn void? write_spirv(Compilation* compilation, String output_dir, bool debug_lines = false) {
     foreach (index, &function : compilation.program.functions) {

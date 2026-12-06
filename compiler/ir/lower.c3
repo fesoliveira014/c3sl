@@ -199,6 +199,7 @@ fn void Lowerer.lower_function(&self, uint function, uint target, uint forms_sta
     Function* ir = self.current();
     Decl decl = *self.tree().decl(self.info.decl.decl);
     ir.span = self.tree().span(decl.name);
+    ir.name_span = ir.span;
     ir.stage = self.info.stage;
     ir.local_size = self.info.local_size;
     ir.mesh_limits = self.info.mesh_limits;

@@ -102,7 +102,12 @@ struct Writer {
     bool terminated;
     SourceMap* sources;
     List{uint} debug;
-    List{uint} file_strings;
+    List{uint} debug_sources;
+    uint debug_set;
+    uint debug_none;
+    uint debug_unit;
+    uint debug_function;
+    bool debug_scope_open;
     uint line_file;
     uint line_number;
     uint line_column;
@@ -134,6 +139,7 @@ fn uint[] write_entry_point(
     if (check::is_ray_tracing(stage)) writer.use_ray_tracing();
     writer.declare_io(program.functions.get_ref((sz)entry));
     foreach (index : order) writer.function_ids.set(index, writer.new_id());
+    if (sources) writer.start_debug_info(entry);
     foreach (index : order) writer.write_function(index, index == entry);
     uint[] words = writer.assemble(entry);
     if (features) *features = writer.features;
@@ -182,54 +188,10 @@ fn void Writer.init_lists(&self) {
     self.switch_labels.tinit();
     foreach (f : self.program.functions) self.function_ids.push(0);
     self.debug.tinit();
-    self.file_strings.tinit();
+    self.debug_sources.tinit();
     if (self.sources) {
-        foreach (file : self.sources.files) self.file_strings.push(0);
+        foreach (file : self.sources.files) self.debug_sources.push(0);
     }
-}
-
-<* The OpString of the path of the source file `source`. The first call also writes the text of the file in
-   OpSource and OpSourceContinued instructions. *>
-fn uint Writer.file_string(&self, SourceId source) {
-    if (self.file_strings[(sz)source] != 0) return self.file_strings[(sz)source];
-    SourceFile* file = c3slc::source_file(self.sources, source);
-    uint id = self.new_id();
-    self.file_strings[(sz)source] = id;
-    emit_with_string(section: &self.debug, op: OP_STRING, before: { id }, text: file.path);
-    String text = file.text;
-    bool first = true;
-    while (first || text.len > 0) {
-        sz end = text.len < MAX_SOURCE_CHUNK ? text.len : MAX_SOURCE_CHUNK;
-        while (end < text.len && end > 0 && (text[end] & 0xc0) == 0x80) end--;
-        if (first) {
-            emit_with_string(
-                section: &self.debug,
-                op:      OP_SOURCE,
-                before:  { SOURCE_LANGUAGE_UNKNOWN, 0, id },
-                text:    text[:end],
-            );
-        } else {
-            emit_with_string(section: &self.debug, op: OP_SOURCE_CONTINUED, before: {}, text: text[:end]);
-        }
-        text = text[end..];
-        first = false;
-    }
-    return id;
-}
-
-<* Write an OpLine for `span` when the module has line information, the block is open, and the line or the
-   column differs from the last OpLine of the block. *>
-fn void Writer.line(&self, SourceSpan span) {
-    if (!self.sources || span.length == 0 || self.terminated) return;
-    uint file = self.file_string(span.source);
-    SourcePosition position = c3slc::position_of(self.sources, span.source, span.offset);
-    if (file == self.line_file && position.line == self.line_number && position.column == self.line_column) {
-        return;
-    }
-    emit(&self.code, OP_LINE, { file, position.line, position.column });
-    self.line_file = file;
-    self.line_number = position.line;
-    self.line_column = position.column;
 }
 
 <* Add `function` and every function that it calls, directly or not, to `order`, each one time. *>
@@ -699,6 +661,7 @@ fn void Writer.write_function(&self, uint index, bool entry) {
     uint function_type = self.function_type_id(result, param_types.array_view());
     uint id = self.function_ids[(sz)index];
     self.name(id, f.name);
+    if (self.sources) self.debug_function = self.debug_function_of(f, entry);
     emit(&self.code, OP_FUNCTION, { result, id, 0, function_type });
     self.param_ids.clear();
     foreach (index2, type : param_types) {
@@ -725,6 +688,8 @@ fn void Writer.write_function(&self, uint index, bool entry) {
         self.name(variable, slot.name);
         self.slot_variables.push(variable);
     }
+    self.debug_scope_open = false;
+    if (self.sources) self.define_debug_function(id);
     self.values.clear();
     foreach (i : f.insts) self.values.push(0);
     self.terminated = false;
@@ -782,6 +747,7 @@ fn void Writer.label(&self, uint id) {
     emit(&self.code, OP_LABEL, { id });
     self.terminated = false;
     self.line_file = 0;
+    self.debug_scope_open = false;
 }
 
 fn void Writer.branch(&self, uint target) {
@@ -1796,6 +1762,14 @@ fn uint[] Writer.assemble(&self, uint entry) {
     foreach (name : self.extensions) emit_with_string(section: &words, op: OP_EXTENSION, before: {}, text: name);
     if (self.glsl_std != 0) {
         emit_with_string(section: &words, op: OP_EXT_INST_IMPORT, before: { self.glsl_std }, text: "GLSL.std.450");
+    }
+    if (self.debug_set != 0) {
+        emit_with_string(
+            section: &words,
+            op:      OP_EXT_INST_IMPORT,
+            before:  { self.debug_set },
+            text:    "NonSemantic.Shader.DebugInfo.100",
+        );
     }
     bool addresses = array::contains(self.capabilities.array_view(), CAPABILITY_PHYSICAL_STORAGE_BUFFER_ADDRESSES);
     uint addressing = addresses ? ADDRESSING_MODEL_PHYSICAL_STORAGE_BUFFER64 : ADDRESSING_MODEL_LOGICAL;

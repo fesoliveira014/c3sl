@@ -206,7 +206,7 @@ struct GpuUse {
 <* One function. Index 0 of `insts`, `items`, and `blocks` is unused, so 0 can mean "none". `gpu_uses`
    lists the types that the function reads or writes in GPU memory, apart from its push block. `io` lists the
    inputs and outputs of an entry point. During the lowering, `span` is the source position that `add_item`
-   gives to each new item. *>
+   gives to each new item. `name_span` is the name in the declaration of the function. *>
 struct Function {
     String name;
     String module_name;
@@ -230,6 +230,7 @@ struct Function {
     List{SwitchTarget} switch_targets;
     List{BlockId} switch_bodies;
     SourceSpan span;
+    SourceSpan name_span;
 }
 
 <* The IR of a compilation. It uses the type table of the checker. Destroy it with destroy_module.

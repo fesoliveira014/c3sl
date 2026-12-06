@@ -14,7 +14,7 @@ Options:
   -o <dir>         Write the output files to <dir>. The default is the current directory.
   -I <dir>         Search <dir> and its subdirectories for imported modules.
   -D <name>        Define the feature flag <name> for '@feat' and '$feat', as 'c3c -D' does.
-  -g               Put the source files and the source line of each statement in the SPIR-V.
+  -g               Put debug information (NonSemantic.Shader.DebugInfo.100) in the SPIR-V.
   --profile <name> The layout validation profile: 'scalar' (the default) or 'std430'.
   --without <name> Write shaders that run without the device feature <name>. Only 'shaderInt64' is
                    supported.

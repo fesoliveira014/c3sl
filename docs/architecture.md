@@ -507,7 +507,7 @@ For each shader module `c3slc` writes:
   `<module>` is the last part of the module name. `<entry>` is the name of the
   function. The file holds one entry point and only the code and the types
   that this entry point reaches. It declares only the capabilities that this
-  entry point needs. With the option `-g`, the file also holds source line
+  entry point needs. With the option `-g`, the file also holds debug
   information (see below).
 - **`<module>.c3`**: one generated C3 file with the same module name as the
   shader. For each entry point it embeds the SPIR-V with `$embed`, declares
@@ -612,26 +612,35 @@ separates the features that share one capability: one
 `Int64Atomics` capability can need `shaderBufferInt64Atomics`,
 `shaderSharedInt64Atomics`, or both.
 
-**Source line information.** With `-g`, as with `c3c -g`, each SPIR-V file
-holds the core SPIR-V debug instructions, so a tool such as a graphics
-debugger can show the source of an instruction:
+**Debug information.** With `-g`, as with `c3c -g`, each SPIR-V file holds
+the instructions of the extended instruction set
+`NonSemantic.Shader.DebugInfo.100`, so a graphics debugger can show the
+source of each instruction and step through it. The file has the form that
+`glslang -gVS` gives for a GLSL shader:
 
-- one `OpString` with the path of each source file that has code in the
-  entry point: the shader file, and each shared `.c3i` or `.c3` file whose
-  functions it calls;
-- one `OpSource` for each such file, with the full source text. SPIR-V has
-  no language number for C3, so the language is `Unknown` (0). A text that
-  does not fit in one instruction continues in `OpSourceContinued`
-  instructions;
-- an `OpLine` with the line and the column of the first token of each
+- the extension `SPV_KHR_non_semantic_info` and the import of the set;
+- one `DebugSource` for each source file that has code in the entry point:
+  the shader file, and each shared `.c3i` or `.c3` file whose functions it
+  calls. It holds the path and the full source text in `OpString`
+  instructions. A text that does not fit in one `OpString` continues in
+  `DebugSourceContinued` instructions;
+- one `DebugCompilationUnit`, for the file of the entry point. SPIR-V has no
+  language number for C3, so the language is `Unknown` (0);
+- one `DebugFunction` for each function, at its name, and a
+  `DebugFunctionDefinition` in its first block;
+- a `DebugScope` of the function at the start of each block, and a
+  `DebugLine` with the line and the column of the first token of each
   statement, before the first instruction of the statement. The return at
   the end of a function has the line of its closing brace.
 
-The opcodes come from `spirv.core.grammar.json` of the Vulkan SDK. Without
-`-g` the file has none of these instructions. `scripts/check_conformance.py`
-compiles each case with `-g`, and `spirv-val` accepts the result. The richer
-`NonSemantic.Shader.DebugInfo.100` instructions (local variables, types,
-and scopes) are not planned yet.
+The instruction numbers come from
+`extinst.nonsemantic.shader.debuginfo.100.grammar.json` of the Vulkan SDK.
+Each number operand is the id of a 32-bit constant, so the debug
+information needs no capability. Without `-g` the file has none of these
+instructions. `scripts/check_conformance.py` compiles each case with `-g`,
+and `spirv-val` accepts the result. `spirv-val` also accepts the `-g` output
+of each file in `test/shaders/`. Its structure matches that of
+`glslang -gVS`. It was not checked in a graphics debugger.
 
 For example, `triangle.c3sl` declares `module demo::triangle;` and has the
 entry points `vertex` and `fragment`. It imports the shared file

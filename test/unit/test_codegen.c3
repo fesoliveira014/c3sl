@@ -1,5 +1,5 @@
 module c3slc_test;
-import std::io;
+import std::io, std::collections::list;
 import c3slc, c3slc::check @public, c3slc::ir @public, c3slc::spirv @public;
 
 <* Check `text` after CHECK_PREFIX, lower it, and return the IR as text. *>
@@ -222,6 +222,31 @@ fn void test_doubler_spirv() @test {
     };
 }
 
+<* The value of the 32-bit OpConstant `id` of a SPIR-V module. *>
+fn uint constant_value(uint[] words, uint id) {
+    usz index = 5;
+    while (index < words.len) {
+        if ((ushort)(words[index] & 0xffff) == spirv::OP_CONSTANT && words[index + 2] == id) return words[index + 3];
+        index += (usz)(words[index] >> 16);
+    }
+    unreachable("the module has no constant %d", id);
+}
+
+<* The operands after the instruction number of each OpExtInst of the debug set with the number `instruction`. *>
+fn uint[][] debug_instructions(uint[] words, uint instruction) {
+    List{uint[]} found;
+    found.tinit();
+    usz index = 5;
+    while (index < words.len) {
+        uint count = words[index] >> 16;
+        if ((ushort)(words[index] & 0xffff) == spirv::OP_EXT_INST && words[index + 4] == instruction) {
+            found.push(words[index + 5 : count - 5]);
+        }
+        index += count;
+    }
+    return found.array_view();
+}
+
 fn void test_source_lines() @test {
     const String BODY = "\nfn void compute(DoublerPush push @Push) @Compute @LocalSize(1, 1, 1) {\n"
         +++ "    DoublerRoot root = push.root.load();\n    root.count = 2;\n}\n";
@@ -231,26 +256,28 @@ fn void test_source_lines() @test {
     }
     @pool() {
         uint[] words = spirv_text(BODY);
-        assert(count_instructions(words, spirv::OP_LINE) == 0, "a module without -g has an OpLine");
-        assert(count_instructions(words, spirv::OP_STRING) == 0 && count_instructions(words, spirv::OP_SOURCE) == 0);
+        assert(count_instructions(words, spirv::OP_EXT_INST) == 0, "a module without -g has debug information");
+        assert(count_instructions(words, spirv::OP_STRING) == 0 && count_instructions(words, spirv::OP_LINE) == 0);
         words = spirv_with_lines(BODY);
-        assert(count_instructions(words, spirv::OP_STRING) == 1, "one source file needs one OpString");
-        assert(count_instructions(words, spirv::OP_SOURCE) == 1);
-        assert(count_instructions(words, spirv::OP_SOURCE_CONTINUED) == 0);
+        assert(count_instructions(words, spirv::OP_LINE) == 0 && count_instructions(words, spirv::OP_SOURCE) == 0);
+        assert(debug_instructions(words, spirv::DEBUG_SOURCE).len == 1, "one source file needs one DebugSource");
+        assert(debug_instructions(words, spirv::DEBUG_SOURCE_CONTINUED).len == 0);
+        assert(debug_instructions(words, spirv::DEBUG_COMPILATION_UNIT).len == 1);
+        uint[][] functions = debug_instructions(words, spirv::DEBUG_FUNCTION);
+        assert(functions.len == 1);
+        uint line = constant_value(words, functions[0][3]);
+        assert(line == function_line, "the DebugFunction is at line %d, not at its name", line);
+        assert(debug_instructions(words, spirv::DEBUG_FUNCTION_DEFINITION).len == 1);
+        assert(debug_instructions(words, spirv::DEBUG_SCOPE).len >= 1);
         bool[3] found;
-        usz index = 5;
-        while (index < words.len) {
-            uint count = words[index] >> 16;
-            if ((ushort)(words[index] & 0xffff) == spirv::OP_LINE) {
-                uint line = words[index + 2];
-                uint column = words[index + 3];
-                if (line == function_line + 1 && column == 5) found[0] = true;
-                if (line == function_line + 2 && column == 5) found[1] = true;
-                if (line == function_line + 3 && column == 1) found[2] = true;
-            }
-            index += count;
+        foreach (line : debug_instructions(words, spirv::DEBUG_LINE)) {
+            uint number = constant_value(words, line[1]);
+            uint column = constant_value(words, line[3]);
+            if (number == function_line + 1 && column == 5) found[0] = true;
+            if (number == function_line + 2 && column == 5) found[1] = true;
+            if (number == function_line + 3 && column == 1) found[2] = true;
         }
-        assert(found[0] && found[1] && found[2], "the OpLine instructions miss a statement or the closing brace");
+        assert(found[0] && found[1] && found[2], "the DebugLine instructions miss a statement or the closing brace");
         DString long_source;
         long_source.tinit();
         long_source.append(BODY);
@@ -258,7 +285,7 @@ fn void test_source_lines() @test {
         for (uint i = 0; i < 300000; i++) long_source.append_char('x');
         long_source.append_char('\n');
         words = spirv_with_lines(long_source.str_view());
-        assert(count_instructions(words, spirv::OP_SOURCE_CONTINUED) == 1, "a long source needs OpSourceContinued");
+        assert(debug_instructions(words, spirv::DEBUG_SOURCE_CONTINUED).len == 1, "a long source needs a second piece");
     };
 }
 
