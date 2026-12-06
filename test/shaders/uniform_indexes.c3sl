@@ -16,8 +16,9 @@ Sampler           linear    @Binding(0, 2);
 Image2d{uint}[2]  counters  @Binding(0, 3) @Format("r32ui");
 
 fn float[<4>] fragment(Push push @Push, float[<2>] uv @Location(0)) @Fragment {
-    float[<4>] tint = materials[c3sl::uniform(push.material % 4)].tint;
-    float[<4>] color = albedo[c3sl::uniform(push.layer)].sample(linear, uv);
-    counters[c3sl::uniform(push.material)].atomic_add({ 0, 0 }, 1u);
+    uint material = c3sl::uniform(push.material);
+    float[<4>] tint = materials[material % 4].tint;
+    float[<4>] color = albedo[c3sl::uniform(push.layer) + 1].sample(linear, uv);
+    counters[c3sl::uniform(push.material % 2)].atomic_add({ 0, 0 }, 1u);
     return tint * color;
 }

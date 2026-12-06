@@ -1316,12 +1316,15 @@ non-uniform access needs an optional device feature, such as
 `c3sl::uniform(i)` gives the integer `i` and marks it as *dynamically
 uniform*: the same for each invocation of the draw command, or of the
 workgroup of a compute dispatch. An index into an array of resources or of
-buffers that is exactly such a call is not non-uniform. It needs only the
-`DynamicIndexing` capability and its feature. For example,
-`albedo[c3sl::uniform(push.layer)]` and
-`materials[c3sl::uniform(push.material % 4)]` are uniform, but
-`materials[c3sl::uniform(push.material) % 4]` is not, because the call is
-not the whole index. Vulkan requires the descriptor of an access without the
+buffers is not non-uniform when it comes only from such calls and from
+constants: through operators, conversions, vector parts, `c3sl` math
+functions, and local variables that one store sets. Such an index needs
+only the `DynamicIndexing` capability and its feature. For example,
+`albedo[c3sl::uniform(push.layer) + 1]` is uniform, and so is
+`materials[material % 4]` after `uint material = c3sl::uniform(push.material);`.
+A local variable that the shader sets two times, or that it passes by
+pointer, is non-uniform, also when each value comes from `c3sl::uniform`.
+Check the features in the generated binding to see the result. Vulkan requires the descriptor of an access without the
 `NonUniformIndexing` capability to be dynamically uniform within the
 invocation group or subgroup
 (VUID-RuntimeSpirv-UniformBufferArrayNonUniformIndexing-10134 to

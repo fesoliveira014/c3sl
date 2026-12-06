@@ -117,19 +117,20 @@ fn uint Writer.buffer_pointer(&self, uint global, TypeId type, uint[] path) {
 }
 
 <* Mark `pointer`, which selects one buffer of the array of buffers `global` by the index `index`,
-   `NonUniform` when the index is not a constant and not marked with `c3sl::uniform`, and declare the
-   capabilities of the index. *>
+   `NonUniform` when the index is not a constant and does not come from `c3sl::uniform` (see
+   `ir::mark_uniform_indexes`), and declare the capabilities of the index. *>
 fn void Writer.index_buffers(&self, uint global, uint index, uint pointer) {
     Op op = self.function.inst((ValueId)index).op;
     if (op == CONSTANT || op == ZERO) return;
-    if (op != UNIFORM) self.non_uniform(pointer);
+    bool marked = self.function.is_marked((ValueId)index);
+    if (!marked) self.non_uniform(pointer);
     bool uniform = self.program.globals[(sz)global].kind == UNIFORM_BUFFER;
     self.index_descriptors(
         dynamic:       uniform ? CAPABILITY_UNIFORM_BUFFER_ARRAY_DYNAMIC_INDEXING
                                : CAPABILITY_STORAGE_BUFFER_ARRAY_DYNAMIC_INDEXING,
         non_uniform:   uniform ? CAPABILITY_UNIFORM_BUFFER_ARRAY_NON_UNIFORM_INDEXING
                                : CAPABILITY_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING,
-        uniform_index: op == UNIFORM,
+        uniform_index: marked,
     );
 }
 

@@ -156,6 +156,7 @@ fn void? lower_modules(Compilation* compilation) {
     compilation.has_program = true;
     if (compilation.diagnostics.error_count > 0) return SOURCE_ERRORS~;
     ir::check_barriers(&compilation.program, &compilation.diagnostics);
+    ir::mark_uniform_indexes(&compilation.program);
 }
 
 <* Write one SPIR-V file for each entry point: `<module>.<entry>.spv` in `output_dir`, where `<module>` is the

@@ -285,13 +285,28 @@ Texture2d{float}[4] albedo @Binding(0, 1);
 Sampler linear @Binding(0, 2);
 fn float[<4>] fragment(Push push @Push) @Fragment {
     float[<4>] color = albedo[c3sl::uniform(push.layer)].sample(linear, { 0.5f, 0.5f });
-    return color * frames[c3sl::uniform(push.frame % 2)].scale;
+    uint frame = c3sl::uniform(push.frame);
+    return color * frames[frame % 2].scale;
 }`, "fragment");
     assert(has_capability(words, spirv::CAPABILITY_UNIFORM_BUFFER_ARRAY_DYNAMIC_INDEXING));
     assert(has_capability(words, spirv::CAPABILITY_SAMPLED_IMAGE_ARRAY_DYNAMIC_INDEXING));
     assert(!has_capability(words, spirv::CAPABILITY_SHADER_NON_UNIFORM));
     assert(!has_capability(words, spirv::CAPABILITY_UNIFORM_BUFFER_ARRAY_NON_UNIFORM_INDEXING));
     assert(count_decorations(words, spirv::DECORATION_NON_UNIFORM) == 0);
+}
+
+fn void test_uniform_marker_needs_one_store() @test {
+    uint[] words = spirv_text(`
+struct Frame { float scale; }
+struct Push { uint frame; }
+Frame[2] frames @Binding(0, 0) @Uniform @BufferArray;
+fn float[<4>] fragment(Push push @Push, float[<4>] position @Position) @Fragment {
+    uint frame = c3sl::uniform(push.frame);
+    if (position.x > 4.0f) frame = (uint)position.y;
+    return { frames[frame % 2].scale, 0.0f, 0.0f, 1.0f };
+}`, "fragment");
+    assert(has_capability(words, spirv::CAPABILITY_SHADER_NON_UNIFORM));
+    assert(count_decorations(words, spirv::DECORATION_NON_UNIFORM) == 1);
 }
 
 fn void test_uniform_marker_errors() @test {

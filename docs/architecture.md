@@ -987,7 +987,10 @@ Notes on decision 16, the choices made in the owner's absence on 2026-12-05:
   index as dynamically uniform, and the access then needs only the
   `DynamicIndexing` capability. The default stays non-uniform, because a
   wrong uniform index gives undefined results and a wrong non-uniform index
-  only costs a feature. `c3slc` does not check the promise.
+  only costs a feature. `c3slc` does not check the promise. The pass
+  `ir::mark_uniform_indexes` runs after the lowering. It carries the mark
+  through operators, conversions, and locals with one store, so that
+  `c3sl::uniform(i) % 4` needs no non-uniform feature.
 
 Notes on decision 1:
 
