@@ -212,7 +212,7 @@ fn void Lowerer.lower_function(&self, uint function, uint target, uint forms_sta
     self.pending.clear();
     for (uint i = 0; i < self.info.locals_count; i++) {
         LocalInfo local = self.checker.locals[(sz)(self.info.locals_start + i)];
-        ir.add_slot(local.name, local.type);
+        ir.add_slot(local.name, local.is_compile_time ? check::VOID_TYPE : local.type);
         self.pointers.push({});
         if (local.global == 0 || local.is_param) continue;
         GlobalKind kind = self.program.globals[(sz)local.global - 1].kind;
@@ -442,6 +442,7 @@ fn void Lowerer.lower_local(&self, StmtId id, Stmt stmt) {
     uint count = 1 + stmt.steps.count;
     for (uint i = 0; i < count; i++) {
         SlotId slot = (SlotId)(first + i);
+        if (self.checker.locals[(sz)(self.info.locals_start + first + i)].is_compile_time) continue;
         TypeId type = self.current().slots[(sz)slot].type;
         if (self.types.kind(type) == POINTER) {
             Place target = self.place(stmt.a);

@@ -1738,7 +1738,8 @@ calls it.
 | A label on `if`; `nextcase` with a label, an expression, or `default`; `nextcase` before the end of a case | Later |
 | `$if`, `$assert`, `$feat(...)` on constants; constant initializer lists | Done in phase 3 |
 | The type properties `::size`, `::alignment`, `::len`, `::min`, `::max`, `::inf`, and `::nan` | Done after phase 5 |
-| `$switch`, `$for`, `$foreach`, compile-time variables, the other `$` functions, and `@if` | Later |
+| Compile-time variables in a function body | Done after phase 5 |
+| `$switch`, `$for`, `$foreach`, the other `$` functions, and `@if` | Later |
 | `try`, `catch`, `!`, `!!`, `??`, `~` | Not available |
 
 `switch`, `foreach`, and `defer` follow C3, with these limits:
@@ -1815,6 +1816,16 @@ The compile-time forms also follow C3:
   section 4.2, and its SPIR-V is an `OpConstantComposite` of the column
   constants. `test/data/conformance/matrix_bodies.txt` holds the cases.
 - `.len` of a fixed array or a vector is a `uint` constant.
+- A function body can declare a compile-time variable: `int $count = 3;`,
+  `var $count = 3;`, or `var $count;`, which has no type until its first
+  assignment. `=`, the compound assignments, `++`, and `--` change it, and
+  each value is a constant. As in C3, the checker runs each change when it
+  reaches it in the source: a change inside a run-time `if` or loop happens
+  one time, whatever the condition is at run time. So
+  `int $n = 2; if (x > 2) { $n = 3; }` leaves `$n` at 3. A value that is
+  not known at compile time is an error. A compile-time variable has no
+  storage in the SPIR-V. Without `$for`, its main use is to build values
+  for `$if`, `$assert`, and array lengths.
 - A type property is a constant, written `Type::property` as in C3 0.8.6:
   `::size` and `::alignment` in the C3 layout, `::len` of an array, a
   vector, or an enum type, `::min` and `::max` of an integer or a float

@@ -703,7 +703,7 @@ fn void Writer.write_function(&self, uint index, bool entry) {
             self.slot_variables.push(self.param_ids[(sz)slot.pointer_param - 1]);
             continue;
         }
-        if (self.types.kind(slot.type) == POINTER) {
+        if (self.types.kind(slot.type) == POINTER || slot.type == check::VOID_TYPE) {
             self.slot_variables.push(0);
             continue;
         }

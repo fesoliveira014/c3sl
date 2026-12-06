@@ -113,6 +113,7 @@ struct LocalInfo {
     SourceSpan span;
     bool is_const;
     bool is_param;
+    bool is_compile_time;
     uint constant;
     uint global;
 }
@@ -171,6 +172,7 @@ struct LabelEntry {
    sections 9, 8.6, and 9.1). *>
 struct FunctionState {
     bool active;
+    bool in_body;
     bool pointer_allowed;
     bool pointer_here;
     bool resource_allowed;
@@ -401,6 +403,7 @@ fn void Checker.check_body(&self, uint function) {
     FactsRedirect saved = self.use_facts(function);
     defer self.restore_facts(saved);
     self.current.active = true;
+    self.current.in_body = true;
     self.current.function = function;
     self.current.result = info.result;
     self.current.loop_depth = 0;
@@ -442,6 +445,7 @@ fn void Checker.check_body(&self, uint function) {
     info.locals_count = (uint)self.locals.len() - info.locals_start;
     info.calls_count = (uint)self.calls.len() - info.calls_start;
     self.current.active = false;
+    self.current.in_body = false;
 }
 
 fn uint Checker.add_local(
@@ -618,6 +622,10 @@ fn void Checker.check_branch_condition(&self, Context context, ExprId id) {
 fn void Checker.check_local(&self, Context context, StmtId id, Stmt stmt) {
     SyntaxTree* tree = self.tree(context.file);
     SourceSpan span = tree.span(stmt.name);
+    if (tree.text(stmt.name).starts_with("$")) {
+        self.check_ct_local(context, id, stmt);
+        return;
+    }
     bool is_const = stmt.by_ref;
     TypeId type = POISON_TYPE;
     if (stmt.type != syntax::NO_TYPE) {

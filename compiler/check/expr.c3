@@ -307,7 +307,7 @@ fn TypeId Checker.check_expr_kind(&self, Context context, ExprId id, Expr expr, 
             );
         case POSTFIX:
             if (expr.op != PLUS_PLUS && expr.op != MINUS_MINUS) break;
-            return self.check_increment(context, expr.a, span);
+            return self.check_increment(context, id, expr, span, true);
         case BINARY:
             return self.check_binary(
                 context:  context,
@@ -355,8 +355,7 @@ fn TypeId Checker.check_expr_kind(&self, Context context, ExprId id, Expr expr, 
             self.error(span, "c3sl does not support '%s' yet", tree.text(expr.token));
             return POISON_TYPE;
         case CT_NAME:
-            self.error(span, "c3sl does not support compile-time variables yet");
-            return POISON_TYPE;
+            return self.check_ct_name(context, id, expr);
         default:
             break;
     }
@@ -785,7 +784,7 @@ fn TypeId Checker.check_unary(&self, Context context, ExprId id, Expr expr, Type
     switch (expr.op) {
         case PLUS_PLUS:
         case MINUS_MINUS:
-            return self.check_increment(context, expr.a, span);
+            return self.check_increment(context, id, expr, span, false);
         case BANG:
             if (self.check_expr(context, expr.a) == POISON_TYPE) return POISON_TYPE;
             if (!self.check_condition(context, expr.a)) return POISON_TYPE;
@@ -886,9 +885,25 @@ fn TypeId Checker.check_negative_literal(&self, Context context, ExprId id, Expr
     return POISON_TYPE;
 }
 
-fn TypeId Checker.check_increment(&self, Context context, ExprId operand, SourceSpan span) {
+fn TypeId Checker.check_increment(&self, Context context, ExprId id, Expr expr, SourceSpan span, bool postfix) {
+    ExprId operand = expr.a;
     TypeId type = self.check_expr(context, operand);
     if (type == POISON_TYPE) return POISON_TYPE;
+    uint compile_time = self.ct_target(context.file, operand);
+    if (compile_time != NO_SYMBOL) {
+        ConstValue old = self.constants[(sz)self.locals[(sz)compile_time].constant - 1];
+        TypeId result = self.assign_ct(
+            context: context,
+            id:      id,
+            local:   compile_time,
+            op:      ASSIGN,
+            value:   syntax::NO_EXPR,
+            step:    expr.op == PLUS_PLUS ? 1 : -1,
+            span:    span,
+        );
+        if (postfix && result != POISON_TYPE) self.facts(context.file, id).constant = self.add_constant(old);
+        return result;
+    }
     if (!self.require_assignable(context, operand)) return POISON_TYPE;
     if (!self.types.is_numeric(self.types.flat(self.types.scalar_of(type)))) {
         self.error(span, "'++' and '--' need a number, not '%s'", self.types.name(type));
@@ -1293,62 +1308,26 @@ fn void Checker.fold_binary(&self, Context context, ExprId id, Expr expr, TypeId
     ConstValue a = self.convert_value(*left, left_type, operand);
     ConstValue b = self.convert_value(*right, right_type, shift_operand);
     ConstValue value;
-    if (a.kind == FLOAT) {
-        double x = a.real;
-        double y = b.real;
-        switch (expr.op) {
-            case PLUS: value = float_value(x + y);
-            case MINUS: value = float_value(x - y);
-            case STAR: value = float_value(x * y);
-            case SLASH: value = float_value(x / y);
-            case EQUAL: value = bool_value(x == y);
-            case NOT_EQUAL: value = bool_value(x != y);
-            case LESS: value = bool_value(x < y);
-            case LESS_EQUAL: value = bool_value(x <= y);
-            case GREATER: value = bool_value(x > y);
-            case GREATER_EQUAL: value = bool_value(x >= y);
-            default: return;
-        }
-    } else if (a.kind == INT) {
-        int128 x = a.integer;
-        int128 y = b.integer;
-        switch (expr.op) {
-            case PLUS: value = int_value(x + y);
-            case MINUS: value = int_value(x - y);
-            case STAR: value = int_value(x * y);
-            case SLASH: value = int_value(x / y);
-            case PERCENT: value = int_value(x % y);
-            case AMP: value = int_value(x & y);
-            case BAR: value = int_value(x | y);
-            case CARET: value = int_value(x ^ y);
-            case SHL: value = int_value(x << y);
-            case SHR: value = int_value(x >> y);
-            case EQUAL: value = bool_value(x == y);
-            case NOT_EQUAL: value = bool_value(x != y);
-            case LESS: value = bool_value(x < y);
-            case LESS_EQUAL: value = bool_value(x <= y);
-            case GREATER: value = bool_value(x > y);
-            case GREATER_EQUAL: value = bool_value(x >= y);
-            default: return;
-        }
-    } else if (a.kind == BOOL) {
-        switch (expr.op) {
-            case EQUAL: value = bool_value(a.boolean == b.boolean);
-            case NOT_EQUAL: value = bool_value(a.boolean != b.boolean);
-            case AMP: value = bool_value(a.boolean && b.boolean);
-            case BAR: value = bool_value(a.boolean || b.boolean);
-            case CARET: value = bool_value(a.boolean != b.boolean);
-            default: return;
-        }
-    } else {
-        return;
-    }
+    if (!fold_values(expr.op, a, b, &value)) return;
     self.facts(context.file, id).constant = self.add_constant(self.convert_value(value, result, result));
 }
 
 fn TypeId Checker.check_assign(&self, Context context, ExprId id, Expr expr) {
     SyntaxTree* tree = self.tree(context.file);
     SourceSpan span = tree.span(expr.token);
+    if (tree.expr(expr.a).kind == CT_NAME) {
+        uint local = self.ct_local(context.file, expr.a);
+        if (local == NO_SYMBOL) return POISON_TYPE;
+        return self.assign_ct(
+            context: context,
+            id:      id,
+            local:   local,
+            op:      expr.op,
+            value:   expr.b,
+            step:    0,
+            span:    span,
+        );
+    }
     self.current.pointer_allowed = true;
     TypeId left = self.check_expr(context, expr.a);
     if (left == POISON_TYPE) {
@@ -2781,5 +2760,76 @@ fn bool Checker.scalar_constant(&self, uint file, ExprId id, TypeId type, ConstV
     ConstValue* found = self.constant_of(file, id);
     if (!found) return false;
     *result = self.convert_value(*found, self.facts(file, id).type, type);
+    return true;
+}
+
+<* The value of `a op b` for two constants of one scalar type, after the conversions. A compound assignment
+   operator such as `+=` gives the value of its operator. *>
+fn bool fold_values(TokenKind op, ConstValue a, ConstValue b, ConstValue* result) {
+    switch (op) {
+        case PLUS_ASSIGN: op = PLUS;
+        case MINUS_ASSIGN: op = MINUS;
+        case STAR_ASSIGN: op = STAR;
+        case SLASH_ASSIGN: op = SLASH;
+        case PERCENT_ASSIGN: op = PERCENT;
+        case AMP_ASSIGN: op = AMP;
+        case BAR_ASSIGN: op = BAR;
+        case CARET_ASSIGN: op = CARET;
+        case SHL_ASSIGN: op = SHL;
+        case SHR_ASSIGN: op = SHR;
+        default: break;
+    }
+    ConstValue value;
+    if (a.kind == FLOAT) {
+        double x = a.real;
+        double y = b.real;
+        switch (op) {
+            case PLUS: value = float_value(x + y);
+            case MINUS: value = float_value(x - y);
+            case STAR: value = float_value(x * y);
+            case SLASH: value = float_value(x / y);
+            case EQUAL: value = bool_value(x == y);
+            case NOT_EQUAL: value = bool_value(x != y);
+            case LESS: value = bool_value(x < y);
+            case LESS_EQUAL: value = bool_value(x <= y);
+            case GREATER: value = bool_value(x > y);
+            case GREATER_EQUAL: value = bool_value(x >= y);
+            default: return false;
+        }
+    } else if (a.kind == INT) {
+        int128 x = a.integer;
+        int128 y = b.integer;
+        switch (op) {
+            case PLUS: value = int_value(x + y);
+            case MINUS: value = int_value(x - y);
+            case STAR: value = int_value(x * y);
+            case SLASH: value = int_value(x / y);
+            case PERCENT: value = int_value(x % y);
+            case AMP: value = int_value(x & y);
+            case BAR: value = int_value(x | y);
+            case CARET: value = int_value(x ^ y);
+            case SHL: value = int_value(x << y);
+            case SHR: value = int_value(x >> y);
+            case EQUAL: value = bool_value(x == y);
+            case NOT_EQUAL: value = bool_value(x != y);
+            case LESS: value = bool_value(x < y);
+            case LESS_EQUAL: value = bool_value(x <= y);
+            case GREATER: value = bool_value(x > y);
+            case GREATER_EQUAL: value = bool_value(x >= y);
+            default: return false;
+        }
+    } else if (a.kind == BOOL) {
+        switch (op) {
+            case EQUAL: value = bool_value(a.boolean == b.boolean);
+            case NOT_EQUAL: value = bool_value(a.boolean != b.boolean);
+            case AMP: value = bool_value(a.boolean && b.boolean);
+            case BAR: value = bool_value(a.boolean || b.boolean);
+            case CARET: value = bool_value(a.boolean != b.boolean);
+            default: return false;
+        }
+    } else {
+        return false;
+    }
+    *result = value;
     return true;
 }

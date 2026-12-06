@@ -665,3 +665,29 @@ const Matrix2f D = { .m11 = 7 };`;
     ConstValue last = constants[d.list_start + 1];
     assert(constants[first.list_start].real == 0.0 && constants[last.list_start + 1].real == 7.0);
 }
+
+fn void test_compile_time_variables_follow_source_order() @test {
+    String text = CHECK_PREFIX +++ `
+fn void compute(uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(1, 1, 1) {
+    var $count = 3;
+    $count += 2;
+    $assert $count == 5;
+    uint $mask = 1;
+    $mask <<= 4;
+    uint $old = $mask++;
+    $assert $old == 16 && $mask == 17;
+    if (id.x > 4) $count = 10;
+    $assert $count == 10;
+    var $later;
+    $later = 2.5f;
+    $later *= 2;
+    $assert $later == 5.0f;
+    uint[$count] table;
+    $assert table.len == 10;
+}`;
+    Compilation compilation = check_text(text);
+    defer c3slc::destroy_compilation(&compilation);
+    assert_no_check_errors(&compilation);
+    expect_check_error(compute_text("", "int $n = 2; $n = (int)id.x;"), "must be known at compile time", "(int)id.x");
+    expect_check_error(compute_text("", "var $x; uint y = $x;"), "has no value yet", "$x; }");
+}

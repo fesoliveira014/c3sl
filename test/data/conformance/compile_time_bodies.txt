@@ -50,3 +50,19 @@ typedef Meters = float; @@ Meters m = Meters::max; f = (float)m;
 @@ u = (uint)bool::max;
 struct Particle { float[<3>] position; uint age; } @@ u = Particle::sizeof;
 reject: struct Particle { float[<3>] position; uint age; } @@ u = (uint)Particle::members.len; # c3sl has size, alignment, len, min, max, inf, and nan
+
+# Compile-time variables
+@@ var $count = 3; $count += 2; u = $count;
+@@ uint $mask = 1; $mask <<= 4; $mask++; u = $mask;
+@@ int $n = 2; uint[$n] arr; u = arr.len;
+@@ int $n; $n = 4; $if $n > 3: u = 1; $endif
+@@ float $scale = 0.5f; $scale *= 4; f = $scale;
+@@ int $n = 2; if (u > 2) { $n = 3; } i = $n;
+@@ int $n = 2; { int $m = $n + 1; i = $m; }
+@@ var $flag = true; $flag = !$flag; $if $flag: u = 1; $else: u = 2; $endif
+@@ int $n = 2; $n = (int)u;
+@@ int $n = 2; int* p = &$n;
+@@ u = $missing;
+@@ var $x; u = 1;
+@@ var $x; $x = 4; u = $x;
+@@ var $x; u = $x;

@@ -988,6 +988,7 @@ fn StmtId? Parser.parse_statement(&self) {
         case ASM:
             self.fail("c3sl does not support 'asm'")!;
         case VAR:
+            if (self.kind(1) == CT_IDENT) return self.parse_local(true);
             self.fail("C3 allows 'var' only inside a macro; write the type of the variable")!;
         case CONST:
             return self.parse_local(true);
@@ -1007,7 +1008,8 @@ fn bool Parser.starts_local(&self) {
     return after == IDENT || after == CT_IDENT || after == CT_TYPE_IDENT;
 }
 
-<* A local variable: `Type name [attributes] [= value]`, `Type a, b`, or `const [Type] NAME = value`. *>
+<* A local variable: `Type name [attributes] [= value]`, `Type a, b`, `const [Type] NAME = value`, or a
+   compile-time variable: `Type $name [= value]` or `var $name = value`. *>
 fn StmtId? Parser.parse_local(&self, bool needs_semicolon) {
     TokenIndex token = (TokenIndex)self.pos;
     TypeRefId type = NO_TYPE;
@@ -1015,6 +1017,8 @@ fn StmtId? Parser.parse_local(&self, bool needs_semicolon) {
     if (self.accept(CONST)) {
         is_const = true;
         if (!self.at(CONST_IDENT)) type = self.parse_type()!;
+    } else if (self.accept(VAR)) {
+        type = NO_TYPE;
     } else {
         type = self.parse_type()!;
     }
