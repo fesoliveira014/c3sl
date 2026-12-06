@@ -90,6 +90,8 @@ enum BuiltinValue {
     BASE_VERTEX,
     BASE_INSTANCE,
     POINT_COORD,
+    BARY_COORD,
+    BARY_COORD_NO_PERSP,
 }
 
 struct ParamInfo {

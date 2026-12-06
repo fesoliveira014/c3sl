@@ -245,6 +245,7 @@ fn void Writer.add_capability(&self, uint capability) {
         case CAPABILITY_SHADER_VIEWPORT_INDEX: self.features.shader_output_viewport_index = true;
         case CAPABILITY_MULTI_VIEWPORT: self.features.multi_viewport = true;
         case CAPABILITY_MULTI_VIEW: self.features.multiview = true;
+        case CAPABILITY_FRAGMENT_BARYCENTRIC_KHR: self.features.fragment_shader_barycentric = true;
         case CAPABILITY_IMAGE_GATHER_EXTENDED: self.features.shader_image_gather_extended = true;
         case CAPABILITY_UNIFORM_BUFFER_ARRAY_DYNAMIC_INDEXING:
             self.features.shader_uniform_buffer_array_dynamic_indexing = true;
@@ -1581,6 +1582,8 @@ fn uint builtin_decoration(BuiltinValue value, Stage stage) {
         case BASE_VERTEX: return BUILT_IN_BASE_VERTEX;
         case BASE_INSTANCE: return BUILT_IN_BASE_INSTANCE;
         case POINT_COORD: return BUILT_IN_POINT_COORD;
+        case BARY_COORD: return BUILT_IN_BARY_COORD_KHR;
+        case BARY_COORD_NO_PERSP: return BUILT_IN_BARY_COORD_NO_PERSP_KHR;
         case NONE: unreachable("not a built-in value");
     }
 }
@@ -1602,6 +1605,9 @@ fn uint builtin_capability(BuiltinValue value, Stage stage) {
             if (stage == VERTEX) return CAPABILITY_SHADER_VIEWPORT_INDEX;
             return stage == FRAGMENT ? CAPABILITY_MULTI_VIEWPORT : 0;
         case VIEW_INDEX: return CAPABILITY_MULTI_VIEW;
+        case BARY_COORD:
+        case BARY_COORD_NO_PERSP:
+            return CAPABILITY_FRAGMENT_BARYCENTRIC_KHR;
         case SAMPLE_INDEX: return CAPABILITY_SAMPLE_RATE_SHADING;
         case PRIMITIVE_ID: return stage == FRAGMENT ? CAPABILITY_GEOMETRY : 0;
         case SUBGROUP_SIZE:
@@ -1635,6 +1641,9 @@ fn void Writer.declare_io(&self, ir::Function* f) {
             emit(&self.decorations, OP_DECORATE, { variable, DECORATION_BUILT_IN, builtin });
             uint capability = builtin_capability(io.builtin, f.stage);
             if (capability != 0) self.add_capability(capability);
+            if (capability == CAPABILITY_FRAGMENT_BARYCENTRIC_KHR) {
+                self.add_extension("SPV_KHR_fragment_shader_barycentric");
+            }
         } else {
             emit(&self.decorations, OP_DECORATE, { variable, DECORATION_LOCATION, io.location });
         }

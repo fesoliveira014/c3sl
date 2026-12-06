@@ -1,0 +1,13 @@
+module shader_test::barycentrics;
+import c3sl;
+
+struct FragmentIn {
+    float[<3>] weights @BaryCoord;
+    float[<3>] linear  @BaryCoordNoPersp;
+}
+
+fn float[<4>] fragment(FragmentIn input) @Fragment {
+    float edge = input.weights.min();
+    float wire = edge < 0.02f ? 1.0f : 0.0f;
+    return { wire, input.linear.y, input.linear.z, 1.0f };
+}

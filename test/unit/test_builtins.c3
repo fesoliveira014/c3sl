@@ -69,3 +69,18 @@ fn void test_fragment_control_errors() @test {
         "fn float[<4>] vertex() @Vertex @EarlyFragmentTests { return { 0.0f, 0.0f, 0.0f, 1.0f }; }",
         "'@EarlyFragmentTests' is only for fragment entry points", "@EarlyFragmentTests");
 }
+
+fn void test_barycentric_built_ins() @test {
+    c3sl::EntryReflection fragment = reflect_shader(`
+fn float[<4>] fragment(float[<3>] weights @BaryCoord, float[<3>] linear @BaryCoordNoPersp) @Fragment {
+    return { weights.x, weights.y, linear.z, 1.0f };
+}`);
+    assert(fragment.features.fragment_shader_barycentric);
+    expect_check_error(
+        "fn float[<4>] fragment(float[<2>] weights @BaryCoord) @Fragment { return { 0.0f, 0.0f, 0.0f, 1.0f }; }",
+        "has the type 'float[<3>]'", "weights @");
+    expect_check_error(
+        "fn float[<4>] vertex(float[<3>] weights @BaryCoordNoPersp) @Vertex @Position "
+        +++ "{ return { 0.0f, 0.0f, 0.0f, 1.0f }; }",
+        "a vertex entry point cannot read the built-in value 'bary_coord_no_persp'", "weights @");
+}

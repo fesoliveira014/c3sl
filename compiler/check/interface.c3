@@ -70,6 +70,8 @@ fn BuiltinValue builtin_named(String name) {
         case name == "base_vertex": return BASE_VERTEX;
         case name == "base_instance": return BASE_INSTANCE;
         case name == "point_coord": return POINT_COORD;
+        case name == "bary_coord": return BARY_COORD;
+        case name == "bary_coord_no_persp": return BARY_COORD_NO_PERSP;
         default: return NONE;
     }
 }
@@ -99,6 +101,8 @@ fn bool builtin_allowed(BuiltinValue value, Stage stage, bool output) {
         case SAMPLE_INDEX:
         case HELPER_INVOCATION:
         case POINT_COORD:
+        case BARY_COORD:
+        case BARY_COORD_NO_PERSP:
             return stage == FRAGMENT && !output;
         case LAYER:
         case VIEWPORT_INDEX:
@@ -190,6 +194,9 @@ fn bool Checker.builtin_type_ok(&self, BuiltinValue value, TypeId type) {
             return type == BOOL_TYPE;
         case POINT_COORD:
             return type == self.types.vector(FLOAT_TYPE, 2);
+        case BARY_COORD:
+        case BARY_COORD_NO_PERSP:
+            return type == self.types.vector(FLOAT_TYPE, 3);
         case SAMPLE_MASK:
             return type == self.types.array(UINT_TYPE, 1);
         case PRIMITIVE_LINE_INDICES:
@@ -230,6 +237,9 @@ fn String Checker.builtin_type_text(&self, BuiltinValue value) {
         case HELPER_INVOCATION:
             return "bool";
         case POINT_COORD: return "float[<2>]";
+        case BARY_COORD:
+        case BARY_COORD_NO_PERSP:
+            return "float[<3>]";
         case SAMPLE_MASK: return "uint[1]";
         default: return "uint";
     }

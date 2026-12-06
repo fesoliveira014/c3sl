@@ -730,6 +730,7 @@ C3 requires that the name of a user attribute starts with an uppercase letter.
 | `@ViewIndex` | A `uint` input of the vertex, fragment, and mesh stages: the view of a multiview render pass |
 | `@HelperInvocation` | A `bool` fragment input: `true` in a helper invocation, which computes derivatives and writes nothing |
 | `@PointCoord` | A `float[<2>]` fragment input: the position in a point primitive |
+| `@BaryCoord`, `@BaryCoordNoPersp` | A `float[<3>]` fragment input: the barycentric coordinates of the fragment in its primitive, with or without perspective. They are `BaryCoordKHR` and `BaryCoordNoPerspKHR`, with the `FragmentBarycentricKHR` capability and the `SPV_KHR_fragment_shader_barycentric` extension. The device needs the `fragmentShaderBarycentric` feature of the device extension `VK_KHR_fragment_shader_barycentric` (`vk.xml`). The inputs of each vertex of the primitive (`PerVertexKHR`) are not available. `test/shaders/barycentrics.c3sl` reads both, and `spirv-val` accepts its SPIR-V. |
 | `@FrontFacing`, `@SampleIndex`, `@PrimitiveId` | Fragment inputs. `@PrimitiveId` is also a member of the primitive struct of a mesh shader, and an input of the intersection, any hit, and closest hit stages. |
 | `@CullPrimitive` | A member of the primitive struct of a mesh shader: `true` drops the primitive (section 8.4) |
 | `@PerPrimitive` | A fragment input that receives a member of the primitive struct of a mesh shader (section 8.4) |
@@ -2038,6 +2039,7 @@ case:
 | `shader_output_layer`, `shader_output_viewport_index` | is a vertex shader that writes `@Layer` or `@ViewportIndex` |
 | `multi_viewport` | is a fragment shader that reads `@ViewportIndex` |
 | `multiview` | reads `@ViewIndex` |
+| `fragment_shader_barycentric` | reads `@BaryCoord` or `@BaryCoordNoPersp`. The device also needs the extension `VK_KHR_fragment_shader_barycentric`. |
 | `shader_demote_to_helper_invocation` | calls `demote()` or `is_helper_invocation()` (section 8.2) |
 | `runtime_descriptor_array` | uses a resource array or an array of buffers without a length |
 | `shader_sampled_image_array_dynamic_indexing`, `shader_sampled_image_array_non_uniform_indexing` | indexes an array of textures or samplers with an index that is not a constant (section 9) |
