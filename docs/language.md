@@ -748,6 +748,14 @@ declaration ("Repeat of attribute"). An attribute parameter cannot be
 variadic or have a default value. So `@Without` takes one `DeviceFeatures`
 value, not one attribute for each feature.
 
+**One name for two uses.** `@Std430` on a struct and `@Std430` on an entry
+point have one meaning: the `std430` rules apply to the type, or to every
+type that the entry point uses in GPU memory. The kind of the declaration
+selects the use, so the name is not ambiguous. The owner agreed to the one
+name on 2026-12-06. On any other declaration, such as a function that is not
+an entry point or a module variable, `@Std430` is an error. Today `c3slc`
+reads it only on a struct and ignores it on other declarations.
+
 ### 5.3 Example
 
 With the `scalar` profile, the example in section 2 compiles as written.
