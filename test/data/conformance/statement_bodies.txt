@@ -53,3 +53,17 @@ if (u > 1) { f = 1; } else if (u > 2) f = 2;
 if (u > 1) { f = 1; } else if (u > 2) { f = 2; } else { f = 3; }
 if (u > 1) f = 1; else { f = 2; }
 if (u > 1) { f = 1; } else f = 2;
+
+# Labelled break and continue
+while OUTER: (u < 8) { for (uint k = 0; k < 4; k++) { if (k == u) break OUTER; f += 1.0f; } u++; }
+for ROWS: (uint y = 0; y < 4; y++) { for (uint x = 0; x < 4; x++) { if (x == y) continue ROWS; u += x; } }
+foreach SCAN: (k, v : (uint[4]){ 1, 2, 3, 4 }) { switch KIND: (v % 3) { case 0: break KIND; case 1: continue SCAN; default: u += v; } }
+foreach SCAN: (v : (uint[4]){ 1, 2, 3, 4 }) { defer f += 1.0f; switch (v) { case 2: while (true) { if (u > 2) break SCAN; u++; } default: u += v; } }
+do OUTER: { while (true) { while (true) { if (u > 3) continue OUTER; u++; } } } while (u < 10);
+switch S: (u) { case 1: for (uint k = 0; k < 4; k++) { if (k == 2) break S; f += 1.0f; } f = 2.0f; default: f = 3.0f; }
+while A: (u < 4) { while B: (u < 8) { while (true) { if (u == 5) break A; if (u == 6) continue B; u++; } } }
+while OUTER: (u < 4) { while (true) { break INNER; } }
+switch S: (u) { case 1: while (true) { continue S; } default: f = 1.0f; }
+while OUTER: (u < 4) { while OUTER: (u < 8) { u++; } }
+while OUTER: (u < 4) { defer { while (true) { break OUTER; } } u++; }
+reject: if L: (u > 2) { f = 1.0f; } # c3sl allows a label only on a loop or a switch

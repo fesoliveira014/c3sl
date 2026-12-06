@@ -146,6 +146,7 @@ fn void init_checker(
     checker.calls.init(allocator);
     checker.owned.init(allocator);
     checker.current.names.init(allocator);
+    checker.current.labels.init(allocator);
     foreach (&tree : trees) {
         FileFacts facts;
         facts.exprs.init(allocator);
@@ -183,6 +184,7 @@ fn void destroy_checker(Checker* checker) {
     foreach (&text : checker.owned) text.free(checker.allocator);
     checker.owned.free();
     checker.current.names.free();
+    checker.current.labels.free();
 }
 
 fn void Checker.error(&self, SourceSpan span, String format, args...) @format(2) {

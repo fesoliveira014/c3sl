@@ -57,6 +57,21 @@ struct Specialization {
     uint forms_count;
 }
 
+<* A loop or a `switch` that a `break` or a `continue` can leave. `mark` is the length of `defers` at its
+   start. *>
+struct ExitTarget {
+    uint mark;
+    String label;
+    bool is_loop;
+}
+
+<* A far exit that leaves the target at `position` on its way to a target further out. `code` is its value in
+   the exit slot. *>
+struct PendingExit {
+    uint position;
+    uint code;
+}
+
 struct Lowerer {
     Checker* checker;
     TypeTable* types;
@@ -66,8 +81,9 @@ struct Lowerer {
     List{Specialization} specializations;
     List{Place} pointers;
     List{StmtId} defers;
-    List{uint} break_marks;
-    List{uint} continue_marks;
+    List{ExitTarget} targets;
+    List{PendingExit} pending;
+    SlotId exit_slot;
     uint function;
     uint file;
     FunctionInfo info;
@@ -105,8 +121,8 @@ fn Module lower_program(Checker* checker, Allocator allocator) {
         lowerer.specializations.tinit();
         lowerer.pointers.tinit();
         lowerer.defers.tinit();
-        lowerer.break_marks.tinit();
-        lowerer.continue_marks.tinit();
+        lowerer.targets.tinit();
+        lowerer.pending.tinit();
         foreach (&info : checker.functions) {
             uint mapped = 0;
             if (info.checked && !lowerer.has_pointer_params(info) && (!info.generic_instance || info.called)) {
@@ -192,8 +208,8 @@ fn void Lowerer.lower_function(&self, uint function, uint target, uint forms_sta
     self.terminated = false;
     self.pointers.clear();
     self.defers.clear();
-    self.break_marks.clear();
-    self.continue_marks.clear();
+    self.targets.clear();
+    self.pending.clear();
     for (uint i = 0; i < self.info.locals_count; i++) {
         LocalInfo local = self.checker.locals[(sz)(self.info.locals_start + i)];
         ir.add_slot(local.name, local.type);
@@ -244,6 +260,10 @@ fn void Lowerer.lower_function(&self, uint function, uint target, uint forms_sta
         ValueId value = self.lower_expr(decl.value);
         self.add_item({ .kind = RETURN, .value = self.info.result == check::VOID_TYPE ? NO_VALUE : value });
         return;
+    }
+    if (self.info.far_exits) {
+        self.exit_slot = self.temporary(check::UINT_TYPE);
+        self.store_slot(self.exit_slot, self.uint_constant(0));
     }
     self.lower_stmt(decl.body);
     self.current().span = self.tree().span(decl.end - 1);
@@ -351,6 +371,7 @@ fn void Lowerer.lower_stmt(&self, StmtId id) {
                 body:      stmt.body,
                 steps:     {},
                 at_end:    false,
+                label:     stmt.label,
             );
         case DO_WHILE:
             self.lower_loop(
@@ -358,6 +379,7 @@ fn void Lowerer.lower_stmt(&self, StmtId id) {
                 body:      stmt.body,
                 steps:     {},
                 at_end:    true,
+                label:     stmt.label,
             );
         case FOR:
             foreach (init : tree.ids(stmt.list)) self.lower_stmt((StmtId)init);
@@ -366,6 +388,7 @@ fn void Lowerer.lower_stmt(&self, StmtId id) {
                 body:      stmt.body,
                 steps:     tree.ids(stmt.steps),
                 at_end:    false,
+                label:     stmt.label,
             );
         case FOREACH:
             self.lower_foreach(id, stmt);
@@ -384,13 +407,8 @@ fn void Lowerer.lower_stmt(&self, StmtId id) {
             self.add_item({ .kind = RETURN, .value = value });
             self.terminated = true;
         case BREAK:
-            self.run_defers(self.break_marks[^1]);
-            self.add_item({ .kind = BREAK });
-            self.terminated = true;
         case CONTINUE:
-            self.run_defers(self.continue_marks[^1]);
-            self.add_item({ .kind = CONTINUE });
-            self.terminated = true;
+            self.lower_exit(stmt);
         default:
             break;
     }
@@ -443,7 +461,7 @@ fn void Lowerer.lower_local(&self, StmtId id, Stmt stmt) {
 }
 
 <* Lower a loop. `condition` is tested before each pass, or after it when `at_end` is true. *>
-fn void Lowerer.lower_loop(&self, ExprId condition, StmtId body, uint[] steps, bool at_end) {
+fn void Lowerer.lower_loop(&self, ExprId condition, StmtId body, uint[] steps, bool at_end, TokenIndex label) {
     Function* ir = self.current();
     BlockId condition_block = ir.add_block();
     BlockId body_block = ir.add_block();
@@ -462,11 +480,8 @@ fn void Lowerer.lower_loop(&self, ExprId condition, StmtId body, uint[] steps, b
         self.block = condition_block;
         test = self.condition(condition);
     }
-    self.break_marks.push((uint)self.defers.len());
-    self.continue_marks.push((uint)self.defers.len());
+    self.enter_target(label, true);
     self.lower_in(body_block, body);
-    self.break_marks.pop()!!;
-    self.continue_marks.pop()!!;
     self.block = continue_block;
     self.terminated = false;
     foreach (step : steps) self.lower_expr((ExprId)step);
@@ -476,6 +491,7 @@ fn void Lowerer.lower_loop(&self, ExprId condition, StmtId body, uint[] steps, b
     loop.back = back;
     self.block = saved;
     self.terminated = false;
+    self.leave_target();
 }
 
 // --- Expressions ---
@@ -1871,19 +1887,17 @@ fn void Lowerer.lower_foreach(&self, StmtId id, Stmt stmt) {
         TypeId value_type = self.current().slots[(sz)value_slot].type;
         self.store_slot(value_slot, self.convert(self.read(&element), info.element, value_type));
     }
-    self.break_marks.push((uint)self.defers.len());
-    self.continue_marks.push((uint)self.defers.len());
+    self.enter_target(stmt.label, true);
     sz mark = self.defers.len();
     self.lower_stmt(stmt.body);
     self.end_scope(mark);
-    self.break_marks.pop()!!;
-    self.continue_marks.pop()!!;
     self.block = continue_block;
     self.terminated = false;
     if (!reverse) self.store_slot(index_slot, self.binary(ADD, index_type, self.load_slot(index_slot), one));
     self.current().item(item).value = test;
     self.block = saved;
     self.terminated = false;
+    self.leave_target();
 }
 
 <* The largest number of selector values that the cases of a switch can expand to for `OpSwitch`. A switch
@@ -1938,7 +1952,7 @@ fn void Lowerer.lower_switch(&self, Stmt stmt) {
     });
     self.add_item({ .kind = SWITCH, .value = selector, .index = (uint)ir.switches.len() - 1 });
     BlockId saved = self.block;
-    self.break_marks.push((uint)self.defers.len());
+    self.enter_target(stmt.label, false);
     foreach (index, case_id : cases) {
         uint[] body = tree.ids(tree.stmt((StmtId)case_id).list);
         if (body.len == 0 && index != cases.len - 1) continue;
@@ -1956,9 +1970,9 @@ fn void Lowerer.lower_switch(&self, Stmt stmt) {
             self.terminated = true;
         }
     }
-    self.break_marks.pop()!!;
     self.block = saved;
     self.terminated = false;
+    self.leave_target();
 }
 
 <* When each case of the switch is an integer constant or a constant range, add the `OpSwitch` targets for
@@ -2037,4 +2051,114 @@ fn ValueId Lowerer.select_body(&self, ValueId value, uint[] cases, uint[] body_o
     }
     self.block = saved;
     return self.load_slot(slot);
+}
+
+// --- Exits ---
+
+<* `break` or `continue`. An exit to the innermost loop or `switch`, or a `continue` to the innermost loop, is
+   one branch. SPIR-V lets a branch leave only the innermost loop or `switch`, so a far exit stores its code
+   in the exit slot and breaks; `leave_target` takes it further after each statement that it leaves. *>
+fn void Lowerer.lower_exit(&self, Stmt stmt) {
+    bool is_break = stmt.kind == BREAK;
+    sz top = self.targets.len() - 1;
+    sz position = self.exit_target(stmt);
+    if (is_break ? position == top : self.only_switches_after(position)) {
+        self.run_defers(self.targets[is_break ? top : position].mark);
+        self.add_item({ .kind = is_break ? BREAK : CONTINUE });
+    } else {
+        self.run_defers(self.targets[top].mark);
+        uint code = exit_code(position, is_break);
+        self.store_slot(self.exit_slot, self.uint_constant(code));
+        self.pending.push({ (uint)top, code });
+        self.add_item({ .kind = BREAK });
+    }
+    self.terminated = true;
+}
+
+<* The position in `targets` of the loop or `switch` that `stmt` leaves. The checker found it. *>
+fn sz Lowerer.exit_target(&self, Stmt stmt) {
+    String label = stmt.label != syntax::NO_TOKEN ? self.tree().text(stmt.label) : "";
+    for (sz position = self.targets.len() - 1; position >= 0; position--) {
+        ExitTarget target = self.targets[position];
+        if (label.len > 0) {
+            if (target.label == label) return position;
+        } else if (stmt.kind == BREAK || target.is_loop) {
+            return position;
+        }
+    }
+    unreachable("the checker accepts a 'break' or a 'continue' only inside its target");
+}
+
+fn bool Lowerer.only_switches_after(&self, sz position) {
+    for (sz i = position + 1; i < self.targets.len(); i++) {
+        if (self.targets[i].is_loop) return false;
+    }
+    return true;
+}
+
+<* The code of a far exit in the exit slot: never 0, which means "no exit". *>
+fn uint exit_code(sz position, bool is_break) => (uint)position * 2 + (is_break ? 1 : 2);
+
+fn void Lowerer.enter_target(&self, TokenIndex label, bool is_loop) {
+    self.targets.push({
+        .mark    = (uint)self.defers.len(),
+        .label   = label != syntax::NO_TOKEN ? self.tree().text(label) : "",
+        .is_loop = is_loop,
+    });
+}
+
+<* End the innermost loop or `switch`, after its item. Each far exit that left it continues from here: an
+   exit whose target is now near takes its branch, and the others break again. *>
+fn void Lowerer.leave_target(&self) {
+    uint position = (uint)self.targets.len() - 1;
+    self.targets.pop()!!;
+    List{uint} codes;
+    codes.tinit();
+    while (self.pending.len() > 0 && self.pending[^1].position == position) {
+        uint code = self.pending.pop()!!.code;
+        if (!array::contains(codes.array_view(), code)) codes.push(code);
+    }
+    if (codes.len() == 0) return;
+    sz top = self.targets.len() - 1;
+    ValueId value = self.load_slot(self.exit_slot);
+    bool further = false;
+    foreach (code : codes) {
+        sz target = (sz)((code - 1) / 2);
+        bool is_break = code % 2 == 1;
+        if (is_break ? target != top : !self.only_switches_after(target)) {
+            self.pending.push({ (uint)top, code });
+            further = true;
+            continue;
+        }
+        ValueId hit = self.binary(EQ, check::BOOL_TYPE, value, self.uint_constant(code));
+        self.exit_branch(
+            condition: hit,
+            kind:      is_break ? ItemKind.BREAK : ItemKind.CONTINUE,
+            mark:      self.targets[is_break ? top : target].mark,
+            reset:     true,
+        );
+    }
+    if (!further) return;
+    ValueId leaving = self.binary(NE, check::BOOL_TYPE, value, self.uint_constant(0));
+    self.exit_branch(
+        condition: leaving,
+        kind:      BREAK,
+        mark:      self.targets[top].mark,
+        reset:     false,
+    );
+}
+
+<* `if (condition) { exit slot = 0; deferred statements; break or continue }`, with the reset only when the
+   exit ends here. *>
+fn void Lowerer.exit_branch(&self, ValueId condition, ItemKind kind, uint mark, bool reset) {
+    BlockId then_block = self.current().add_block();
+    self.add_item({ .kind = IF, .value = condition, .first = then_block, .second = NO_BLOCK });
+    BlockId saved = self.block;
+    self.block = then_block;
+    self.terminated = false;
+    if (reset) self.store_slot(self.exit_slot, self.uint_constant(0));
+    self.run_defers(mark);
+    self.add_item({ .kind = kind });
+    self.block = saved;
+    self.terminated = false;
 }

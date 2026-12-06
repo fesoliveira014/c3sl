@@ -16,7 +16,6 @@ struct CaseRange {
 fn void Checker.check_switch(&self, Context context, StmtId id, Stmt stmt) {
     SyntaxTree* tree = self.tree(context.file);
     SourceSpan span = tree.span(stmt.token);
-    if (stmt.label != syntax::NO_TOKEN) self.error(span, "a labelled 'switch' is not supported yet");
     bool has_value = stmt.a != syntax::NO_EXPR;
     TypeId type = POISON_TYPE;
     if (has_value) {
@@ -37,6 +36,7 @@ fn void Checker.check_switch(&self, Context context, StmtId id, Stmt stmt) {
     bool has_default = false;
     self.current.break_depth++;
     self.current.switch_depth++;
+    bool labelled = self.enter_label(context, stmt.label, false);
     foreach (index, case_id : cases) {
         Stmt item = *tree.stmt((StmtId)case_id);
         SourceSpan case_span = tree.span(item.token);
@@ -68,6 +68,7 @@ fn void Checker.check_switch(&self, Context context, StmtId id, Stmt stmt) {
         }
         self.current.names.size = mark;
     }
+    if (labelled) self.current.labels.pop()!!;
     self.current.switch_depth--;
     self.current.break_depth--;
     if (type != POISON_TYPE && !has_default && self.types.kind(type) == ENUM) {
@@ -141,7 +142,6 @@ fn void Checker.check_enum_cases(&self, TypeId type, CaseRange[] seen, SourceSpa
 fn void Checker.check_foreach(&self, Context context, StmtId id, Stmt stmt) {
     SyntaxTree* tree = self.tree(context.file);
     SourceSpan span = tree.span(stmt.token);
-    if (stmt.label != syntax::NO_TOKEN) self.error(span, "a labelled 'foreach' is not supported yet");
     sz mark = self.current.names.len();
     TypeId collection = self.check_expr(context, stmt.a);
     TypeId element = POISON_TYPE;
@@ -207,7 +207,7 @@ fn void Checker.check_foreach(&self, Context context, StmtId id, Stmt stmt) {
         constant: 0,
     );
     *self.file_facts(context.file).stmt_locals.get_ref((sz)id) = first;
-    self.check_loop_body(context, stmt.body);
+    self.check_loop_body(context, stmt.body, stmt.label);
     self.current.names.size = mark;
 }
 
@@ -220,7 +220,9 @@ fn void Checker.check_defer(&self, Context context, Stmt stmt) {
     self.current.loop_depth = 0;
     self.current.break_depth = 0;
     self.current.switch_depth = 0;
+    self.current.label_floor = (uint)self.current.labels.len();
     self.check_scoped(context, stmt.body);
+    self.current.label_floor = saved.label_floor;
     self.current.in_defer = saved.in_defer;
     self.current.loop_depth = saved.loop_depth;
     self.current.break_depth = saved.break_depth;

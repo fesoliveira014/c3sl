@@ -710,7 +710,7 @@ C3 requires that the name of a user attribute starts with an uppercase letter.
 | Attribute | Stage | Phase |
 |---|---|---|
 | `@Vertex`, `@Fragment` | Graphics | 2 |
-| `@EarlyFragmentTests`, with `@Fragment` | Fragment: the depth and stencil tests run before the shader (section 8.2) | Not part of a phase |
+| `@EarlyFragmentTests`, with `@Fragment` | Fragment: the depth and stencil tests run before the shader (section 8.2) | Done after phase 5 |
 | `@Compute`, with `@LocalSize(x, y, z)` | Compute | 1 |
 | `@Task`, `@Mesh`, with `@LocalSize` and `@MeshLimits(vertices, primitives)` | Mesh shading | 4 |
 | `@RayGeneration`, `@Miss`, `@ClosestHit`, `@AnyHit`, `@Intersection`, `@Callable` | Ray tracing | 4 |
@@ -1731,7 +1731,8 @@ calls it.
 | `foreach` and `foreach_r` over a fixed array or a vector | Done in phase 3 |
 | `defer` | Done in phase 3 |
 | `foreach` with `&` over the output slice of a mesh shader (section 8.4) | Done in phase 4 |
-| Labelled `break`, `continue`, `switch`, and `foreach`; `nextcase` with an expression or `default`; `nextcase` before the end of a case | Later |
+| Labels on `while`, `do while`, `for`, `foreach`, and `switch`; `break` and `continue` with a label | Done after phase 5 |
+| A label on `if`; `nextcase` with a label, an expression, or `default`; `nextcase` before the end of a case | Later |
 | `$if`, `$assert`, `$feat(...)` on constants; constant initializer lists | Done in phase 3 |
 | `$switch`, `$for`, `$foreach`, compile-time variables, the other `$` functions, and `@if` | Later |
 | `try`, `catch`, `!`, `!!`, `??`, `~` | Not available |
@@ -1764,6 +1765,21 @@ calls it.
   cannot contain `return`, or a `break`, `continue`, or `nextcase` that
   leaves it. `defer (catch ...)` is not available, because c3sl has no
   faults.
+- A loop or a `switch` can have a label, as in `for ROWS: (...)`.
+  `break ROWS` leaves the statement with that label, and `continue ROWS`
+  goes to the next pass of that loop. As in C3, a label cannot have the
+  name of a label around it, and `continue` cannot go to a `switch`. C3 also
+  allows `break` out of a labelled `if`; `c3slc` rejects a label on `if`.
+- SPIR-V lets a branch leave only the innermost loop or `switch`. I checked
+  with `spirv-val` that a branch from an inner loop to the merge block of an
+  outer loop is invalid ("exits the loop ... not via a structured exit").
+  So `c3slc` writes a labelled exit to an outer statement in steps: it
+  stores a code in a local variable and leaves the innermost statement.
+  After each statement that the exit leaves, a test of the code leaves the
+  next one, or takes the `break` or `continue` at the target. The deferred
+  statements of each scope run once, in the usual order.
+  `test/shaders/labels.c3sl` uses these exits, and `spirv-val` accepts its
+  SPIR-V.
 
 `test/shaders/control.c3sl` uses each of these forms, and
 `test/data/conformance/statement_bodies.txt` holds the cases that `c3slc` and

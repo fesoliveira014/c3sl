@@ -74,3 +74,26 @@ fn void test_barrier_reached_by_every_invocation() @test {
         "}\n");
     assert(text == "", "%s", text);
 }
+
+fn void test_barrier_after_a_varying_labelled_exit() @test {
+    String text = barrier_messages(
+        "fn void compute(uint index @LocalInvocationIndex) @Compute @LocalSize(64, 1, 1) {\n"
+        "    for OUTER: (uint i = 0; i < 4; i++) {\n"
+        "        for (uint k = 0; k < 4; k++) {\n"
+        "            if (index == k) continue OUTER;\n"
+        "        }\n"
+        "        c3sl::workgroup_barrier();\n"
+        "    }\n"
+        "}\n");
+    assert(text.len > 0 && text.starts_with("6:9 WARNING"), "%s", text);
+    text = barrier_messages(
+        "fn void compute(uint index @LocalInvocationIndex) @Compute @LocalSize(64, 1, 1) {\n"
+        "    for OUTER: (uint i = 0; i < 4; i++) {\n"
+        "        for (uint k = 0; k < 4; k++) {\n"
+        "            if (i == k) continue OUTER;\n"
+        "        }\n"
+        "        c3sl::workgroup_barrier();\n"
+        "    }\n"
+        "}\n");
+    assert(text == "", "%s", text);
+}

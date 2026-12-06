@@ -135,6 +135,7 @@ struct FunctionInfo {
     uint mesh_index_count;
     uint mesh_parts_start;
     bool early_fragment_tests;
+    bool far_exits;
     bool is_builtin;
     bool checked;
     bool generic_instance;
@@ -151,6 +152,15 @@ struct FunctionInfo {
 struct ScopeEntry {
     String name;
     uint local;
+}
+
+<* The label of a loop or a `switch` around the statement that the checker is in. `break_depth` and
+   `loop_depth` are the depths inside it. *>
+struct LabelEntry {
+    String name;
+    uint break_depth;
+    uint loop_depth;
+    bool is_loop;
 }
 
 <* The function body that the checker is in. `calls` collects the functions that it calls. `pointer_allowed`
@@ -171,6 +181,8 @@ struct FunctionState {
     uint function;
     TypeId result;
     List{ScopeEntry} names;
+    List{LabelEntry} labels;
+    uint label_floor;
     uint loop_depth;
     uint break_depth;
     uint switch_depth;
@@ -396,6 +408,8 @@ fn void Checker.check_body(&self, uint function) {
     self.current.switch_depth = 0;
     self.current.in_defer = false;
     self.current.names.clear();
+    self.current.labels.clear();
+    self.current.label_floor = 0;
     for (uint i = 0; i < info.params_count; i++) {
         ParamInfo param = self.params[(sz)(info.params_start + i)];
         if (param.name.len == 0) continue;
@@ -478,21 +492,24 @@ fn void Checker.check_stmt(&self, Context context, StmtId id) {
         case LOCAL:
             self.check_local(context, id, stmt);
         case IF:
+            if (stmt.label != syntax::NO_TOKEN) {
+                self.error(tree.span(stmt.label), "c3sl allows a label only on a loop or a 'switch', not on 'if'");
+            }
             self.check_branch_condition(context, stmt.a);
             self.check_scoped(context, stmt.body);
             self.check_scoped(context, stmt.other);
         case WHILE:
             self.check_branch_condition(context, stmt.a);
-            self.check_loop_body(context, stmt.body);
+            self.check_loop_body(context, stmt.body, stmt.label);
         case DO_WHILE:
-            self.check_loop_body(context, stmt.body);
+            self.check_loop_body(context, stmt.body, stmt.label);
             self.check_branch_condition(context, stmt.a);
         case FOR:
             sz mark = self.current.names.len();
             foreach (init : tree.ids(stmt.list)) self.check_stmt(context, (StmtId)init);
             if (stmt.a != syntax::NO_EXPR) self.check_branch_condition(context, stmt.a);
             foreach (step : tree.ids(stmt.steps)) self.check_expr(context, (ExprId)step);
-            self.check_loop_body(context, stmt.body);
+            self.check_loop_body(context, stmt.body, stmt.label);
             self.current.names.size = mark;
         case RETURN:
             if (self.current.in_defer) self.error(span, "'return' is not allowed inside a 'defer'");
@@ -502,7 +519,7 @@ fn void Checker.check_stmt(&self, Context context, StmtId id) {
             bool is_break = stmt.kind == BREAK;
             uint depth = is_break ? self.current.break_depth : self.current.loop_depth;
             if (stmt.label != syntax::NO_TOKEN) {
-                self.error(span, "a labelled 'break' or 'continue' is not supported yet");
+                self.check_labelled_exit(tree, stmt, span);
             } else if (depth == 0 && self.current.in_defer) {
                 self.error(span, "a '%s' cannot leave a 'defer'", tree.text(stmt.token));
             } else if (depth == 0) {
@@ -537,12 +554,61 @@ fn void Checker.check_scoped(&self, Context context, StmtId id) {
     self.current.names.size = mark;
 }
 
-fn void Checker.check_loop_body(&self, Context context, StmtId id) {
+fn void Checker.check_loop_body(&self, Context context, StmtId id, TokenIndex label = syntax::NO_TOKEN) {
     self.current.loop_depth++;
     self.current.break_depth++;
+    bool labelled = self.enter_label(context, label, true);
     self.check_scoped(context, id);
+    if (labelled) self.current.labels.pop()!!;
     self.current.break_depth--;
     self.current.loop_depth--;
+}
+
+<* Add the label of a loop or a `switch`, after its depths have grown. As in C3, a label cannot have the
+   name of a label around it. Return true when the label was added. *>
+fn bool Checker.enter_label(&self, Context context, TokenIndex label, bool is_loop) {
+    if (label == syntax::NO_TOKEN) return false;
+    SyntaxTree* tree = self.tree(context.file);
+    String name = tree.text(label);
+    foreach (entry : self.current.labels) {
+        if (entry.name == name) {
+            self.error(tree.span(label), "the label '%s' is already the label of a statement around it", name);
+            return false;
+        }
+    }
+    self.current.labels.push({
+        .name        = name,
+        .break_depth = self.current.break_depth,
+        .loop_depth  = self.current.loop_depth,
+        .is_loop     = is_loop,
+    });
+    return true;
+}
+
+<* `break LABEL` or `continue LABEL` (language, section 11). An exit past the innermost loop or `switch` is a
+   far exit: the lowering leaves one statement at a time, because SPIR-V lets a branch leave only the
+   innermost loop or `switch`. *>
+fn void Checker.check_labelled_exit(&self, SyntaxTree* tree, Stmt stmt, SourceSpan span) {
+    bool is_break = stmt.kind == BREAK;
+    String name = tree.text(stmt.label);
+    String word = is_break ? "break" : "continue";
+    for (sz i = self.current.labels.len(); i > 0; i--) {
+        LabelEntry entry = self.current.labels[i - 1];
+        if (entry.name != name) continue;
+        if (i - 1 < self.current.label_floor) {
+            self.error(span, "a '%s' cannot leave a 'defer'", word);
+            return;
+        }
+        if (!is_break && !entry.is_loop) {
+            self.error(span, "'continue' cannot go to the 'switch' '%s'; it goes only to a loop", name);
+            return;
+        }
+        bool far = is_break ? entry.break_depth != self.current.break_depth
+            : entry.loop_depth != self.current.loop_depth;
+        if (far) self.functions.get_ref(self.current.function).far_exits = true;
+        return;
+    }
+    self.error(span, "no loop or 'switch' around this '%s' has the label '%s'", word, name);
 }
 
 fn void Checker.check_branch_condition(&self, Context context, ExprId id) {

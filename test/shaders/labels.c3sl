@@ -1,0 +1,47 @@
+module shader_test::labels;
+import c3sl;
+
+uint[] grid    @Binding(0, 0) @Storage;
+uint[] results @Binding(0, 1) @Storage;
+
+fn uint first_match(uint row, uint wanted) {
+    uint found = 0;
+    for ROWS: (uint y = row; y < row + 4; y++) {
+        for (uint x = 0; x < 8; x++) {
+            uint cell = grid[y * 8 + x];
+            if (cell == 0) continue ROWS;
+            if (cell == wanted) {
+                found = y * 8 + x;
+                break ROWS;
+            }
+        }
+    }
+    return found;
+}
+
+fn uint classify(uint start) {
+    uint total = 0;
+    uint[16] window;
+    foreach (i, &slot : window) *slot = grid[start + (uint)i];
+    foreach SCAN: (i, value : window) {
+        defer total += 1;
+        switch KIND: (value % 4) {
+            case 0:
+                break KIND;
+            case 1:
+                continue SCAN;
+            case 2:
+                while (true) {
+                    if (total > (uint)i) break SCAN;
+                    total += 2;
+                }
+            default:
+                total += value;
+        }
+    }
+    return total;
+}
+
+fn void compute(uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {
+    results[id.x] = first_match(id.x, 7) + classify(id.x);
+}
