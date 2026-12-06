@@ -107,6 +107,8 @@ struct Writer {
     uint debug_none;
     uint debug_unit;
     uint debug_function;
+    uint debug_expression;
+    List{DebugType} debug_types;
     bool debug_scope_open;
     uint line_file;
     uint line_number;
@@ -189,6 +191,7 @@ fn void Writer.init_lists(&self) {
     foreach (f : self.program.functions) self.function_ids.push(0);
     self.debug.tinit();
     self.debug_sources.tinit();
+    self.debug_types.tinit();
     if (self.sources) {
         foreach (file : self.sources.files) self.debug_sources.push(0);
     }

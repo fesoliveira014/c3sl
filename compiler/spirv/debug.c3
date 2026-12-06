@@ -6,14 +6,34 @@ import c3slc::check @public, c3slc::ir @public;
 // of the Vulkan SDK 1.4.357.0.
 const uint DEBUG_INFO_NONE = 0;
 const uint DEBUG_COMPILATION_UNIT = 1;
+const uint DEBUG_TYPE_BASIC = 2;
+const uint DEBUG_TYPE_ARRAY = 5;
+const uint DEBUG_TYPE_VECTOR = 6;
 const uint DEBUG_TYPE_FUNCTION = 8;
+const uint DEBUG_TYPE_COMPOSITE = 10;
+const uint DEBUG_TYPE_MEMBER = 11;
 const uint DEBUG_FUNCTION = 20;
 const uint DEBUG_SCOPE = 23;
+const uint DEBUG_LOCAL_VARIABLE = 26;
+const uint DEBUG_DECLARE = 28;
+const uint DEBUG_EXPRESSION = 31;
 const uint DEBUG_SOURCE = 35;
 const uint DEBUG_FUNCTION_DEFINITION = 101;
 const uint DEBUG_SOURCE_CONTINUED = 102;
 const uint DEBUG_LINE = 103;
+const uint DEBUG_TYPE_MATRIX = 108;
 const uint DEBUG_FLAG_IS_PUBLIC = 3;
+const uint DEBUG_FLAG_IS_LOCAL = 4;
+const uint DEBUG_ENCODING_BOOLEAN = 2;
+const uint DEBUG_ENCODING_FLOAT = 3;
+const uint DEBUG_ENCODING_SIGNED = 4;
+const uint DEBUG_ENCODING_UNSIGNED = 6;
+const uint DEBUG_TAG_STRUCTURE = 1;
+
+struct DebugType {
+    TypeId type;
+    uint id;
+}
 const uint DEBUG_INFO_VERSION = 1;
 const uint DEBUG_DWARF_VERSION = 4;
 
@@ -23,6 +43,7 @@ fn void Writer.start_debug_info(&self, uint entry) {
     self.add_extension("SPV_KHR_non_semantic_info");
     self.debug_set = self.new_id();
     self.debug_none = self.debug_inst(DEBUG_INFO_NONE, {});
+    self.debug_expression = self.debug_inst(DEBUG_EXPRESSION, {});
     uint source = self.debug_source(self.program.functions[(sz)entry].name_span.source);
     self.debug_unit = self.debug_inst(DEBUG_COMPILATION_UNIT, {
         self.uint_constant(DEBUG_INFO_VERSION), self.uint_constant(DEBUG_DWARF_VERSION), source,
@@ -100,18 +121,103 @@ fn uint Writer.debug_function_of(&self, ir::Function* f, bool entry) {
     });
 }
 
-<* The debug type of `type`. *>
+<* The debug type of `type`, made one time: a number, a vector, a matrix, an array, or a struct of them. Other
+   types, such as resources and pointers, have DebugInfoNone. As in `glslang -gVS`, the sizes and the offsets
+   of struct members are 0. *>
 fn uint Writer.debug_type(&self, TypeId type) {
-    if (self.types.kind(self.flat(type)) == VOID) return self.type_id(check::VOID_TYPE);
-    return self.debug_none;
+    type = self.flat(type);
+    foreach (entry : self.debug_types) {
+        if (entry.type == type) return entry.id;
+    }
+    TypeInfo info = *self.types.get(type);
+    uint id;
+    switch (info.kind) {
+        case VOID:
+            return self.type_id(check::VOID_TYPE);
+        case BOOL:
+            id = self.debug_basic(info.name, 32, DEBUG_ENCODING_BOOLEAN);
+        case INTEGER:
+            uint encoding = info.is_signed ? DEBUG_ENCODING_SIGNED : DEBUG_ENCODING_UNSIGNED;
+            id = self.debug_basic(info.name, info.size * 8, encoding);
+        case FLOAT:
+            id = self.debug_basic(info.name, info.size * 8, DEBUG_ENCODING_FLOAT);
+        case VECTOR:
+            uint element = self.debug_type(info.element);
+            if (element == self.debug_none) return element;
+            id = self.debug_inst(DEBUG_TYPE_VECTOR, { element, self.uint_constant(info.length) });
+        case MATRIX:
+            uint column = self.debug_type(info.element);
+            if (column == self.debug_none) return column;
+            uint column_major = self.constant_id(check::BOOL_TYPE, check::bool_value(true));
+            id = self.debug_inst(DEBUG_TYPE_MATRIX, { column, self.uint_constant(info.length), column_major });
+        case ARRAY:
+            uint element = self.debug_type(info.element);
+            if (element == self.debug_none) return element;
+            id = self.debug_inst(DEBUG_TYPE_ARRAY, { element, self.uint_constant(info.length) });
+        case STRUCT:
+            id = self.debug_struct(type, info);
+        default:
+            return self.debug_none;
+    }
+    if (id != self.debug_none) self.debug_types.push({ type, id });
+    return id;
 }
 
-<* Open the debug scope of the function in the first block, after its variables, and give the scope its
-   OpFunction. *>
+fn uint Writer.debug_basic(&self, String name, uint bits, uint encoding) {
+    return self.debug_inst(DEBUG_TYPE_BASIC, {
+        self.debug_string(name), self.uint_constant(bits), self.uint_constant(encoding), self.uint_constant(0) });
+}
+
+<* A DebugTypeComposite at the first member of the struct, with a DebugTypeMember for each member. A struct
+   with a member that has no debug type has DebugInfoNone. *>
+fn uint Writer.debug_struct(&self, TypeId type, TypeInfo info) {
+    MemberInfo[] members = self.types.members_of(type);
+    if (members.len == 0 || members[0].span.length == 0) return self.debug_none;
+    List{uint} operands;
+    operands.tinit();
+    uint zero = self.uint_constant(0);
+    uint flags = self.uint_constant(DEBUG_FLAG_IS_PUBLIC);
+    List{uint} member_ids;
+    member_ids.tinit();
+    foreach (member : members) {
+        uint member_type = self.debug_type(member.type);
+        if (member_type == self.debug_none || member.span.length == 0) return self.debug_none;
+        SourcePosition position = c3slc::position_of(self.sources, member.span.source, member.span.offset);
+        member_ids.push(self.debug_inst(DEBUG_TYPE_MEMBER, {
+            self.debug_string(member.name), member_type, self.debug_source(member.span.source),
+            self.uint_constant(position.line), self.uint_constant(position.column), zero, zero, flags,
+        }));
+    }
+    SourceSpan first = members[0].span;
+    SourcePosition position = c3slc::position_of(self.sources, first.source, first.offset);
+    uint name = self.debug_string(info.name);
+    operands.push_all({
+        name, self.uint_constant(DEBUG_TAG_STRUCTURE), self.debug_source(first.source),
+        self.uint_constant(position.line), self.uint_constant(position.column), self.debug_unit, name, zero, flags,
+    });
+    foreach (member : member_ids) operands.push(member);
+    return self.debug_inst(DEBUG_TYPE_COMPOSITE, operands.array_view());
+}
+
+<* Open the debug scope of the function in the first block, after its variables, give the scope its
+   OpFunction, and declare each named local variable that has a debug type with a DebugDeclare of its
+   OpVariable. *>
 fn void Writer.define_debug_function(&self, uint function) {
     self.debug_code(DEBUG_SCOPE, { self.debug_function });
     self.debug_code(DEBUG_FUNCTION_DEFINITION, { self.debug_function, function });
     self.debug_scope_open = true;
+    foreach (index, &slot : self.function.slots) {
+        uint variable = self.slot_variables[index];
+        if (variable == 0 || slot.span.length == 0 || slot.name.len == 0) continue;
+        uint type = self.debug_type(slot.type);
+        if (type == self.debug_none) continue;
+        SourcePosition position = c3slc::position_of(self.sources, slot.span.source, slot.span.offset);
+        uint local = self.debug_inst(DEBUG_LOCAL_VARIABLE, {
+            self.debug_string(slot.name), type, self.debug_source(slot.span.source), self.uint_constant(position.line),
+            self.uint_constant(position.column), self.debug_function, self.uint_constant(DEBUG_FLAG_IS_LOCAL),
+        });
+        self.debug_code(DEBUG_DECLARE, { local, variable, self.debug_expression });
+    }
 }
 
 <* A DebugLine for `span` when the module has debug information, the block is open, and the line or the column

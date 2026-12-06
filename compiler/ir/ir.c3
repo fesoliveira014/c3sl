@@ -160,11 +160,13 @@ struct Block {
 }
 
 <* A local variable. `pointer_param` is a parameter index + 1 when the slot is the memory of a `by_pointer`
-   parameter, or 0. A slot whose type is a local pointer has no memory. *>
+   parameter, or 0. A slot whose type is a local pointer has no memory. `span` is the name in the declaration
+   of the variable, or has the length 0 for a temporary. *>
 struct Slot {
     String name;
     TypeId type;
     uint pointer_param;
+    SourceSpan span;
 }
 
 <* A module variable. `constant` is the first value of a `tlocal` variable, an index + 1 into
@@ -321,8 +323,8 @@ fn BlockId Function.add_block(&self) {
     return (BlockId)(self.blocks.len() - 1);
 }
 
-fn SlotId Function.add_slot(&self, String name, TypeId type) {
-    self.slots.push({ .name = name, .type = type });
+fn SlotId Function.add_slot(&self, String name, TypeId type, SourceSpan span = {}) {
+    self.slots.push({ .name = name, .type = type, .span = span });
     return (SlotId)(self.slots.len() - 1);
 }
 

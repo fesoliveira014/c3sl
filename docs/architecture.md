@@ -631,9 +631,19 @@ source of each instruction and step through it. The file has the form that
 - a `DebugScope` of the function at the start of each block, and a
   `DebugLine` with the line and the column of the first token of each
   statement, before the first instruction of the statement. The return at
-  the end of a function has the line of its closing brace.
+  the end of a function has the line of its closing brace;
+- a `DebugLocalVariable` and a `DebugDeclare` of its `OpVariable` for each
+  named local variable and parameter, at its name. The declarations are in
+  the first block, after the `DebugFunctionDefinition`. A variable has a
+  debug type when its type is a number, a vector, a matrix, an array, or a
+  struct of them: `DebugTypeBasic`, `DebugTypeVector`, `DebugTypeMatrix`,
+  `DebugTypeArray`, or `DebugTypeComposite` with a `DebugTypeMember` for
+  each member. As in `glslang -gVS`, the sizes and the member offsets are 0.
+  A variable of another type, such as a resource or a pointer, has no
+  declaration.
 
-The instruction numbers come from
+The file has no `DebugLexicalBlock`, so each variable has the scope of its
+function, and no `DebugGlobalVariable`. The instruction numbers come from
 `extinst.nonsemantic.shader.debuginfo.100.grammar.json` of the Vulkan SDK.
 Each number operand is the id of a 32-bit constant, so the debug
 information needs no capability. Without `-g` the file has none of these

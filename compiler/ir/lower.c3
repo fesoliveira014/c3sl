@@ -214,7 +214,7 @@ fn void Lowerer.lower_function(&self, uint function, uint target, uint forms_sta
     self.pending.clear();
     for (uint i = 0; i < self.info.locals_count; i++) {
         LocalInfo local = self.checker.locals[(sz)(self.info.locals_start + i)];
-        ir.add_slot(local.name, local.is_compile_time ? check::VOID_TYPE : local.type);
+        ir.add_slot(local.name, local.is_compile_time ? check::VOID_TYPE : local.type, local.span);
         self.pointers.push({});
         if (local.global == 0 || local.is_param) continue;
         GlobalKind kind = self.program.globals[(sz)local.global - 1].kind;

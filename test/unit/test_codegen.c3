@@ -260,13 +260,14 @@ fn void test_source_lines() @test {
         assert(count_instructions(words, spirv::OP_STRING) == 0 && count_instructions(words, spirv::OP_LINE) == 0);
         words = spirv_with_lines(BODY);
         assert(count_instructions(words, spirv::OP_LINE) == 0 && count_instructions(words, spirv::OP_SOURCE) == 0);
-        assert(debug_instructions(words, spirv::DEBUG_SOURCE).len == 1, "one source file needs one DebugSource");
+        // The shader file, and doubler.c3i, which declares the struct of the local variable 'root'.
+        assert(debug_instructions(words, spirv::DEBUG_SOURCE).len == 2, "each source file needs one DebugSource");
         assert(debug_instructions(words, spirv::DEBUG_SOURCE_CONTINUED).len == 0);
         assert(debug_instructions(words, spirv::DEBUG_COMPILATION_UNIT).len == 1);
         uint[][] functions = debug_instructions(words, spirv::DEBUG_FUNCTION);
         assert(functions.len == 1);
-        uint line = constant_value(words, functions[0][3]);
-        assert(line == function_line, "the DebugFunction is at line %d, not at its name", line);
+        uint name_line = constant_value(words, functions[0][3]);
+        assert(name_line == function_line, "the DebugFunction is at line %d, not at its name", name_line);
         assert(debug_instructions(words, spirv::DEBUG_FUNCTION_DEFINITION).len == 1);
         assert(debug_instructions(words, spirv::DEBUG_SCOPE).len >= 1);
         bool[3] found;
@@ -449,4 +450,30 @@ fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compu
         "bitstruct Flags : uint { uint count : 4..7; }\n"
         "fn void compute(DoublerPush push @Push) @Compute @LocalSize(1, 1, 1) { Flags f; uint x = f.size; }",
         "'Flags' has no field 'size'", "size;");
+}
+
+fn void test_debug_information_declares_the_local_variables() @test {
+    @pool() {
+        uint[] words = spirv_with_lines(`
+struct Pair { float a; int[2] b; }
+fn float twice(float x) {
+    float y = x * 2.0f;
+    return y;
+}
+fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(1, 1, 1) {
+    Pair pair = { 1.0f, { 2, 3 } };
+    c3sl::Mat2f m = { .m00 = 1.0f, .m11 = 1.0f };
+    DoublerRoot root = push.root.load();
+    root.count = (uint)twice(pair.a + m.m00);
+}`);
+        assert(debug_instructions(words, spirv::DEBUG_FUNCTION).len == 2);
+        assert(debug_instructions(words, spirv::DEBUG_FUNCTION_DEFINITION).len == 2);
+        uint[][] locals = debug_instructions(words, spirv::DEBUG_LOCAL_VARIABLE);
+        // x and y in twice; id, pair, m, and root in compute. push is a pointer to the push block.
+        assert(locals.len == debug_instructions(words, spirv::DEBUG_DECLARE).len);
+        assert(locals.len >= 5, "%d local variables have debug information", locals.len);
+        assert(debug_instructions(words, spirv::DEBUG_TYPE_COMPOSITE).len >= 1);
+        assert(debug_instructions(words, spirv::DEBUG_TYPE_MATRIX).len == 1);
+        assert(debug_instructions(words, spirv::DEBUG_TYPE_ARRAY).len == 1);
+    };
 }
