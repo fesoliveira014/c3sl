@@ -29,3 +29,11 @@ reject: import std::math; @@ Matrix2f m; Matrix2f n = m.inverse()!!; # 'inverse'
 reject: import std::math; @@ Matrix4f m; Matrix4f n = m.scale({ 1, 2, 1 }); # host-only method
 reject: struct Rec @Std430 { Mat3f m; } @@ Rec r; # the columns of a Mat3f are 12 bytes apart
 struct Rec @Std430 { Mat4f m; Mat2f k; } @@ Rec r;
+
+# Constant matrices
+import std::math; const Matrix2f M = { 1, 2, 3, 4 }; @@ Matrix2f n = M * M; f = n.m01 + M.m10;
+import std::math; const Matrix4f IDENTITY = { .m00 = 1, .m11 = 1, .m22 = 1, .m33 = 1 }; @@ float[<4>] v = IDENTITY * (float[<4>]){ 1, 2, 3, 4 }; f = v.w;
+import std::math; const Matrix3f SCALE = { .m = { 2, 0, 0, 0, 2, 0, 0, 0, 2 } }; @@ Matrix3f n = SCALE.transpose(); f = n.m11;
+import std::math; const Matrix4 DOUBLE = { .m00 = 1.5 }; @@ d = DOUBLE.m00 + DOUBLE.m33;
+import std::math; const Matrix2f HALF = { 0.5f, 0, 0, 0.5f }; const Matrix2f[2] PAIR = { HALF, HALF }; @@ f = (PAIR[1] * HALF).m00;
+import std::math; struct Camera { Matrix2f view; float zoom; } const Camera CAM = { .view = { 1, 0, 0, 1 }, .zoom = 2 }; @@ f = CAM.view.m11 * CAM.zoom;

@@ -114,12 +114,8 @@ fn ConstValue? Checker.check_constant(&self, Context context, ExprId id, TypeId 
     if (type == POISON_TYPE) return BAD_LITERAL~;
     ConstValue* value = self.constant_of(context.file, id);
     if (!value && self.tree(context.file).expr(id).kind == INIT_LIST) {
-        if (self.types.kind(self.types.flat(type)) == MATRIX) {
-            self.error(self.expr_span(context.file, id), "a constant matrix is not supported yet");
-            return BAD_LITERAL~;
-        }
         ConstValue list;
-        if (!self.list_constant(context.file, id, &list)) {
+        if (!self.init_constant(context.file, id, &list)) {
             self.error(
                 self.expr_span(context.file, id), "each element of this list must be known at compile time");
             return BAD_LITERAL~;
@@ -132,6 +128,14 @@ fn ConstValue? Checker.check_constant(&self, Context context, ExprId id, TypeId 
         return BAD_LITERAL~;
     }
     return *value;
+}
+
+<* The value of an initializer list that check_expr checked, when each element is known at compile time. *>
+fn bool Checker.init_constant(&self, uint file, ExprId id, ConstValue* result) {
+    if (self.types.kind(self.types.flat(self.facts(file, id).type)) == MATRIX) {
+        return self.matrix_constant(file, id, result);
+    }
+    return self.list_constant(file, id, result);
 }
 
 <* The value of an initializer list that check_expr checked, when each element is known at compile time: a
@@ -174,7 +178,7 @@ fn bool Checker.list_constant(&self, uint file, ExprId id, ConstValue* result) {
         ConstValue* found = self.constant_of(file, value_id);
         if (found) {
             value = self.convert_value(*found, self.facts(file, value_id).type, slot_type);
-        } else if (tree.expr(value_id).kind != INIT_LIST || !self.list_constant(file, value_id, &value)) {
+        } else if (tree.expr(value_id).kind != INIT_LIST || !self.init_constant(file, value_id, &value)) {
             return false;
         }
         values.set(slot, value);
@@ -2626,7 +2630,7 @@ fn bool Checker.fold_designator_value(&self, uint file, uint slot, TypeId type, 
     ConstValue* found = self.constant_of(file, value);
     if (found) {
         result = self.convert_value(*found, self.facts(file, value).type, type);
-    } else if (tree.expr(value).kind != INIT_LIST || !self.list_constant(file, value, &result)) {
+    } else if (tree.expr(value).kind != INIT_LIST || !self.init_constant(file, value, &result)) {
         return false;
     }
     self.constants.set(slot, result);
@@ -2730,4 +2734,52 @@ fn ConstValue number_limit(TypeInfo info, String name) {
         case "inf": return float_value(double::inf);
         default: return float_value(double::nan);
     }
+}
+
+<* The value of a matrix initializer list that check_matrix_init checked, when each element is known at
+   compile time: a LIST of the columns, each a LIST of its elements, as `OpConstantComposite` of an
+   `OpTypeMatrix` takes them. An element that the list does not set is zero. *>
+fn bool Checker.matrix_constant(&self, uint file, ExprId id, ConstValue* result) {
+    SyntaxTree* tree = self.tree(file);
+    TypeInfo info = *self.types.get(self.types.flat(self.facts(file, id).type));
+    TypeId scalar = self.types.get(info.element).element;
+    uint count = info.length;
+    ConstValue[16] values;
+    uint position;
+    foreach (element : tree.ids(tree.expr(id).list)) {
+        Expr item = *tree.expr((ExprId)element);
+        if (item.kind != DESIGNATOR) {
+            if (!self.scalar_constant(file, (ExprId)element, scalar, &values[position++])) return false;
+            continue;
+        }
+        if (tree.text(item.token) == "m") {
+            foreach (index, inner : tree.ids(tree.expr(item.a).list)) {
+                if (!self.scalar_constant(file, (ExprId)inner, scalar, &values[index])) return false;
+            }
+            continue;
+        }
+        uint packed = self.facts(file, (ExprId)element).index;
+        if (!self.scalar_constant(file, item.a, scalar, &values[(packed >> 8) * count + (packed & 0xFF)])) {
+            return false;
+        }
+    }
+    uint columns_start = (uint)self.constants.len();
+    for (uint column = 0; column < count; column++) self.constants.push({});
+    for (uint column = 0; column < count; column++) {
+        ConstValue list = { .kind = LIST, .list_start = (uint)self.constants.len(), .list_count = count };
+        for (uint row = 0; row < count; row++) {
+            ConstValue value = values[column * count + row];
+            self.constants.push(value.kind == NONE ? self.zero_constant(scalar) : value);
+        }
+        self.constants.set((sz)(columns_start + column), list);
+    }
+    *result = { .kind = LIST, .list_start = columns_start, .list_count = count };
+    return true;
+}
+
+fn bool Checker.scalar_constant(&self, uint file, ExprId id, TypeId type, ConstValue* result) {
+    ConstValue* found = self.constant_of(file, id);
+    if (!found) return false;
+    *result = self.convert_value(*found, self.facts(file, id).type, type);
+    return true;
 }

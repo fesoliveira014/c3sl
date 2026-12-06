@@ -1809,7 +1809,11 @@ The compile-time forms also follow C3:
   gives every element or every member, or none (`{}`). A member, one
   component, or an element at a constant index of a constant is a constant
   too, so `$if SETTINGS.passes > 1:` works. In SPIR-V, the list is an
-  `OpConstantComposite`. A constant matrix comes later.
+  `OpConstantComposite`. A constant can also be a matrix, as in
+  `const Matrix4f IDENTITY = { .m00 = 1, .m11 = 1, .m22 = 1, .m33 = 1 };`,
+  alone or inside a constant struct or array. Its list follows the rules of
+  section 4.2, and its SPIR-V is an `OpConstantComposite` of the column
+  constants. `test/data/conformance/matrix_bodies.txt` holds the cases.
 - `.len` of a fixed array or a vector is a `uint` constant.
 - A type property is a constant, written `Type::property` as in C3 0.8.6:
   `::size` and `::alignment` in the C3 layout, `::len` of an array, a

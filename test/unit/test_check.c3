@@ -646,3 +646,22 @@ const float LOWEST = float::min;`;
     assert(constant_named(&compilation, "BIG").real == 3.4028234663852886e38);
     assert(constant_named(&compilation, "LOWEST").real == -3.4028234663852886e38);
 }
+
+fn void test_matrix_constants_fold_by_column() @test {
+    String text = CHECK_PREFIX +++ `
+import std::math;
+const Matrix2f M = { .m = { 1, 2, 3, 4 } };
+const Matrix2f D = { .m11 = 7 };`;
+    Compilation compilation = check_text(text);
+    defer c3slc::destroy_compilation(&compilation);
+    assert_no_check_errors(&compilation);
+    ConstValue[] constants = compilation.checker.constants.array_view();
+    ConstValue m = constant_named(&compilation, "M");
+    assert(m.kind == LIST && m.list_count == 2);
+    ConstValue second = constants[m.list_start + 1];
+    assert(constants[second.list_start].real == 3.0 && constants[second.list_start + 1].real == 4.0);
+    ConstValue d = constant_named(&compilation, "D");
+    ConstValue first = constants[d.list_start];
+    ConstValue last = constants[d.list_start + 1];
+    assert(constants[first.list_start].real == 0.0 && constants[last.list_start + 1].real == 7.0);
+}
