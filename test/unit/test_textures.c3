@@ -105,3 +105,44 @@ fn void test_implicit_level_methods_are_for_the_fragment_stage() @test {
         compute_text(SAMPLED, "float[<4>] a = albedo.sample_offset(linear, { 0.5f, 0.5f }, { 1, 0 });"),
         "sample_offset", "compute");
 }
+
+const String FORMATS = `
+Image2d{float} color  @Binding(0, 0) @Format("rgba8");
+Image2d{uint}  counts @Binding(0, 1) @Format("r32ui");
+`;
+
+fn void test_an_image_with_a_format_needs_no_format_capability() @test {
+    uint[] words = spirv_text(FORMATS +++ `
+fn void compute(uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(1, 1, 1) {
+    int[<2>] coord = { (int)id.x, (int)id.y };
+    color.store(coord, color.load(coord));
+    counts.atomic_add(coord, counts.load(coord).x);
+}`);
+    assert(!has_capability(words, spirv::CAPABILITY_STORAGE_IMAGE_READ_WITHOUT_FORMAT));
+    assert(!has_capability(words, spirv::CAPABILITY_STORAGE_IMAGE_WRITE_WITHOUT_FORMAT));
+    assert(!has_capability(words, spirv::CAPABILITY_STORAGE_IMAGE_EXTENDED_FORMATS));
+    assert(count_decorations(words, spirv::DECORATION_ALIASED) == 0);
+    uint[][] types = image_types(words);
+    assert(types.len == 2, "%d", types.len);
+    assert(types[0][6] == 4 && types[1][6] == 33);
+}
+
+fn void test_image_format_errors() @test {
+    expect_check_error(
+        compute_text("Texture2d{float} t @Binding(0, 0) @Format(\"rgba8\");", ""), "'@Format' is for a storage image",
+        "@Format");
+    expect_check_error(
+        compute_text("Image2d{float} i @Binding(0, 0) @Format(\"rgba9\");", ""),
+        "'rgba9' is not a storage image format", "@Format");
+    expect_check_error(
+        compute_text("Image2d{float} i @Binding(0, 0) @Format(\"r32ui\");", ""), "has texels of 'uint', not of 'float'",
+        "@Format");
+    expect_check_error(
+        compute_text("Image2d{float} i @Binding(0, 0) @Format(\"rgba8\");", "i.atomic_add({ 0, 0 }, 1.0f);"),
+        "needs an image of the format 'r32f', 'r32i', or 'r32ui'", "atomic_add({ 0, 0 }");
+    expect_check_error(
+        compute_text("uint n @Binding(0, 0) @Storage @Format(\"r32ui\");", "n = 1;"), "a buffer holds the C3 layout",
+        "n @");
+    expect_check_error(
+        compute_text("tlocal uint n @Format(\"r32ui\");", "n = 1;"), "'@Format' is for a storage image with", "n @");
+}

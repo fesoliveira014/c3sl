@@ -678,6 +678,7 @@ fn TypeId Checker.instance(&self, uint symbol, TypeId[] args) {
     DeclRef ref = self.symbols[symbol].decl;
     foreach (index, &info : self.types.types) {
         if (info.args_count != args.len || info.decl.file != ref.file || info.decl.decl != ref.decl) continue;
+        if (info.format != NO_FORMAT) continue;
         if (self.types.args.array_view()[info.args_start:info.args_count] == args) return (TypeId)index;
     }
     return self.make_type(symbol, POISON_TYPE, args);
@@ -965,7 +966,7 @@ fn ConstValue? Checker.attribute_value(&self, Context context, ExprId id, Attrib
                 foreach (index, param : definition_tree.ids(use.params)) {
                     if (definition_tree.text(definition_tree.param((ParamId)param).name) != name) continue;
                     ExprId arg = (ExprId)self.tree(use.context.file).ids(use.args)[index];
-                    return self.check_constant(use.context, arg);
+                    return self.attribute_value(use.context, arg, null);
                 }
             }
             if (use) {

@@ -88,8 +88,9 @@ fn bool Checker.holds_resource(&self, TypeId type) {
 }
 
 <* Read a module variable with `@Binding(set, binding)`: a resource, or an array of resources (language,
-   section 9). The result is an index + 1 into `globals`, or 0 after an error. *>
-fn uint Checker.read_resource_global(&self, uint symbol, Decl decl, Tag* binding, SourceSpan span) {
+   section 9). `format` is the tag of `@Format`, or null. The result is an index + 1 into `globals`, or 0
+   after an error. *>
+fn uint Checker.read_resource_global(&self, uint symbol, Decl decl, Tag* binding, Tag* format, SourceSpan span) {
     Context context = self.decl_context(self.symbols[symbol].decl);
     String name = self.symbols[symbol].name;
     if (decl.flags.is_tlocal) {
@@ -117,6 +118,12 @@ fn uint Checker.read_resource_global(&self, uint symbol, Decl decl, Tag* binding
             return 0;
         }
     }
+    if (format) {
+        TypeId formatted = self.formatted_image(resource, format);
+        if (formatted == POISON_TYPE) return 0;
+        TypeInfo outer = *self.types.get(type);
+        type = outer.kind == ARRAY ? self.types.array(formatted, outer.length) : formatted;
+    }
     if (decl.value != syntax::NO_EXPR) {
         self.error(self.expr_span(context.file, decl.value), "a resource cannot have an initializer");
         return 0;
@@ -132,6 +139,36 @@ fn uint Checker.read_resource_global(&self, uint symbol, Decl decl, Tag* binding
         .binding = numbers[1],
     });
     return (uint)self.globals.len();
+}
+
+<* The storage image type `image` with the format of the `@Format` tag `format`. The format must have the
+   numeric type of the texel type (VUID-StandaloneSpirv-Image-04965). POISON_TYPE after an error. *>
+fn TypeId Checker.formatted_image(&self, TypeId image, Tag* format) {
+    TypeInfo info = *self.types.get(image);
+    if (!info.resource.is_image()) {
+        self.error(
+            format.span, "'@Format' is for a storage image, not '%s': a sampler reads a texture of any format",
+            info.name);
+        return POISON_TYPE;
+    }
+    if (format.value.kind != STRING) {
+        self.error(format.span, "'@Format' takes the name of a format, as in '@Format(\"rgba8\")'");
+        return POISON_TYPE;
+    }
+    foreach (entry : IMAGE_FORMATS) {
+        if (entry.name != format.value.text) continue;
+        if (entry.texel != self.types.flat(info.element)) {
+            self.error(
+                format.span, "the format '%s' has texels of '%s', not of '%s'", entry.name,
+                self.types.name(entry.texel), self.types.name(info.element));
+            return POISON_TYPE;
+        }
+        return self.types.formatted(image, entry.value);
+    }
+    self.error(
+        format.span, "'%s' is not a storage image format; the names are those of GLSL, as 'rgba8' or 'r32ui'",
+        format.value.text);
+    return POISON_TYPE;
 }
 
 <* Read the set and the binding of `@Binding(set, binding)` into `numbers`. False after an error. *>
@@ -162,6 +199,10 @@ fn uint Checker.read_buffer_global(&self, uint symbol, Decl decl, AttributeSet a
     String attribute = storage ? "@Storage" : "@Uniform";
     if (!binding) {
         self.error(span, "the buffer '%s' needs '@Binding(set, binding)' beside '%s'", name, attribute);
+        return 0;
+    }
+    if (self.find_tag(attributes, "c3sl.format")) {
+        self.error(span, "'@Format' is for a storage image; a buffer holds the C3 layout of its type");
         return 0;
     }
     if (decl.flags.is_tlocal || decl.flags.is_extern) {
@@ -250,6 +291,12 @@ fn TypeId Checker.check_resource_method(
         if (texel != INT_TYPE && texel != UINT_TYPE && texel != FLOAT_TYPE) {
             self.error(span, "an atomic method needs an image of 'int', 'uint', or 'float', not '%s'",
                 self.types.name(receiver));
+            return POISON_TYPE;
+        }
+        uint format = self.types.get(receiver).format;
+        if (format != NO_FORMAT && format != 3 && format != 24 && format != 33) {
+            self.error(span, "an atomic method needs an image of the format 'r32f', 'r32i', or 'r32ui', or one "
+                "without '@Format' (VUID-StandaloneSpirv-OpImageTexelPointer-04658)");
             return POISON_TYPE;
         }
         bool bits = atomic == AND || atomic == OR || atomic == XOR;

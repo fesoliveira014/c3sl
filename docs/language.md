@@ -739,6 +739,7 @@ C3 requires that the name of a user attribute starts with an uppercase letter.
 | `@Binding(set, binding)` | A global variable | A resource at that descriptor set and binding |
 | `@Uniform`, `@Storage` | A global variable with `@Binding` | A uniform or a storage buffer binding (section 9.1) |
 | `@Dynamic` | A buffer binding | The binding takes a dynamic offset (section 9.1) |
+| `@Format("name")` | A storage image with `@Binding` | The image format, as `"rgba8"` (section 9) |
 | `@BufferArray` | A buffer binding of an array type | The outer array is an array of buffers, with one descriptor for each element (section 9.1) |
 | `@Workgroup` | A global variable | One copy of the variable for each workgroup. Its invocations share it (section 16.2). |
 | `@Std430` | A struct | Always check this struct with the `std430` rules |
@@ -1297,10 +1298,27 @@ of `glslc` for the same GLSL code, and `spirv-val` accepts them for Vulkan
 1.3 (`test/shaders/textures.c3sl` has the test cases):
 
 - A texture is an `OpTypeImage` with `Sampled` 1, a storage image one with
-  `Sampled` 2, and both have the format `Unknown`. A load or a store adds
+  `Sampled` 2. A texture has the format `Unknown`, and so has a storage
+  image without `@Format`. A load or a store on such an image adds
   `StorageImageReadWithoutFormat` or `StorageImageWriteWithoutFormat`. A
   GLSL shader needs the same features for an image without a format
   (`GL_EXT_shader_image_load_formatted`).
+- **`@Format("name")`** on a storage image, or an array of them, gives the
+  image a format, with the name of a GLSL layout qualifier, as in
+  `@Format("rgba8")` or `@Format("r32ui")`. The 64-bit formats are not
+  available. The format must have the numeric type of the texel type: a
+  `float` image takes a float, unorm, or snorm format, an `int` image an
+  `i` format, and a `uint` image a `ui` format
+  (VUID-StandaloneSpirv-Image-04965). A load or a store then needs no
+  "without format" capability. So the image view needs no
+  `STORAGE_READ_WITHOUT_FORMAT` or `STORAGE_WRITE_WITHOUT_FORMAT` format
+  feature (VUID-vkCmdDispatch-OpTypeImage-07027 and -07028), which many
+  devices do not have for some formats. A format beyond the four-component
+  formats and `r32f`, `r32i`, and `r32ui` adds the
+  `StorageImageExtendedFormats` capability, which each Vulkan device has
+  (`vk.xml`). `@Format` on a texture, on a buffer, or with a name that is
+  not a format, is an error. `test/shaders/image_formats.c3sl` uses several
+  formats, and `spirv-val` accepts its SPIR-V.
 - An array with no fixed length is an `OpTypeRuntimeArray`, with the
   `RuntimeDescriptorArray` capability.
 - A texture or an image with layers is an `OpTypeImage` with `Arrayed` 1.
@@ -2424,6 +2442,9 @@ fn Texel Image2d.atomic_compare_exchange(self, int[<2>] coord, Texel compare, Te
   statically used within the same shader. However, accesses are not
   automatically synchronized, and Aliased decorations should be used"
   (chapter "Shader Interfaces").
+- An image with `@Format("r32f")`, `@Format("r32i")`, or `@Format("r32ui")`
+  needs no second variable: the atomic instruction uses the image itself.
+  An atomic method on an image with another format is an error.
 - The image format must support atomic operations
   (`VK_FORMAT_FEATURE_STORAGE_IMAGE_ATOMIC_BIT`). That is a rule for the
   host code, not for `c3slc`.

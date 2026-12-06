@@ -1,0 +1,19 @@
+module shader_test::image_formats;
+import c3sl;
+
+Image2d{float}         color   @Binding(0, 0) @Format("rgba8");
+Image2d{float}         normals @Binding(0, 1) @Format("rgb10_a2");
+Image2dArray{uint}     counts  @Binding(0, 2) @Format("r32ui");
+Image3d{int}           field   @Binding(0, 3) @Format("rg16i");
+Image2d{float}[4]      layers  @Binding(0, 4) @Format("rgba16f");
+Image2d{float}         raw     @Binding(0, 5);
+
+fn void compute(uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(8, 8, 1) {
+    int[<2>] coord = { (int)id.x, (int)id.y };
+    float[<4>] value = color.load(coord) + normals.load(coord) + layers[id.z % 4].load(coord);
+    color.store(coord, value * 0.5f);
+    counts.atomic_add({ coord.x, coord.y, 0 }, 1u);
+    uint[<4>] total = counts.load({ coord.x, coord.y, 1 });
+    int[<4>] flow = field.load({ coord.x, coord.y, 0 });
+    raw.store(coord, value + (float)total.x + (float)flow.y);
+}

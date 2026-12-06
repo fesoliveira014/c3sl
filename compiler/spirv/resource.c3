@@ -8,8 +8,8 @@ struct SampledImageType {
 }
 
 <* The SPIR-V type of a resource type: `OpTypeSampler`, `OpTypeAccelerationStructureKHR`, or an `OpTypeImage`
-   with an `Unknown` format. A texture is sampled (1) and an image is a storage image (2). A layered type is
-   `Arrayed`; a cube texture with layers needs `SampledCubeArray`. `depth` gives the form that depth comparison
+   with the format of `@Format`, or `Unknown`. A texture is sampled (1) and an image is a storage image (2). A
+   layered type is `Arrayed`; a cube texture with layers needs `SampledCubeArray`. `depth` gives the form that depth comparison
    needs, as glslang writes it. *>
 fn uint Writer.resource_type(&self, TypeId type, bool depth) {
     TypeInfo info = *self.types.get(type);
@@ -26,9 +26,10 @@ fn uint Writer.resource_type(&self, TypeId type, bool depth) {
     uint sampled = info.resource.is_image() ? 2 : 1;
     uint arrayed = info.resource.is_layered() ? 1 : 0;
     if (info.resource == TEXTURE_CUBE_ARRAY) self.add_capability(CAPABILITY_SAMPLED_CUBE_ARRAY);
+    if (check::is_extended_format(info.format)) self.add_capability(CAPABILITY_STORAGE_IMAGE_EXTENDED_FORMATS);
     uint texel = self.type_id(info.element);
     emit(&self.globals, OP_TYPE_IMAGE, {
-        id, texel, image_dim(info.resource), depth ? 1 : 0, arrayed, multisampled, sampled, IMAGE_FORMAT_UNKNOWN });
+        id, texel, image_dim(info.resource), depth ? 1 : 0, arrayed, multisampled, sampled, info.format });
     return id;
 }
 
@@ -92,6 +93,7 @@ fn uint image_dim(ResourceKind kind) {
 <* The image type of the atomic methods of the image type `image`: the type with the format `R32ui`, `R32i`,
    or `R32f` of its texel, which `OpImageTexelPointer` needs (language, section 17.2). *>
 fn uint Writer.atomic_image_type(&self, TypeId image) {
+    if (self.types.get(image).format != check::NO_FORMAT) return self.type_id(image);
     foreach (entry : self.atomic_image_types) {
         if (entry.image == (uint)image) return entry.id;
     }
@@ -112,6 +114,9 @@ fn uint Writer.atomic_image_type(&self, TypeId image) {
 fn uint Writer.atomic_image_variable(&self, uint index) {
     if (self.atomic_image_variables[(sz)index] != 0) return self.atomic_image_variables[(sz)index];
     ir::Global global = self.program.globals[(sz)index];
+    if (self.types.get(self.types.resource_of(global.type)).format != check::NO_FORMAT) {
+        return self.global_variable(index);
+    }
     TypeInfo info = *self.types.get(global.type);
     uint type;
     if (info.kind == ARRAY) {
@@ -261,10 +266,12 @@ fn uint Writer.resource_method(&self, Inst* inst, uint[] args) {
             if (args.len == 1) return self.op(OP_IMAGE_QUERY_SIZE, result, { resource });
             return self.op(OP_IMAGE_QUERY_SIZE_LOD, result, { resource, self.value((ValueId)args[1]) });
         case LOAD:
-            self.add_capability(CAPABILITY_STORAGE_IMAGE_READ_WITHOUT_FORMAT);
+            bool unknown = self.types.get(self.function.type_of((ValueId)args[0])).format == check::NO_FORMAT;
+            if (unknown) self.add_capability(CAPABILITY_STORAGE_IMAGE_READ_WITHOUT_FORMAT);
             return self.op(OP_IMAGE_READ, result, { resource, self.value((ValueId)args[1]) });
         case STORE:
-            self.add_capability(CAPABILITY_STORAGE_IMAGE_WRITE_WITHOUT_FORMAT);
+            bool unknown = self.types.get(self.function.type_of((ValueId)args[0])).format == check::NO_FORMAT;
+            if (unknown) self.add_capability(CAPABILITY_STORAGE_IMAGE_WRITE_WITHOUT_FORMAT);
             emit(&self.code, OP_IMAGE_WRITE, { resource, self.value((ValueId)args[1]), self.value((ValueId)args[2]) });
             return 0;
         case GATHER:

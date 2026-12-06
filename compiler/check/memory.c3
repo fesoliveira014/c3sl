@@ -91,7 +91,12 @@ fn uint Checker.read_global(&self, uint symbol, Decl decl, SourceSpan span) {
             span, "'@BufferArray' needs '@Uniform' or '@Storage'; an array of resources needs no attribute");
         return 0;
     }
-    if (binding) return self.read_resource_global(symbol, decl, binding, span);
+    Tag* format = self.find_tag(attributes, "c3sl.format");
+    if (binding) return self.read_resource_global(symbol, decl, binding, format, span);
+    if (format) {
+        self.error(span, "'@Format' is for a storage image with '@Binding(set, binding)'");
+        return 0;
+    }
     Tag* storage = self.find_tag(attributes, "c3sl.storage");
     bool workgroup = storage && storage.value.kind == STRING && storage.value.text == "workgroup";
     if (decl.flags.is_extern) {

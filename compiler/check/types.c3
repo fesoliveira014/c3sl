@@ -41,6 +41,39 @@ enum ResourceKind {
     IMAGE_2D_ARRAY,
 }
 
+<* A storage image format: its name in `@Format`, as in a GLSL layout qualifier, its SPIR-V `Image Format`
+   value, and the scalar type of its texels. *>
+struct ImageFormat {
+    String name;
+    uint value;
+    TypeId texel;
+}
+
+const uint NO_FORMAT = 0;
+
+// The SPIR-V `Image Format` values of the grammar of the Vulkan SDK 1.4.357, without the 64-bit formats.
+const ImageFormat[] IMAGE_FORMATS = {
+    { "rgba32f", 1, FLOAT_TYPE }, { "rgba16f", 2, FLOAT_TYPE }, { "r32f", 3, FLOAT_TYPE },
+    { "rgba8", 4, FLOAT_TYPE }, { "rgba8_snorm", 5, FLOAT_TYPE }, { "rg32f", 6, FLOAT_TYPE },
+    { "rg16f", 7, FLOAT_TYPE }, { "r11f_g11f_b10f", 8, FLOAT_TYPE }, { "r16f", 9, FLOAT_TYPE },
+    { "rgba16", 10, FLOAT_TYPE }, { "rgb10_a2", 11, FLOAT_TYPE }, { "rg16", 12, FLOAT_TYPE },
+    { "rg8", 13, FLOAT_TYPE }, { "r16", 14, FLOAT_TYPE }, { "r8", 15, FLOAT_TYPE },
+    { "rgba16_snorm", 16, FLOAT_TYPE }, { "rg16_snorm", 17, FLOAT_TYPE }, { "rg8_snorm", 18, FLOAT_TYPE },
+    { "r16_snorm", 19, FLOAT_TYPE }, { "r8_snorm", 20, FLOAT_TYPE }, { "rgba32i", 21, INT_TYPE },
+    { "rgba16i", 22, INT_TYPE }, { "rgba8i", 23, INT_TYPE }, { "r32i", 24, INT_TYPE },
+    { "rg32i", 25, INT_TYPE }, { "rg16i", 26, INT_TYPE }, { "rg8i", 27, INT_TYPE }, { "r16i", 28, INT_TYPE },
+    { "r8i", 29, INT_TYPE }, { "rgba32ui", 30, UINT_TYPE }, { "rgba16ui", 31, UINT_TYPE },
+    { "rgba8ui", 32, UINT_TYPE }, { "r32ui", 33, UINT_TYPE }, { "rgb10_a2ui", 34, UINT_TYPE },
+    { "rg32ui", 35, UINT_TYPE }, { "rg16ui", 36, UINT_TYPE }, { "rg8ui", 37, UINT_TYPE },
+    { "r16ui", 38, UINT_TYPE }, { "r8ui", 39, UINT_TYPE },
+};
+
+<* True when the SPIR-V image format `value` needs the `StorageImageExtendedFormats` capability: each format
+   but the four-component and the 32-bit one-component formats of the base set. *>
+fn bool is_extended_format(uint value) {
+    return value >= 6 && !(value >= 21 && value <= 24) && !(value >= 30 && value <= 33);
+}
+
 <* True for a storage image: a resource that is loaded and stored by coordinate. *>
 fn bool ResourceKind.is_image(self) => self == IMAGE_2D || self == IMAGE_3D || self == IMAGE_2D_ARRAY;
 
@@ -82,7 +115,8 @@ struct DeclRef {
    `is_atomic` marks `Atomic{Type}` of `std::atomic`: a struct with the one member `data`, of the type
    `element`, that the table makes itself. `is_gpu_address` marks the typedef `GpuAddress` of the support
    library. `is_buffer_array` marks the array of buffers of a buffer binding with `@BufferArray`: an ARRAY
-   whose elements are buffers, each with its own descriptor (language, section 9.1). *>
+   whose elements are buffers, each with its own descriptor (language, section 9.1). `format` is the SPIR-V
+   image format of a storage image type with `@Format`, or NO_FORMAT (language, section 9). *>
 struct TypeInfo {
     TypeKind kind;
     String name;
@@ -96,6 +130,7 @@ struct TypeInfo {
     bool is_gpu_address;
     bool is_buffer_array;
     ResourceKind resource;
+    uint format;
     LayoutState state;
     TypeId element;
     uint length;
@@ -285,6 +320,20 @@ fn TypeId TypeTable.buffer_array(&self, TypeId element, uint length) {
     TypeId array = self.array(element, length);
     TypeInfo info = *self.get(array);
     info.is_buffer_array = true;
+    return self.add(info);
+}
+
+<* The storage image type `image` with the SPIR-V image format `format`. It is another type than `image`, so
+   that its SPIR-V type carries the format. *>
+fn TypeId TypeTable.formatted(&self, TypeId image, uint format) {
+    TypeInfo info = *self.get(image);
+    foreach (index, &other : self.types) {
+        bool same = other.kind == RESOURCE && other.resource == info.resource && other.args_start == info.args_start;
+        if (same && other.format == format) {
+            return (TypeId)index;
+        }
+    }
+    info.format = format;
     return self.add(info);
 }
 
