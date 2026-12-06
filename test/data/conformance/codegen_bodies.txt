@@ -91,3 +91,24 @@ typedef Addr = ulong; typedef Meters = float; @@ Addr a = (Addr)u; Meters m = (M
 # A generic method that names its own type
 GpuPtr{float} later = root.output.offset(u); later[0] = 2.0f;
 GpuPtr{float} raw = { root.output.address + 4 }; raw[u] = f;
+
+# Designators: nested, and in arrays and vectors
+struct In { uint b; float c; } struct Out { In a; uint[3] list; float d; } @@ Out o = { .a.b = u, .a.c = f }; u = o.a.b;
+struct In { uint b; float c; } struct Out { In a; uint[3] list; float d; } @@ Out o = { .a = { 1, 2.0f }, .a.b = u }; f = o.a.c;
+struct In { uint b; float c; } struct Out { In a; uint[3] list; float d; } @@ Out o = { .list[1] = u, .d = f }; u = o.list[1];
+struct In { uint b; float c; } @@ In[4] arr = { [1].b = u, [3] = { .c = f } }; f = arr[3].c;
+@@ uint[4] x = { [1] = u, [3] = 5 }; u = x[0] + x[3];
+@@ uint[6] x = { [0..2] = u, [1] = 7 }; u = x[2];
+@@ float[<4>] v = { [2] = f }; f = v.z;
+@@ uint[<3>] v = { [0..2] = u }; u = v.y;
+struct In { uint b; float c; } const In[2] TABLE = { [1].b = 4 }; @@ u = TABLE[1].b;
+const uint[4] TABLE = { [0..1] = 2, [3] = 9 }; @@ u = TABLE[3] + TABLE[0];
+struct In { uint b; float c; } struct Out { In a; uint[3] list; float d; } const In BASE = { 1, 2.0f }; const Out O = { .a = BASE, .a.b = 5 }; @@ u = O.a.b + BASE.b;
+@@ uint[4] x = { 1, [2] = 3 };
+@@ uint[4] x = { [1] = 2, [1] = 3 };
+@@ uint[4] x = { [4] = 2 };
+@@ uint[4] x = { [u] = 2 };
+struct In { uint b; float c; } @@ In[2] arr = { [1].b = 3, [1].b = 4 };
+@@ uint[4] x = { [0..1] = 1, [0..1] = 2 };
+@@ uint[4] x = { [0..1] = 1, [1..2] = u }; u = x[1];
+struct In { uint b; float c; } @@ In[4] x = { [1].b = u, [0..1] = { 1, 2.0f } }; u = x[1].b;

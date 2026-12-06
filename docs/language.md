@@ -1799,7 +1799,8 @@ The compile-time forms also follow C3:
   flag (section 15).
 - A constant can be an initializer list for an array, a vector, or a struct,
   as in `const Vec2f[4] CORNERS = { ... }`. A list with designators can leave
-  out members, which are zero. As in C3, a list cannot set one member twice.
+  out parts, which are zero (section 11). As in C3, a list cannot have the
+  same designator twice.
   As in C3 0.8.6, a list without designators
   gives every element or every member, or none (`{}`). A member, one
   component, or an element at a constant index of a constant is a constant
@@ -1820,6 +1821,18 @@ Expressions follow C3:
   be assigned (`v.xy = w.zw`).
 - An initializer list makes a struct, an array, or a vector:
   `{ .position = p, .uv = uv }`, `{ 1.0f, 0.0f, 0.0f }`.
+- As in C3, a list gives each element with a designator, or no element with
+  one. A designator names a member (`.uv = uv`), an index (`[2] = v`), or a
+  range of indexes (`[0..3] = v`), and it can go on into the part that it
+  names: `.light.color = c`, `.weights[1] = w`, `[2].position = p`. An index
+  is a constant inside the array or the vector. A part that no designator
+  sets is zero. The elements apply in order, so a later one can overwrite
+  part of an earlier one: `{ .a = BASE, .a.b = 5 }` is `BASE` with `b` set
+  to 5. As in C3, two designators cannot be the same, but a range is one
+  designator: `{ [0..2] = 1, [1] = 5 }` is allowed. A list with an index or
+  a designator that goes into a part becomes a zero value in a temporary,
+  then one store for each element. A constant list folds in the same order.
+  `test/data/conformance/codegen_bodies.txt` holds the cases.
 - C3 0.8.6 requires `{ }` around the body of an `else if`, around an `else`
   body, and around the body of an `if` that has an `else`. c3sl has the same
   rules.

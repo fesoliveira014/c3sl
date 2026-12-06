@@ -696,6 +696,7 @@ fn ValueId Lowerer.lower_init_list(&self, Expr expr, TypeId type) {
     if (elements.len == 0) return self.zero(type);
     if (info.kind == MATRIX) return self.lower_matrix_init(elements, type);
     if (info.kind == BITSTRUCT) return self.lower_bitstruct_init(elements, type);
+    if (self.needs_stores(elements)) return self.lower_designated_list(elements, type);
     uint count = info.kind == STRUCT ? info.member_count : info.length;
     List{uint} parts;
     parts.tinit();
@@ -715,6 +716,72 @@ fn ValueId Lowerer.lower_init_list(&self, Expr expr, TypeId type) {
         parts.set(i, (uint)self.zero(part_type));
     }
     return self.emit({ .op = CONSTRUCT, .type = type }, parts.array_view());
+}
+
+<* True when a list of designators names an index or a part of a member. Such a list is lowered with one
+   store for each element. *>
+fn bool Lowerer.needs_stores(&self, uint[] elements) {
+    SyntaxTree* tree = self.tree();
+    foreach (element : elements) {
+        Expr item = *tree.expr((ExprId)element);
+        if (item.kind == INDEX_DESIGNATOR) return true;
+        if (item.kind == DESIGNATOR && check::is_designator(tree, item.a)) return true;
+    }
+    return false;
+}
+
+<* A list of designators: a zero value in a temporary, then one store for each element, in order, so that a
+   later element overwrites part of an earlier one, as in C3. *>
+fn ValueId Lowerer.lower_designated_list(&self, uint[] elements, TypeId type) {
+    SlotId slot = self.temporary(type);
+    self.store_slot(slot, self.zero(type));
+    foreach (element : elements) self.lower_designator({ .kind = SLOT, .type = type, .slot = slot }, (ExprId)element);
+    return self.load_slot(slot);
+}
+
+fn void Lowerer.lower_designator(&self, Place place, ExprId id) {
+    Expr item = *self.tree().expr(id);
+    TypeId flat = self.types.flat(place.type);
+    if (item.kind == DESIGNATOR) {
+        uint member = self.facts(id).index;
+        Place part = self.part_place(
+            base:     place,
+            type:     self.types.members_of(flat)[member].type,
+            index:    self.uint_constant(member),
+            constant: member,
+            offset:   0,
+        );
+        self.lower_designator_value(part, item.a);
+        return;
+    }
+    TypeId element = self.types.get(flat).element;
+    long first = (long)self.checker.constant_of(self.file, item.a).integer;
+    long last = item.c != syntax::NO_EXPR ? (long)self.checker.constant_of(self.file, item.c).integer : first;
+    ValueId value = NO_VALUE;
+    for (long index = first; index <= last; index++) {
+        Place part = self.part_place(
+            base:     place,
+            type:     element,
+            index:    self.uint_constant((ulong)index),
+            constant: index,
+            offset:   0,
+        );
+        if (item.c == syntax::NO_EXPR) {
+            self.lower_designator_value(part, item.b);
+            continue;
+        }
+        if (value == NO_VALUE) value = self.lower_expr(item.b);
+        self.write(&part, value);
+    }
+}
+
+fn void Lowerer.lower_designator_value(&self, Place part, ExprId value) {
+    if (check::is_designator(self.tree(), value)) {
+        self.lower_designator(part, value);
+        return;
+    }
+    ValueId result = self.lower_expr(value);
+    self.write(&part, result);
 }
 
 // --- Calls ---

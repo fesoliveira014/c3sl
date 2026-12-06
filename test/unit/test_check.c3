@@ -586,3 +586,38 @@ fn void test_matrix_layout() @test {
     assert(types.std430_problem(four).message.len == 0 && types.get(four).size == 64);
     assert(types.get(types.matrix(check::DOUBLE_TYPE, 4)).alignment == 8);
 }
+
+fn void test_designators_fold_in_order() @test {
+    String text = CHECK_PREFIX +++ `
+struct Inner { uint b; uint c; }
+struct Outer { Inner a; uint[3] list; }
+const Inner BASE = { 1, 2 };
+const Outer O = { .a = BASE, .a.b = 5, .list[2] = 7 };
+const uint[4] X = { [0..2] = 1, [1] = 5 };
+const Inner[2] PAIRS = { [1].c = 9 };`;
+    Compilation compilation = check_text(text);
+    defer c3slc::destroy_compilation(&compilation);
+    assert_no_check_errors(&compilation);
+    ConstValue[] constants = compilation.checker.constants.array_view();
+    ConstValue base = constant_named(&compilation, "BASE");
+    assert(constants[base.list_start].integer == 1, "BASE.b changed");
+    ConstValue outer = constant_named(&compilation, "O");
+    ConstValue a = constants[outer.list_start];
+    assert(constants[a.list_start].integer == 5 && constants[a.list_start + 1].integer == 2);
+    ConstValue list = constants[outer.list_start + 1];
+    assert(constants[list.list_start].kind == NONE && constants[list.list_start + 2].integer == 7);
+    ConstValue x = constant_named(&compilation, "X");
+    assert(constants[x.list_start + 1].integer == 5 && constants[x.list_start + 2].integer == 1);
+    assert(constants[x.list_start + 3].kind == NONE);
+    ConstValue pairs = constant_named(&compilation, "PAIRS");
+    ConstValue second = constants[pairs.list_start + 1];
+    assert(constants[pairs.list_start].kind == NONE && constants[second.list_start + 1].integer == 9);
+}
+
+fn void test_designator_errors() @test {
+    expect_check_error(compute_text("", "uint[4] x = { 1, [2] = 3 };"), "either each element", "[2]");
+    expect_check_error(compute_text("", "uint[4] x = { [4] = 2 };"), "the index 4 is outside", "4] =");
+    expect_check_error(compute_text("", "uint i = 1; uint[4] x = { [i] = 2 };"), "a constant integer", "i] =");
+    expect_check_error(compute_text("", "uint[4] x = { [1] = 2, [1] = 3 };"), "set twice", "[1] = 3");
+    expect_check_error(compute_text("", "uint[4] x = { .x = 2 };"), "has no members", "x = 2 };");
+}

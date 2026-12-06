@@ -787,7 +787,8 @@ fn IdRange? Parser.parse_call_args(&self) {
     return self.take_list(mark);
 }
 
-<* `{ element, ... }`. An element is `.name = value`, `[index] = value`, or a value. *>
+<* `{ element, ... }`. An element is `.name = value`, `[index] = value`, `[first..last] = value`, a nested
+   designator such as `[index].name = value`, or a value. *>
 fn ExprId? Parser.parse_init_list(&self) {
     TokenIndex token = self.expect(LBRACE, "'{'")!;
     uint mark = self.mark();
@@ -801,8 +802,13 @@ fn ExprId? Parser.parse_init_list(&self) {
             ExprId end = NO_EXPR;
             if (self.accept(DOT_DOT)) end = self.parse_expr()!;
             self.expect(RBRACKET, "']'")!;
-            self.expect(ASSIGN, "'=' after the index")!;
-            ExprId value = self.parse_expr()!;
+            ExprId value;
+            if (end == NO_EXPR && (self.at(DOT) || self.at(LBRACKET))) {
+                value = self.parse_designator_tail()!;
+            } else {
+                self.expect(ASSIGN, "'=' after the index")!;
+                value = self.parse_expr()!;
+            }
             element = self.add_expr({ .kind = INDEX_DESIGNATOR, .token = open, .a = index, .b = value, .c = end });
         } else {
             element = self.parse_expr()!;

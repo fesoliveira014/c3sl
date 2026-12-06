@@ -143,6 +143,19 @@ fn bool Checker.list_constant(&self, uint file, ExprId id, ConstValue* result) {
     TypeInfo info = *self.types.get(type);
     bool is_struct = info.kind == STRUCT;
     if (!is_struct && info.kind != ARRAY && info.kind != VECTOR) return false;
+    uint[] elements = tree.ids(tree.expr(id).list);
+    foreach (element : elements) {
+        Expr item = *tree.expr((ExprId)element);
+        if (item.kind == INDEX_DESIGNATOR || (item.kind == DESIGNATOR && is_designator(tree, item.a))) {
+            uint root = (uint)self.constants.len();
+            self.constants.push({});
+            foreach (part : elements) {
+                if (!self.fold_designator(file, root, type, (ExprId)part)) return false;
+            }
+            *result = self.constants[root];
+            return true;
+        }
+    }
     MemberInfo[] members = is_struct ? self.types.members_of(type) : {};
     uint count = is_struct ? (uint)members.len : info.length;
     List{ConstValue} values;
@@ -1713,61 +1726,36 @@ fn TypeId Checker.check_init_list(&self, Context context, ExprId id, Expr expr, 
             if (!self.check_matrix_init(context, type, elements, span)) return POISON_TYPE;
             return expected;
         case STRUCT:
-            MemberInfo[] members = self.types.members_of(type);
-            if (elements.len > 0 && elements.len < members.len && tree.expr((ExprId)elements[0]).kind != DESIGNATOR) {
-                self.error(span, "'%s' has %d members, but the list has %d; as in C3, a list without names gives "
-                    "each member", info.name, members.len, elements.len);
-                return POISON_TYPE;
-            }
-            List{int} seen;
-            seen.tinit();
-            foreach (position, element : elements) {
-                Expr item = *tree.expr((ExprId)element);
-                if (item.kind == INDEX_DESIGNATOR) {
-                    self.error(tree.span(item.token), "a struct has no index; use '.member = value'");
-                    return POISON_TYPE;
-                }
-                if (item.kind != DESIGNATOR) {
-                    if (position >= members.len) {
-                        self.error(
-                            self.expr_span(context.file, (ExprId)element), "'%s' has only %d members", info.name,
-                            members.len);
-                        return POISON_TYPE;
-                    }
-                    TypeId member_type = self.types.members_of(type)[position].type;
-                    self.check_expr(context, (ExprId)element, member_type);
-                    self.convert(context, (ExprId)element, member_type);
-                    continue;
-                }
-                String name = tree.text(item.token);
-                int member = self.types.member_index(type, name);
-                if (member < 0) {
-                    self.error(tree.span(item.token), "'%s' has no member '%s'", info.name, name);
-                    return POISON_TYPE;
-                }
-                if (array::contains(seen.array_view(), member)) {
-                    self.error(tree.span(item.token), "'.%s' is set twice in the list; C3 does not allow this", name);
-                    return POISON_TYPE;
-                }
-                seen.push(member);
-                ExprFacts* facts = self.facts(context.file, (ExprId)element);
-                *facts = { .ref = MEMBER, .index = (uint)member };
-                TypeId member_type = self.types.members_of(type)[member].type;
-                facts.type = member_type;
-                facts.target = member_type;
-                if (item.a == syntax::NO_EXPR) {
-                    self.error(tree.span(item.token), "'.%s' needs a value, as in C3", name);
-                    return POISON_TYPE;
-                }
-                if (tree.expr(item.a).kind == DESIGNATOR || tree.expr(item.a).kind == INDEX_DESIGNATOR) {
-                    self.error(tree.span(item.token), "c3sl does not support a nested designator yet");
-                    return POISON_TYPE;
-                }
-                self.check_expr(context, item.a, member_type);
-                self.convert(context, item.a, member_type);
-            }
         case VECTOR:
         case ARRAY:
+            if (elements.len > 0 && is_designator(tree, (ExprId)elements[0])) {
+                if (!self.check_designated_list(context, type, elements)) return POISON_TYPE;
+                return expected;
+            }
+            foreach (element : elements) {
+                if (is_designator(tree, (ExprId)element)) {
+                    self.error(tree.span(tree.expr((ExprId)element).token), MIXED_LIST);
+                    return POISON_TYPE;
+                }
+            }
+            if (info.kind == STRUCT) {
+                MemberInfo[] members = self.types.members_of(type);
+                if (elements.len > 0 && elements.len < members.len) {
+                    self.error(span, "'%s' has %d members, but the list has %d; as in C3, a list without names "
+                        "gives each member", info.name, members.len, elements.len);
+                    return POISON_TYPE;
+                }
+                if (elements.len > members.len) {
+                    self.error(span, "'%s' has only %d members", info.name, members.len);
+                    return POISON_TYPE;
+                }
+                foreach (position, element : elements) {
+                    TypeId member_type = members[position].type;
+                    self.check_expr(context, (ExprId)element, member_type);
+                    self.convert(context, (ExprId)element, member_type);
+                }
+                return expected;
+            }
             if (elements.len > info.length) {
                 self.error(span, "'%s' has %d elements, but the list has %d", info.name, info.length, elements.len);
                 return POISON_TYPE;
@@ -1777,11 +1765,6 @@ fn TypeId Checker.check_init_list(&self, Context context, ExprId id, Expr expr, 
                 return POISON_TYPE;
             }
             foreach (element : elements) {
-                Expr item = *tree.expr((ExprId)element);
-                if (item.kind == DESIGNATOR || item.kind == INDEX_DESIGNATOR) {
-                    self.error(tree.span(item.token), "c3sl does not support designators in an array or a vector yet");
-                    return POISON_TYPE;
-                }
                 self.check_expr(context, (ExprId)element, info.element);
                 self.convert(context, (ExprId)element, info.element);
             }
@@ -2463,4 +2446,187 @@ fn TypeId Checker.check_uniform(&self, Context context, ExprId id, uint[] args, 
     }
     self.facts(context.file, id).operation = UNIFORM_VALUE;
     return type;
+}
+
+const String MIXED_LIST = "as in C3, a list gives either each element with a designator or no element with one";
+
+fn bool is_designator(SyntaxTree* tree, ExprId id) {
+    ExprKind kind = tree.expr(id).kind;
+    return kind == DESIGNATOR || kind == INDEX_DESIGNATOR;
+}
+
+<* A list of designators for a struct, an array, or a vector (language, section 11). The elements apply in
+   order, and a later one can overwrite part of an earlier one, as in C3. A designator can name a member, an
+   index, or a range of indexes, and can go on into the part that it names, as in `.light.color = c` or
+   `[2].position = p`. An index is a constant. As in C3, two designators cannot be the same: a range is one
+   designator, so `[1]` after `[0..2]` is allowed. *>
+fn bool Checker.check_designated_list(&self, Context context, TypeId type, uint[] elements) {
+    SyntaxTree* tree = self.tree(context.file);
+    List{String} seen;
+    seen.tinit();
+    foreach (element : elements) {
+        if (!is_designator(tree, (ExprId)element)) {
+            self.error(self.expr_span(context.file, (ExprId)element), MIXED_LIST);
+            return false;
+        }
+        if (!self.check_designator(context, type, (ExprId)element, "", &seen)) return false;
+    }
+    return true;
+}
+
+<* One step of a designator into a part of `type`. `path` names the parts before it, and `seen` holds the
+   paths of the earlier designators of the list. *>
+fn bool Checker.check_designator(&self, Context context, TypeId type, ExprId id, String path, List{String}* seen) {
+    SyntaxTree* tree = self.tree(context.file);
+    Expr item = *tree.expr(id);
+    SourceSpan span = tree.span(item.token);
+    TypeId flat = self.types.flat(type);
+    TypeInfo info = *self.types.get(flat);
+    if (item.kind == DESIGNATOR) {
+        if (info.kind != STRUCT) {
+            self.error(span, "'%s' has no members; use '[index] = value'", info.name);
+            return false;
+        }
+        String name = tree.text(item.token);
+        int member = self.types.member_index(flat, name);
+        if (member < 0) {
+            self.error(span, "'%s' has no member '%s'", info.name, name);
+            return false;
+        }
+        TypeId member_type = self.types.members_of(flat)[member].type;
+        *self.facts(context.file, id) = { .ref = MEMBER, .index = (uint)member, .type = member_type,
+            .target = member_type };
+        if (item.a == syntax::NO_EXPR) {
+            self.error(span, "'.%s' needs a value, as in C3", name);
+            return false;
+        }
+        return self.check_designator_value(
+            context: context,
+            type:    member_type,
+            value:   item.a,
+            path:    string::tformat("%s.%d", path, member),
+            shown:   string::tformat(".%s", name),
+            seen:    seen,
+            span:    span,
+        );
+    }
+    if (info.kind != ARRAY && info.kind != VECTOR) {
+        self.error(span, "'%s' has no index; use '.member = value'", info.name);
+        return false;
+    }
+    long first;
+    long last;
+    if (!self.designator_index(context, item.a, info, &first)) return false;
+    last = first;
+    if (item.c != syntax::NO_EXPR && !self.designator_index(context, item.c, info, &last)) return false;
+    if (last < first) {
+        self.error(span, "the range [%d..%d] is empty", first, last);
+        return false;
+    }
+    *self.facts(context.file, id) = { .type = info.element, .target = info.element };
+    if (item.c != syntax::NO_EXPR) {
+        String range = string::tformat("[%d..%d]", first, last);
+        if (!self.note_designated(path.tconcat(range), range, seen, span)) return false;
+        self.check_expr(context, item.b, info.element);
+        self.convert(context, item.b, info.element);
+        return true;
+    }
+    return self.check_designator_value(
+        context: context,
+        type:    info.element,
+        value:   item.b,
+        path:    string::tformat("%s[%d]", path, first),
+        shown:   string::tformat("[%d]", first),
+        seen:    seen,
+        span:    span,
+    );
+}
+
+<* The value after a designator step, or the next step. `path` names the part, and `shown` its last step
+   as the source writes it. *>
+fn bool Checker.check_designator_value(
+    &self, Context context, TypeId type, ExprId value, String path, String shown, List{String}* seen,
+    SourceSpan span
+) {
+    if (value == syntax::NO_EXPR) {
+        self.error(span, "the designator needs a value, as in C3");
+        return false;
+    }
+    if (is_designator(self.tree(context.file), value)) return self.check_designator(context, type, value, path, seen);
+    if (!self.note_designated(path, shown, seen, span)) return false;
+    self.check_expr(context, value, type);
+    self.convert(context, value, type);
+    return true;
+}
+
+fn bool Checker.note_designated(&self, String path, String shown, List{String}* seen, SourceSpan span) {
+    foreach (earlier : *seen) {
+        if (earlier == path) {
+            self.error(span, "'%s' is set twice in the list; C3 does not allow this", shown);
+            return false;
+        }
+    }
+    seen.push(path);
+    return true;
+}
+
+<* The constant index of a designator into an array or a vector of `info`. *>
+fn bool Checker.designator_index(&self, Context context, ExprId id, TypeInfo info, long* result) {
+    TypeId type = self.check_expr(context, id);
+    if (type == POISON_TYPE) return false;
+    SourceSpan span = self.expr_span(context.file, id);
+    ConstValue* value = self.constant_of(context.file, id);
+    if (!self.types.is_integer(self.cast_base(type)) || !value || value.kind != INT) {
+        self.error(span, "the index of a designator is a constant integer, as in C3");
+        return false;
+    }
+    if (value.integer < 0 || value.integer >= info.length) {
+        self.error(span, "the index %d is outside '%s', which has %d elements", (long)value.integer, info.name,
+            info.length);
+        return false;
+    }
+    *result = (long)value.integer;
+    return true;
+}
+
+<* Fold one designator into the constant at `slot` of `Checker.constants`, which has the type `type`. The
+   designator changes a new copy of the list at `slot`, because another constant can share its elements. A
+   zero value becomes a list of zeros. *>
+fn bool Checker.fold_designator(&self, uint file, uint slot, TypeId type, ExprId id) {
+    SyntaxTree* tree = self.tree(file);
+    Expr item = *tree.expr(id);
+    TypeId flat = self.types.flat(type);
+    TypeInfo info = *self.types.get(flat);
+    uint count = info.kind == STRUCT ? info.member_count : info.length;
+    ConstValue old = self.constants[slot];
+    ConstValue list = { .kind = LIST, .list_start = (uint)self.constants.len(), .list_count = count };
+    for (uint i = 0; i < count; i++) {
+        self.constants.push(old.kind == LIST ? self.constants[(sz)(old.list_start + i)] : (ConstValue){});
+    }
+    self.constants.set(slot, list);
+    uint start = self.constants[slot].list_start;
+    if (item.kind == DESIGNATOR) {
+        uint member = self.facts(file, id).index;
+        return self.fold_designator_value(file, start + member, self.types.members_of(flat)[member].type, item.a);
+    }
+    long first = (long)self.constant_of(file, item.a).integer;
+    long last = item.c != syntax::NO_EXPR ? (long)self.constant_of(file, item.c).integer : first;
+    for (long index = first; index <= last; index++) {
+        if (!self.fold_designator_value(file, start + (uint)index, info.element, item.b)) return false;
+    }
+    return true;
+}
+
+fn bool Checker.fold_designator_value(&self, uint file, uint slot, TypeId type, ExprId value) {
+    SyntaxTree* tree = self.tree(file);
+    if (is_designator(tree, value)) return self.fold_designator(file, slot, type, value);
+    ConstValue result;
+    ConstValue* found = self.constant_of(file, value);
+    if (found) {
+        result = self.convert_value(*found, self.facts(file, value).type, type);
+    } else if (tree.expr(value).kind != INIT_LIST || !self.list_constant(file, value, &result)) {
+        return false;
+    }
+    self.constants.set(slot, result);
+    return true;
 }
