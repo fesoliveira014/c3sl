@@ -111,6 +111,7 @@ fn Module lower_program(Checker* checker, Allocator allocator) {
                 .constant = constant,
                 .set         = global.set,
                 .binding     = global.binding,
+                .attachment_index = global.attachment_index,
                 .parts_start = global.parts_start,
                 .parts_count = global.parts_count,
             });

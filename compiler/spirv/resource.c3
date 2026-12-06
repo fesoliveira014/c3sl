@@ -22,8 +22,9 @@ fn uint Writer.resource_type(&self, TypeId type, bool depth) {
         emit(&self.globals, OP_TYPE_ACCELERATION_STRUCTURE_KHR, { id });
         return id;
     }
-    uint multisampled = info.resource == TEXTURE_2D_MS ? 1 : 0;
-    uint sampled = info.resource.is_image() ? 2 : 1;
+    uint multisampled = info.resource == TEXTURE_2D_MS || info.resource == INPUT_ATTACHMENT_MS ? 1 : 0;
+    uint sampled = info.resource.is_image() || info.resource.is_input_attachment() ? 2 : 1;
+    if (info.resource.is_input_attachment()) self.add_capability(CAPABILITY_INPUT_ATTACHMENT);
     uint arrayed = info.resource.is_layered() ? 1 : 0;
     if (info.resource == TEXTURE_CUBE_ARRAY) self.add_capability(CAPABILITY_SAMPLED_CUBE_ARRAY);
     if (info.resource == TEXTURE_BUFFER) self.add_capability(CAPABILITY_SAMPLED_BUFFER);
@@ -64,6 +65,9 @@ fn uint Writer.resource_variable(&self, uint index) {
     emit(&self.globals, OP_VARIABLE, { pointer, variable, STORAGE_CLASS_UNIFORM_CONSTANT });
     emit(&self.decorations, OP_DECORATE, { variable, DECORATION_DESCRIPTOR_SET, global.set });
     emit(&self.decorations, OP_DECORATE, { variable, DECORATION_BINDING, global.binding });
+    if (self.types.get(self.types.resource_of(global.type)).resource.is_input_attachment()) {
+        emit(&self.decorations, OP_DECORATE, { variable, DECORATION_INPUT_ATTACHMENT_INDEX, global.attachment_index });
+    }
     if (self.is_storage_image(global.type)) self.decorate_writes(index, variable);
     self.name(variable, global.name);
     self.interface_variables.push(variable);
@@ -90,6 +94,9 @@ fn uint image_dim(ResourceKind kind) {
         case TEXTURE_BUFFER:
         case IMAGE_BUFFER:
             return DIM_BUFFER;
+        case INPUT_ATTACHMENT:
+        case INPUT_ATTACHMENT_MS:
+            return DIM_SUBPASS_DATA;
         default:
             return DIM_2D;
     }
@@ -222,6 +229,13 @@ fn void Writer.index_resources(&self, ResourceKind kind, bool uniform_index) {
     switch (kind) {
         case ACCELERATION_STRUCTURE:
             if (!uniform_index) self.add_capability(CAPABILITY_SHADER_NON_UNIFORM);
+        case INPUT_ATTACHMENT:
+        case INPUT_ATTACHMENT_MS:
+            self.index_descriptors(
+                dynamic:       CAPABILITY_INPUT_ATTACHMENT_ARRAY_DYNAMIC_INDEXING,
+                non_uniform:   CAPABILITY_INPUT_ATTACHMENT_ARRAY_NON_UNIFORM_INDEXING,
+                uniform_index: uniform_index,
+            );
         case TEXTURE_BUFFER:
             self.index_descriptors(
                 dynamic:       CAPABILITY_UNIFORM_TEXEL_BUFFER_ARRAY_DYNAMIC_INDEXING,
@@ -299,6 +313,7 @@ fn uint Writer.resource_method(&self, Inst* inst, uint[] args) {
             if (args.len == 1) return self.op(OP_IMAGE_QUERY_SIZE, result, { resource });
             return self.op(OP_IMAGE_QUERY_SIZE_LOD, result, { resource, self.value((ValueId)args[1]) });
         case LOAD:
+            if (kind.is_input_attachment()) return self.attachment_load(result, resource, args);
             bool unknown = self.types.get(self.function.type_of((ValueId)args[0])).format == check::NO_FORMAT;
             if (unknown) self.add_capability(CAPABILITY_STORAGE_IMAGE_READ_WITHOUT_FORMAT);
             return self.op(OP_IMAGE_READ, result, { resource, self.value((ValueId)args[1]) });
@@ -363,4 +378,12 @@ fn uint Writer.resource_method(&self, Inst* inst, uint[] args) {
 fn uint Writer.offset_operand(&self, uint value) {
     Op op = self.function.inst((ValueId)value).op;
     return op == CONSTANT || op == ZERO ? IMAGE_OPERANDS_CONST_OFFSET : IMAGE_OPERANDS_OFFSET;
+}
+
+<* `load` of an input attachment: `OpImageRead` at the coordinate (0, 0), which SPIR-V reads relative to the
+   position of the fragment, with the `Sample` operand on an `InputAttachmentMs`. *>
+fn uint Writer.attachment_load(&self, uint result, uint resource, uint[] args) {
+    uint coord = self.null_id(self.types.vector(check::INT_TYPE, 2));
+    if (args.len == 1) return self.op(OP_IMAGE_READ, result, { resource, coord });
+    return self.op(OP_IMAGE_READ, result, { resource, coord, IMAGE_OPERANDS_SAMPLE, self.value((ValueId)args[1]) });
 }

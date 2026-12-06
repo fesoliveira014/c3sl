@@ -356,3 +356,45 @@ fn void compute(uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(1, 1, 1) {
     assert(!reflection.features.shader_sampled_image_array_dynamic_indexing);
     assert(!reflection.features.shader_storage_image_array_dynamic_indexing);
 }
+
+const String INPUT_ATTACHMENTS = `
+InputAttachment{float}   albedo @Binding(0, 0) @AttachmentIndex(0);
+InputAttachmentMs{float} depth  @Binding(0, 1) @AttachmentIndex(1);
+InputAttachment{uint}[2] ids    @Binding(0, 2) @AttachmentIndex(2);
+
+fn float[<4>] fragment(uint sample_index @SampleIndex, uint[<2>] layer @Location(0) @Flat) @Fragment {
+    uint id = ids[layer.x % 2].load().x;
+    return albedo.load() * depth.load((int)sample_index).x + (float)id;
+}`;
+
+fn void test_input_attachments_read_at_the_fragment_with_their_index() @test {
+    uint[] words = spirv_text(INPUT_ATTACHMENTS, "fragment");
+    assert(has_capability(words, spirv::CAPABILITY_INPUT_ATTACHMENT));
+    assert(count_decorations(words, spirv::DECORATION_INPUT_ATTACHMENT_INDEX) == 3);
+    c3sl::EntryReflection reflection = reflect_shader(INPUT_ATTACHMENTS);
+    assert(reflection.bindings.len == 3, "%d", reflection.bindings.len);
+    assert(binding_is(reflection.bindings[0], set: 0, binding: 0, count: 1, descriptor_type: 10));
+    assert(binding_is(reflection.bindings[2], set: 0, binding: 2, count: 2, descriptor_type: 10));
+    assert(reflection.features.shader_input_attachment_array_dynamic_indexing);
+    assert(reflection.features.shader_input_attachment_array_non_uniform_indexing);
+    assert(!reflection.features.shader_storage_image_array_dynamic_indexing);
+}
+
+fn void test_input_attachment_errors() @test {
+    expect_check_error(
+        "InputAttachment{float} albedo @Binding(0, 0);", "needs '@AttachmentIndex(index)'", "albedo @");
+    expect_check_error(
+        compute_text("Image2d{float} picture @Binding(0, 0) @AttachmentIndex(0);", ""),
+        "'@AttachmentIndex' is for an input attachment", "@AttachmentIndex(0)");
+    expect_check_error(
+        compute_text("uint value @AttachmentIndex(0);", ""),
+        "'@AttachmentIndex' is for an input attachment",
+        "value @");
+    expect_check_error(
+        "InputAttachment{float} albedo @Binding(0, 0) @AttachmentIndex(-1);", "an integer of 0 or more",
+        "@AttachmentIndex(-1)");
+    expect_check_error(`
+InputAttachment{float} albedo @Binding(0, 0) @AttachmentIndex(0);
+fn float[<4>] vertex() @Vertex @Position { return albedo.load(); }`,
+        "reaches 'InputAttachment.load', which only a fragment shader can use", "vertex()");
+}

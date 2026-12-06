@@ -1,0 +1,21 @@
+module shader_test::input_attachments;
+import c3sl;
+
+struct Push {
+    uint layer;
+}
+
+InputAttachment{float}    albedo   @Binding(0, 0) @AttachmentIndex(0);
+InputAttachment{float}    normal   @Binding(0, 1) @AttachmentIndex(1);
+InputAttachmentMs{float}  depth    @Binding(0, 2) @AttachmentIndex(2);
+InputAttachment{uint}[2]  material @Binding(0, 3) @AttachmentIndex(3);
+
+fn float[<4>] fragment(Push push @Push, uint sample_index @SampleIndex) @Fragment {
+    float[<4>] color = albedo.load();
+    float[<3>] n = normal.load().xyz * 2.0f - 1.0f;
+    float d = depth.load((int)sample_index).x;
+    uint id = material[c3sl::uniform(push.layer) % 2].load().x;
+    float[<3>] up = { 0.0f, 0.0f, 1.0f };
+    float light = n.dot(up) * 0.5f + 0.5f;
+    return color * light * d * (float)(id + 1);
+}

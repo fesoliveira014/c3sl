@@ -575,6 +575,7 @@ files.
 | `Image2d{Texel}`, `Image3d{Texel}` | A storage image that is loaded and stored by coordinate. |
 | `Texture2dArray{Texel}`, `TextureCubeArray{Texel}`, `Image2dArray{Texel}` | A texture or a storage image with layers. The last component of each coordinate is the layer, and `size` gives the layer count as its last component (section 9). |
 | `TextureBuffer{Texel}`, `ImageBuffer{Texel}` | A uniform texel buffer and a storage texel buffer: a buffer view that is read, or loaded and stored, as texels by an `int` index (section 9). |
+| `InputAttachment{Texel}`, `InputAttachmentMs{Texel}` | An input attachment: an attachment of the render pass that a fragment shader reads at its own position (section 9). |
 | `Sampler` | A sampler. One type serves normal and depth-compare sampling. |
 | `AccelerationStructure` | A ray tracing acceleration structure. |
 | `RayQuery` | A ray query: a local variable that traces one ray (section 8.6). It is not a resource, but it is usable only in `.c3sl` files too. |
@@ -746,6 +747,7 @@ C3 requires that the name of a user attribute starts with an uppercase letter.
 | `@Uniform`, `@Storage` | A global variable with `@Binding` | A uniform or a storage buffer binding (section 9.1) |
 | `@Dynamic` | A buffer binding | The binding takes a dynamic offset (section 9.1) |
 | `@Format("name")` | A storage image with `@Binding` | The image format, as `"rgba8"` (section 9) |
+| `@AttachmentIndex(index)` | An input attachment with `@Binding` | The `InputAttachmentIndex` of the attachment (section 9). It is necessary. |
 | `@BufferArray` | A buffer binding of an array type | The outer array is an array of buffers, with one descriptor for each element (section 9.1) |
 | `@Workgroup` | A global variable | One copy of the variable for each workgroup. Its invocations share it (section 16.2). |
 | `@Std430` | A struct | Always check this struct with the `std430` rules |
@@ -1310,6 +1312,7 @@ Built-in methods read and write resources:
 | `image.load(coord)`, `image.store(coord, value)` | Storage image access |
 | `buffer.fetch(index)`, `buffer.size()` | Read one texel of a `TextureBuffer`; the number of texels |
 | `buffer.load(index)`, `buffer.store(index, value)`, `buffer.size()` | Storage texel buffer access on an `ImageBuffer`. It also has the atomic methods of an image (section 17.2), and `@Format`. |
+| `attachment.load()`, `attachment.load(sample_index)` | Read an input attachment at the position of the fragment; `InputAttachmentMs` takes the sample. Fragment stage only. |
 
 When the index of a resource array is not a constant, `c3slc` marks the access
 as non-uniform. The shader author does not write a qualifier for this. A
@@ -1392,6 +1395,21 @@ of `glslc` for the same GLSL code, and `spirv-val` accepts them for Vulkan
   buffers that is not a constant needs the texel buffer features, such as
   `shaderUniformTexelBufferArrayDynamicIndexing`, not the image features.
   `test/shaders/texel_buffers.c3sl` uses each method, and `spirv-val`
+  accepts its SPIR-V.
+- An input attachment is an `OpTypeImage` with the `Dim` `SubpassData`,
+  `Sampled` 2, and the format `Unknown`, with the `InputAttachment`
+  capability, which each Vulkan 1.0 device has (`vk.xml`).
+  `InputAttachmentMs` has `MS` 1. The variable has the decoration
+  `InputAttachmentIndex` from `@AttachmentIndex(index)`: a draw that reads
+  an input attachment needs it (VUID-vkCmdDraw-OpTypeImage-07468). So
+  `@AttachmentIndex` is necessary on an input attachment and an error on
+  each other variable. `load` is `OpImageRead` at the coordinate (0, 0),
+  relative to the fragment, with the `Sample` operand on an
+  `InputAttachmentMs`. It needs no "without format" capability. Its
+  descriptor type is `VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT` (10). A render
+  pass that `vkCmdBeginRendering` begins can read an input attachment only
+  with the `dynamicRenderingLocalRead` feature; the shader is the same.
+  `test/shaders/input_attachments.c3sl` uses each method, and `spirv-val`
   accepts its SPIR-V.
 - A texture or an image with layers is an `OpTypeImage` with `Arrayed` 1.
   `Texture2dArray` and `Image2dArray` take a coordinate of three
@@ -2026,6 +2044,7 @@ case:
 | `shader_storage_image_array_dynamic_indexing`, `shader_storage_image_array_non_uniform_indexing` | indexes an array of images with an index that is not a constant |
 | `shader_uniform_texel_buffer_array_dynamic_indexing`, `shader_uniform_texel_buffer_array_non_uniform_indexing` | indexes an array of `TextureBuffer` with an index that is not a constant |
 | `shader_storage_texel_buffer_array_dynamic_indexing`, `shader_storage_texel_buffer_array_non_uniform_indexing` | indexes an array of `ImageBuffer` with an index that is not a constant |
+| `shader_input_attachment_array_dynamic_indexing`, `shader_input_attachment_array_non_uniform_indexing` | indexes an array of input attachments with an index that is not a constant |
 | `shader_uniform_buffer_array_dynamic_indexing`, `shader_uniform_buffer_array_non_uniform_indexing` | indexes an array of uniform buffers with an index that is not a constant (section 9.1) |
 | `shader_storage_buffer_array_dynamic_indexing`, `shader_storage_buffer_array_non_uniform_indexing` | indexes an array of storage buffers with an index that is not a constant |
 | `ray_query` | uses a `RayQuery` |

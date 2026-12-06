@@ -51,6 +51,8 @@ bitstruct DeviceFeatures : ulong {
     bool shader_storage_texel_buffer_array_dynamic_indexing;
     bool shader_uniform_texel_buffer_array_non_uniform_indexing;
     bool shader_storage_texel_buffer_array_non_uniform_indexing;
+    bool shader_input_attachment_array_dynamic_indexing;
+    bool shader_input_attachment_array_non_uniform_indexing;
 }
 
 <* One `@Binding` variable that an entry point uses. `count` is the length of a resource array, 1 for one

@@ -305,6 +305,10 @@ fn void Writer.add_capability(&self, uint capability) {
             self.features.shader_uniform_texel_buffer_array_non_uniform_indexing = true;
         case CAPABILITY_STORAGE_TEXEL_BUFFER_ARRAY_NON_UNIFORM_INDEXING:
             self.features.shader_storage_texel_buffer_array_non_uniform_indexing = true;
+        case CAPABILITY_INPUT_ATTACHMENT_ARRAY_DYNAMIC_INDEXING:
+            self.features.shader_input_attachment_array_dynamic_indexing = true;
+        case CAPABILITY_INPUT_ATTACHMENT_ARRAY_NON_UNIFORM_INDEXING:
+            self.features.shader_input_attachment_array_non_uniform_indexing = true;
         default: break;
     }
 }

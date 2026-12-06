@@ -23,6 +23,7 @@ const uint VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE = 2;
 const uint VK_DESCRIPTOR_TYPE_STORAGE_IMAGE = 3;
 const uint VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER = 4;
 const uint VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER = 5;
+const uint VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT = 10;
 const uint VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER = 6;
 const uint VK_DESCRIPTOR_TYPE_STORAGE_BUFFER = 7;
 const uint VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC = 8;
@@ -237,6 +238,9 @@ fn c3sl::ReflectedBinding reflected_binding(TypeTable* types, ir::Global* global
             binding.descriptor_type = VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER;
         case IMAGE_BUFFER:
             binding.descriptor_type = VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER;
+        case INPUT_ATTACHMENT:
+        case INPUT_ATTACHMENT_MS:
+            binding.descriptor_type = VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT;
         case NONE:
             unreachable("the binding '%s' is not a resource", global.name);
     }

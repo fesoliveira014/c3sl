@@ -82,5 +82,6 @@ attrdef @Storage               = @tag("c3sl.buffer", "storage");
 attrdef @Dynamic               = @tag("c3sl.offset", "dynamic");
 attrdef @BufferArray           = @tag("c3sl.array", "buffers");
 attrdef @Format(format)        = @tag("c3sl.format", format);
+attrdef @AttachmentIndex(index) = @tag("c3sl.attachment_index", index);
 attrdef @Workgroup             = @tag("c3sl.storage", "workgroup");
 attrdef @Std430                = @tag("c3sl.layout", "std430");

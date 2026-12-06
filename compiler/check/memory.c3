@@ -52,6 +52,7 @@ struct GlobalInfo {
     uint constant;
     uint set;
     uint binding;
+    uint attachment_index;
     uint parts_start;
     uint parts_count;
 }
@@ -91,10 +92,13 @@ fn uint Checker.read_global(&self, uint symbol, Decl decl, SourceSpan span) {
             span, "'@BufferArray' needs '@Uniform' or '@Storage'; an array of resources needs no attribute");
         return 0;
     }
-    Tag* format = self.find_tag(attributes, "c3sl.format");
-    if (binding) return self.read_resource_global(symbol, decl, binding, format, span);
-    if (format) {
+    if (binding) return self.read_resource_global(symbol, decl, attributes, span);
+    if (self.find_tag(attributes, "c3sl.format")) {
         self.error(span, "'@Format' is for a storage image with '@Binding(set, binding)'");
+        return 0;
+    }
+    if (self.find_tag(attributes, "c3sl.attachment_index")) {
+        self.error(span, "'@AttachmentIndex' is for an input attachment with '@Binding(set, binding)'");
         return 0;
     }
     Tag* storage = self.find_tag(attributes, "c3sl.storage");

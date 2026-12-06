@@ -51,6 +51,8 @@ typedef TextureCubeArray <Texel> @feat(C3SL) = uint;
 typedef Image2dArray <Texel> @feat(C3SL) = uint;
 typedef TextureBuffer <Texel> @feat(C3SL) = uint;
 typedef ImageBuffer <Texel> @feat(C3SL) = uint;
+typedef InputAttachment <Texel> @feat(C3SL) = uint;
+typedef InputAttachmentMs <Texel> @feat(C3SL) = uint;
 
 fn Texel[<4>] Texture2d.sample(self, Sampler sampler, float[<2>] uv) @feat(C3SL);
 fn Texel[<4>] Texture2d.sample_lod(self, Sampler sampler, float[<2>] uv, float lod) @feat(C3SL);
@@ -183,6 +185,9 @@ fn Texel      ImageBuffer.atomic_or(self, int index, Texel value) @feat(C3SL);
 fn Texel      ImageBuffer.atomic_xor(self, int index, Texel value) @feat(C3SL);
 fn Texel      ImageBuffer.atomic_exchange(self, int index, Texel value) @feat(C3SL);
 fn Texel      ImageBuffer.atomic_compare_exchange(self, int index, Texel compare, Texel value) @feat(C3SL);
+
+fn Texel[<4>] InputAttachment.load(self) @feat(C3SL);
+fn Texel[<4>] InputAttachmentMs.load(self, int sample_index) @feat(C3SL);
 
 fn void              RayQuery.init(
     &self,

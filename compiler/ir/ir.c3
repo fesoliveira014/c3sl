@@ -178,6 +178,7 @@ struct Global {
     uint constant;
     uint set;
     uint binding;
+    uint attachment_index;
     uint parts_start;
     uint parts_count;
 }

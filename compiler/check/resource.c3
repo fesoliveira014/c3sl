@@ -57,6 +57,8 @@ fn ResourceKind resource_named(String name) {
         case "Image2dArray": return IMAGE_2D_ARRAY;
         case "TextureBuffer": return TEXTURE_BUFFER;
         case "ImageBuffer": return IMAGE_BUFFER;
+        case "InputAttachment": return INPUT_ATTACHMENT;
+        case "InputAttachmentMs": return INPUT_ATTACHMENT_MS;
         default: return NONE;
     }
 }
@@ -90,11 +92,14 @@ fn bool Checker.holds_resource(&self, TypeId type) {
 }
 
 <* Read a module variable with `@Binding(set, binding)`: a resource, or an array of resources (language,
-   section 9). `format` is the tag of `@Format`, or null. The result is an index + 1 into `globals`, or 0
-   after an error. *>
-fn uint Checker.read_resource_global(&self, uint symbol, Decl decl, Tag* binding, Tag* format, SourceSpan span) {
+   section 9), with `@Format` on a storage image and `@AttachmentIndex` on an input attachment. The result is
+   an index + 1 into `globals`, or 0 after an error. *>
+fn uint Checker.read_resource_global(&self, uint symbol, Decl decl, AttributeSet attributes, SourceSpan span) {
     Context context = self.decl_context(self.symbols[symbol].decl);
     String name = self.symbols[symbol].name;
+    Tag* binding = self.find_tag(attributes, "c3sl.binding");
+    Tag* format = self.find_tag(attributes, "c3sl.format");
+    Tag* attachment = self.find_tag(attributes, "c3sl.attachment_index");
     if (decl.flags.is_tlocal) {
         self.error(span, "the resource '%s' cannot be 'tlocal'", name);
         return 0;
@@ -130,6 +135,22 @@ fn uint Checker.read_resource_global(&self, uint symbol, Decl decl, Tag* binding
         self.error(self.expr_span(context.file, decl.value), "a resource cannot have an initializer");
         return 0;
     }
+    uint attachment_index = 0;
+    if (info.resource.is_input_attachment()) {
+        if (!attachment) {
+            self.error(span, "the input attachment '%s' needs '@AttachmentIndex(index)'", name);
+            return 0;
+        }
+        ConstValue value = attachment.value;
+        if (value.kind != INT || value.integer < 0 || value.integer > uint::max) {
+            self.error(attachment.span, "'@AttachmentIndex(index)' needs an integer of 0 or more");
+            return 0;
+        }
+        attachment_index = (uint)value.integer;
+    } else if (attachment) {
+        self.error(attachment.span, "'@AttachmentIndex' is for an input attachment, not '%s'", info.name);
+        return 0;
+    }
     uint[2] numbers;
     if (!self.binding_numbers(binding, &numbers)) return 0;
     self.globals.push({
@@ -137,6 +158,7 @@ fn uint Checker.read_resource_global(&self, uint symbol, Decl decl, Tag* binding
         .name    = name,
         .type    = type,
         .kind    = RESOURCE,
+        .attachment_index = attachment_index,
         .set     = numbers[0],
         .binding = numbers[1],
     });
@@ -354,6 +376,7 @@ fn TypeId Checker.check_resource_method(
     if (method == SAMPLE || method == SAMPLE_COMPARE || method == SAMPLE_BIAS || method == SAMPLE_OFFSET) {
         self.note_fragment_use(name);
     }
+    if (self.types.get(receiver).resource.is_input_attachment()) self.note_fragment_use("InputAttachment.load");
     return self.functions[function].result;
 }
 

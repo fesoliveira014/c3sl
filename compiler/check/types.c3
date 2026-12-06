@@ -41,6 +41,8 @@ enum ResourceKind {
     IMAGE_2D_ARRAY,
     TEXTURE_BUFFER,
     IMAGE_BUFFER,
+    INPUT_ATTACHMENT,
+    INPUT_ATTACHMENT_MS,
 }
 
 <* A storage image format: its name in `@Format`, as in a GLSL layout qualifier, its SPIR-V `Image Format`
@@ -82,6 +84,9 @@ fn bool ResourceKind.is_image(self)
 
 <* True for a texel buffer: a resource of the `Dim` Buffer, with an integer index as its coordinate. *>
 fn bool ResourceKind.is_texel_buffer(self) => self == TEXTURE_BUFFER || self == IMAGE_BUFFER;
+
+<* True for an input attachment: the `Dim` SubpassData, read at the position of the fragment. *>
+fn bool ResourceKind.is_input_attachment(self) => self == INPUT_ATTACHMENT || self == INPUT_ATTACHMENT_MS;
 
 <* True for a texture or an image with layers: its coordinate and its size have one more component, the layer. *>
 fn bool ResourceKind.is_layered(self) => self == TEXTURE_2D_ARRAY || self == TEXTURE_CUBE_ARRAY || self == IMAGE_2D_ARRAY;
