@@ -247,8 +247,8 @@ fn void test_compile_shaders_reports_errors() @test {
     messages.tinit();
     String[1] missing = { "test/shaders/no_such_shader.c3sl" };
     CompileOptions options = { .inputs = missing[..], .search_dirs = dirs[..] };
-    if (catch excuse = c3slc::compile_shaders(mem, &options, &messages)) {
-        assert(excuse == c3slc::SOURCE_NOT_FOUND);
+    if (catch err = c3slc::compile_shaders(mem, &options, &messages)) {
+        assert(err == c3slc::SOURCE_NOT_FOUND);
         assert(messages.str_view().contains("c3slc: no file 'test/shaders/no_such_shader.c3sl'"), "%s", messages);
     } else {
         unreachable("a missing file compiled");
@@ -256,8 +256,8 @@ fn void test_compile_shaders_reports_errors() @test {
     messages.clear();
     String[1] bad = { "test/data/reflection_error.c3sl" };
     options.inputs = bad[..];
-    if (catch excuse = c3slc::compile_shaders(mem, &options, &messages)) {
-        assert(excuse == c3slc::SOURCE_ERRORS);
+    if (catch err = c3slc::compile_shaders(mem, &options, &messages)) {
+        assert(err == c3slc::SOURCE_ERRORS);
         assert(messages.str_view().contains("reflection_error.c3sl:3:"), "%s", messages);
     } else {
         unreachable("a file with an error compiled");

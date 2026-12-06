@@ -73,9 +73,9 @@ fn void? find_modules(Compilation* compilation, CompileOptions* options) {
     compilation.without_int64 = options.without_int64;
     foreach (input : options.inputs) {
         SourceId? source = load_source(&compilation.sources, input);
-        if (catch excuse = source) {
+        if (catch err = source) {
             compilation.failed_path = input;
-            return excuse~;
+            return err~;
         }
         compilation.files.push(source);
     }
@@ -176,9 +176,9 @@ fn void? write_spirv(Compilation* compilation, String output_dir, bool debug_lin
             SourceMap* sources = debug_lines ? &compilation.sources : null;
             uint[] words = spirv::write_entry_point(&compilation.program, (uint)index, sources);
             char[] bytes = ((char*)words.ptr)[:words.len * 4];
-            if (catch excuse = file::save(path, bytes)) {
+            if (catch err = file::save(path, bytes)) {
                 compilation.failed_path = path.copy(compilation.allocator);
-                return excuse~;
+                return err~;
             }
         };
     }
@@ -217,9 +217,9 @@ fn void? write_modules(Compilation* compilation, OutStream out) {
    @return "Nothing; SOURCE_ERRORS when the file has lexical errors, or the fault of the file read or of the stream." *>
 fn void? write_tokens(Compilation* compilation, String path, OutStream out) {
     SourceId? source = load_source(&compilation.sources, path);
-    if (catch excuse = source) {
+    if (catch err = source) {
         compilation.failed_path = path;
-        return excuse~;
+        return err~;
     }
     @pool() {
         TokenList tokens = syntax::lex_source(
@@ -244,9 +244,9 @@ fn void? write_tokens(Compilation* compilation, String path, OutStream out) {
    @return "Nothing; SOURCE_ERRORS when the file has errors, or the fault of the file read or of the stream." *>
 fn void? write_tree(Compilation* compilation, String path, OutStream out) {
     SourceId? source = load_source(&compilation.sources, path);
-    if (catch excuse = source) {
+    if (catch err = source) {
         compilation.failed_path = path;
-        return excuse~;
+        return err~;
     }
     @pool() {
         SyntaxTree tree = syntax::parse_source(

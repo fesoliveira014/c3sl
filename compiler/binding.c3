@@ -28,9 +28,9 @@ fn void? write_bindings(Compilation* compilation, String output_dir) {
         @pool() {
             String path = string::tformat("%s/%s.c3", output_dir, short_module_name(function.module_name));
             String text = binding_text(compilation, function.module_name);
-            if (catch excuse = file::save(path, text)) {
+            if (catch err = file::save(path, text)) {
                 compilation.failed_path = path.copy(compilation.allocator);
-                return excuse~;
+                return err~;
             }
         };
     }
