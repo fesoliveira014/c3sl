@@ -26,6 +26,8 @@ fn uint Writer.resource_type(&self, TypeId type, bool depth) {
     uint sampled = info.resource.is_image() ? 2 : 1;
     uint arrayed = info.resource.is_layered() ? 1 : 0;
     if (info.resource == TEXTURE_CUBE_ARRAY) self.add_capability(CAPABILITY_SAMPLED_CUBE_ARRAY);
+    if (info.resource == TEXTURE_BUFFER) self.add_capability(CAPABILITY_SAMPLED_BUFFER);
+    if (info.resource == IMAGE_BUFFER) self.add_capability(CAPABILITY_IMAGE_BUFFER);
     if (check::is_extended_format(info.format)) self.add_capability(CAPABILITY_STORAGE_IMAGE_EXTENDED_FORMATS);
     uint texel = self.type_id(info.element);
     emit(&self.globals, OP_TYPE_IMAGE, {
@@ -85,6 +87,9 @@ fn uint image_dim(ResourceKind kind) {
         case TEXTURE_CUBE:
         case TEXTURE_CUBE_ARRAY:
             return DIM_CUBE;
+        case TEXTURE_BUFFER:
+        case IMAGE_BUFFER:
+            return DIM_BUFFER;
         default:
             return DIM_2D;
     }
@@ -172,10 +177,8 @@ fn uint Writer.image_atomic(&self, Inst* inst, uint[] args) {
     if (non_uniform) {
         self.non_uniform(image_pointer);
         self.non_uniform(texel_pointer);
-        self.index_descriptors(
-            CAPABILITY_STORAGE_IMAGE_ARRAY_DYNAMIC_INDEXING, CAPABILITY_STORAGE_IMAGE_ARRAY_NON_UNIFORM_INDEXING);
     }
-    if (uniform_index) self.add_capability(CAPABILITY_STORAGE_IMAGE_ARRAY_DYNAMIC_INDEXING);
+    if (non_uniform || uniform_index) self.index_resources(self.types.get(image).resource, uniform_index);
     return self.atomic(
         kind:    kind,
         memory:  IMAGE,
@@ -205,29 +208,47 @@ fn uint Writer.resource_value(&self, Inst* inst) {
     uint pointer_type = self.pointer_id(STORAGE_CLASS_UNIFORM_CONSTANT, type);
     uint pointer = self.op(OP_ACCESS_CHAIN, pointer_type, { variable, self.value((ValueId)inst.b) });
     uint value = self.op(OP_LOAD, type, { pointer });
-    if (inst.c == 2) {
-        ResourceKind kind = self.types.get(inst.type).resource;
-        if (kind.is_image()) self.add_capability(CAPABILITY_STORAGE_IMAGE_ARRAY_DYNAMIC_INDEXING);
-        if (kind != ACCELERATION_STRUCTURE && !kind.is_image()) {
-            self.add_capability(CAPABILITY_SAMPLED_IMAGE_ARRAY_DYNAMIC_INDEXING);
-        }
-    }
     if (inst.c == 1) {
         self.non_uniform(pointer);
         self.non_uniform(value);
-        ResourceKind kind = self.types.get(inst.type).resource;
-        bool storage = kind.is_image();
-        if (kind == ACCELERATION_STRUCTURE) {
-            self.add_capability(CAPABILITY_SHADER_NON_UNIFORM);
-        } else if (storage) {
-            self.index_descriptors(
-                CAPABILITY_STORAGE_IMAGE_ARRAY_DYNAMIC_INDEXING, CAPABILITY_STORAGE_IMAGE_ARRAY_NON_UNIFORM_INDEXING);
-        } else {
-            self.index_descriptors(
-                CAPABILITY_SAMPLED_IMAGE_ARRAY_DYNAMIC_INDEXING, CAPABILITY_SAMPLED_IMAGE_ARRAY_NON_UNIFORM_INDEXING);
-        }
     }
+    if (inst.c != 0) self.index_resources(self.types.get(inst.type).resource, inst.c == 2);
     return value;
+}
+
+<* Add the capabilities of an index into an array of resources of `kind` that is not a constant. A uniform
+   index needs only the dynamic indexing capability. An acceleration structure has no such capability. *>
+fn void Writer.index_resources(&self, ResourceKind kind, bool uniform_index) {
+    switch (kind) {
+        case ACCELERATION_STRUCTURE:
+            if (!uniform_index) self.add_capability(CAPABILITY_SHADER_NON_UNIFORM);
+        case TEXTURE_BUFFER:
+            self.index_descriptors(
+                dynamic:       CAPABILITY_UNIFORM_TEXEL_BUFFER_ARRAY_DYNAMIC_INDEXING,
+                non_uniform:   CAPABILITY_UNIFORM_TEXEL_BUFFER_ARRAY_NON_UNIFORM_INDEXING,
+                uniform_index: uniform_index,
+            );
+        case IMAGE_BUFFER:
+            self.index_descriptors(
+                dynamic:       CAPABILITY_STORAGE_TEXEL_BUFFER_ARRAY_DYNAMIC_INDEXING,
+                non_uniform:   CAPABILITY_STORAGE_TEXEL_BUFFER_ARRAY_NON_UNIFORM_INDEXING,
+                uniform_index: uniform_index,
+            );
+        case IMAGE_2D:
+        case IMAGE_3D:
+        case IMAGE_2D_ARRAY:
+            self.index_descriptors(
+                dynamic:       CAPABILITY_STORAGE_IMAGE_ARRAY_DYNAMIC_INDEXING,
+                non_uniform:   CAPABILITY_STORAGE_IMAGE_ARRAY_NON_UNIFORM_INDEXING,
+                uniform_index: uniform_index,
+            );
+        default:
+            self.index_descriptors(
+                dynamic:       CAPABILITY_SAMPLED_IMAGE_ARRAY_DYNAMIC_INDEXING,
+                non_uniform:   CAPABILITY_SAMPLED_IMAGE_ARRAY_NON_UNIFORM_INDEXING,
+                uniform_index: uniform_index,
+            );
+    }
 }
 
 <* A sampled image from a texture and a sampler. It is `NonUniform` when either of them is. *>
@@ -268,8 +289,10 @@ fn uint Writer.resource_method(&self, Inst* inst, uint[] args) {
             };
             return self.op(OP_IMAGE_SAMPLE_DREF_EXPLICIT_LOD, result, operands);
         case FETCH:
+            uint coord = self.value((ValueId)args[1]);
+            if (kind == TEXTURE_BUFFER) return self.op(OP_IMAGE_FETCH, result, { resource, coord });
             uint operand = kind == TEXTURE_2D_MS ? IMAGE_OPERANDS_SAMPLE : IMAGE_OPERANDS_LOD;
-            uint[] operands = { resource, self.value((ValueId)args[1]), operand, self.value((ValueId)args[2]) };
+            uint[] operands = { resource, coord, operand, self.value((ValueId)args[2]) };
             return self.op(OP_IMAGE_FETCH, result, operands);
         case SIZE:
             self.add_capability(CAPABILITY_IMAGE_QUERY);

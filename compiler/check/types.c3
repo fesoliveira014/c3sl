@@ -39,6 +39,8 @@ enum ResourceKind {
     TEXTURE_2D_ARRAY,
     TEXTURE_CUBE_ARRAY,
     IMAGE_2D_ARRAY,
+    TEXTURE_BUFFER,
+    IMAGE_BUFFER,
 }
 
 <* A storage image format: its name in `@Format`, as in a GLSL layout qualifier, its SPIR-V `Image Format`
@@ -74,8 +76,12 @@ fn bool is_extended_format(uint value) {
     return value >= 6 && !(value >= 21 && value <= 24) && !(value >= 30 && value <= 33);
 }
 
-<* True for a storage image: a resource that is loaded and stored by coordinate. *>
-fn bool ResourceKind.is_image(self) => self == IMAGE_2D || self == IMAGE_3D || self == IMAGE_2D_ARRAY;
+<* True for a storage image or a storage texel buffer: a resource that is loaded and stored by coordinate. *>
+fn bool ResourceKind.is_image(self)
+    => self == IMAGE_2D || self == IMAGE_3D || self == IMAGE_2D_ARRAY || self == IMAGE_BUFFER;
+
+<* True for a texel buffer: a resource of the `Dim` Buffer, with an integer index as its coordinate. *>
+fn bool ResourceKind.is_texel_buffer(self) => self == TEXTURE_BUFFER || self == IMAGE_BUFFER;
 
 <* True for a texture or an image with layers: its coordinate and its size have one more component, the layer. *>
 fn bool ResourceKind.is_layered(self) => self == TEXTURE_2D_ARRAY || self == TEXTURE_CUBE_ARRAY || self == IMAGE_2D_ARRAY;

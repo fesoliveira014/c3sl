@@ -21,6 +21,8 @@ const uint VK_SHADER_STAGE_CALLABLE_BIT_KHR = 0x2000;
 const uint VK_DESCRIPTOR_TYPE_SAMPLER = 0;
 const uint VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE = 2;
 const uint VK_DESCRIPTOR_TYPE_STORAGE_IMAGE = 3;
+const uint VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER = 4;
+const uint VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER = 5;
 const uint VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER = 6;
 const uint VK_DESCRIPTOR_TYPE_STORAGE_BUFFER = 7;
 const uint VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC = 8;
@@ -231,6 +233,10 @@ fn c3sl::ReflectedBinding reflected_binding(TypeTable* types, ir::Global* global
         case TEXTURE_2D_ARRAY:
         case TEXTURE_CUBE_ARRAY:
             binding.descriptor_type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+        case TEXTURE_BUFFER:
+            binding.descriptor_type = VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER;
+        case IMAGE_BUFFER:
+            binding.descriptor_type = VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER;
         case NONE:
             unreachable("the binding '%s' is not a resource", global.name);
     }

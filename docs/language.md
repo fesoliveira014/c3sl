@@ -574,6 +574,7 @@ files.
 | `Texture2d{Texel}`, `Texture3d{Texel}`, `TextureCube{Texel}`, `Texture2dMs{Texel}` | A texture that is read through a sampler or fetched by coordinate. `Texel` is `float`, `int`, or `uint`. |
 | `Image2d{Texel}`, `Image3d{Texel}` | A storage image that is loaded and stored by coordinate. |
 | `Texture2dArray{Texel}`, `TextureCubeArray{Texel}`, `Image2dArray{Texel}` | A texture or a storage image with layers. The last component of each coordinate is the layer, and `size` gives the layer count as its last component (section 9). |
+| `TextureBuffer{Texel}`, `ImageBuffer{Texel}` | A uniform texel buffer and a storage texel buffer: a buffer view that is read, or loaded and stored, as texels by an `int` index (section 9). |
 | `Sampler` | A sampler. One type serves normal and depth-compare sampling. |
 | `AccelerationStructure` | A ray tracing acceleration structure. |
 | `RayQuery` | A ray query: a local variable that traces one ray (section 8.6). It is not a resource, but it is usable only in `.c3sl` files too. |
@@ -1307,6 +1308,8 @@ Built-in methods read and write resources:
 | `texture.gather_compare(sampler, uv, reference)` | The depth comparison of the four texels, for a texture of `float`. Any stage. |
 | `texture.levels()`, `texture.samples()` | The number of mip levels, and the number of samples of a `Texture2dMs` |
 | `image.load(coord)`, `image.store(coord, value)` | Storage image access |
+| `buffer.fetch(index)`, `buffer.size()` | Read one texel of a `TextureBuffer`; the number of texels |
+| `buffer.load(index)`, `buffer.store(index, value)`, `buffer.size()` | Storage texel buffer access on an `ImageBuffer`. It also has the atomic methods of an image (section 17.2), and `@Format`. |
 
 When the index of a resource array is not a constant, `c3slc` marks the access
 as non-uniform. The shader author does not write a qualifier for this. A
@@ -1378,6 +1381,18 @@ of `glslc` for the same GLSL code, and `spirv-val` accepts them for Vulkan
   formats, and `spirv-val` accepts its SPIR-V.
 - An array with no fixed length is an `OpTypeRuntimeArray`, with the
   `RuntimeDescriptorArray` capability.
+- A texel buffer is an `OpTypeImage` with the `Dim` `Buffer`: `Sampled` 1
+  for a `TextureBuffer`, with the `SampledBuffer` capability, and
+  `Sampled` 2 for an `ImageBuffer`, with the `ImageBuffer` capability.
+  Each Vulkan 1.0 device has both capabilities (`vk.xml`). Its descriptor
+  type is `VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER` (4) or
+  `VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER` (5). `fetch` is
+  `OpImageFetch` without a `Lod` operand, which the `Buffer` dim does not
+  allow, and `size` is `OpImageQuerySize`. An index into an array of texel
+  buffers that is not a constant needs the texel buffer features, such as
+  `shaderUniformTexelBufferArrayDynamicIndexing`, not the image features.
+  `test/shaders/texel_buffers.c3sl` uses each method, and `spirv-val`
+  accepts its SPIR-V.
 - A texture or an image with layers is an `OpTypeImage` with `Arrayed` 1.
   `Texture2dArray` and `Image2dArray` take a coordinate of three
   components, and `TextureCubeArray` a direction and a layer in four
@@ -2009,6 +2024,8 @@ case:
 | `runtime_descriptor_array` | uses a resource array or an array of buffers without a length |
 | `shader_sampled_image_array_dynamic_indexing`, `shader_sampled_image_array_non_uniform_indexing` | indexes an array of textures or samplers with an index that is not a constant (section 9) |
 | `shader_storage_image_array_dynamic_indexing`, `shader_storage_image_array_non_uniform_indexing` | indexes an array of images with an index that is not a constant |
+| `shader_uniform_texel_buffer_array_dynamic_indexing`, `shader_uniform_texel_buffer_array_non_uniform_indexing` | indexes an array of `TextureBuffer` with an index that is not a constant |
+| `shader_storage_texel_buffer_array_dynamic_indexing`, `shader_storage_texel_buffer_array_non_uniform_indexing` | indexes an array of `ImageBuffer` with an index that is not a constant |
 | `shader_uniform_buffer_array_dynamic_indexing`, `shader_uniform_buffer_array_non_uniform_indexing` | indexes an array of uniform buffers with an index that is not a constant (section 9.1) |
 | `shader_storage_buffer_array_dynamic_indexing`, `shader_storage_buffer_array_non_uniform_indexing` | indexes an array of storage buffers with an index that is not a constant |
 | `ray_query` | uses a `RayQuery` |

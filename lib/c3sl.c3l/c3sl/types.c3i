@@ -49,6 +49,8 @@ typedef Image3d <Texel> @feat(C3SL) = uint;
 typedef Texture2dArray <Texel> @feat(C3SL) = uint;
 typedef TextureCubeArray <Texel> @feat(C3SL) = uint;
 typedef Image2dArray <Texel> @feat(C3SL) = uint;
+typedef TextureBuffer <Texel> @feat(C3SL) = uint;
+typedef ImageBuffer <Texel> @feat(C3SL) = uint;
 
 fn Texel[<4>] Texture2d.sample(self, Sampler sampler, float[<2>] uv) @feat(C3SL);
 fn Texel[<4>] Texture2d.sample_lod(self, Sampler sampler, float[<2>] uv, float lod) @feat(C3SL);
@@ -165,6 +167,22 @@ fn Texel      Image2dArray.atomic_xor(self, int[<3>] coord_layer, Texel value) @
 fn Texel      Image2dArray.atomic_exchange(self, int[<3>] coord_layer, Texel value) @feat(C3SL);
 fn Texel      Image2dArray.atomic_compare_exchange(self, int[<3>] coord_layer, Texel compare, Texel value)
     @feat(C3SL);
+
+fn Texel[<4>] TextureBuffer.fetch(self, int index) @feat(C3SL);
+fn int        TextureBuffer.size(self) @feat(C3SL);
+
+fn Texel[<4>] ImageBuffer.load(self, int index) @feat(C3SL);
+fn void       ImageBuffer.store(self, int index, Texel[<4>] value) @feat(C3SL);
+fn int        ImageBuffer.size(self) @feat(C3SL);
+fn Texel      ImageBuffer.atomic_add(self, int index, Texel value) @feat(C3SL);
+fn Texel      ImageBuffer.atomic_sub(self, int index, Texel value) @feat(C3SL);
+fn Texel      ImageBuffer.atomic_min(self, int index, Texel value) @feat(C3SL);
+fn Texel      ImageBuffer.atomic_max(self, int index, Texel value) @feat(C3SL);
+fn Texel      ImageBuffer.atomic_and(self, int index, Texel value) @feat(C3SL);
+fn Texel      ImageBuffer.atomic_or(self, int index, Texel value) @feat(C3SL);
+fn Texel      ImageBuffer.atomic_xor(self, int index, Texel value) @feat(C3SL);
+fn Texel      ImageBuffer.atomic_exchange(self, int index, Texel value) @feat(C3SL);
+fn Texel      ImageBuffer.atomic_compare_exchange(self, int index, Texel compare, Texel value) @feat(C3SL);
 
 fn void              RayQuery.init(
     &self,

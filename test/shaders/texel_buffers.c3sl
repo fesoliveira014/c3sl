@@ -1,0 +1,23 @@
+module shader_test::texel_buffers;
+import c3sl;
+
+struct Push {
+    uint palette;
+}
+
+TextureBuffer{float}    weights  @Binding(0, 0);
+ImageBuffer{float}      results  @Binding(0, 1) @Format("rgba32f");
+ImageBuffer{uint}       counters @Binding(0, 2) @Format("r32ui");
+TextureBuffer{float}[4] palettes @Binding(0, 3);
+ImageBuffer{int}[]      scratch  @Binding(0, 4);
+
+fn void compute(Push push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {
+    int index = (int)id.x;
+    if (index >= weights.size()) return;
+    float[<4>] weight = weights.fetch(index);
+    float[<4>] tint = palettes[c3sl::uniform(push.palette) % 4].fetch(index % 16);
+    results.store(index, weight * tint);
+    counters.atomic_add(index % counters.size(), 1u);
+    int[<4>] step = { 1, 0, 0, 0 };
+    scratch[id.x % 2].store(index, scratch[0].load(index) + step);
+}

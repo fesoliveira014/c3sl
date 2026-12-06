@@ -297,6 +297,14 @@ fn void Writer.add_capability(&self, uint capability) {
             self.features.shader_storage_buffer_array_non_uniform_indexing = true;
         case CAPABILITY_STORAGE_IMAGE_ARRAY_NON_UNIFORM_INDEXING:
             self.features.shader_storage_image_array_non_uniform_indexing = true;
+        case CAPABILITY_UNIFORM_TEXEL_BUFFER_ARRAY_DYNAMIC_INDEXING:
+            self.features.shader_uniform_texel_buffer_array_dynamic_indexing = true;
+        case CAPABILITY_STORAGE_TEXEL_BUFFER_ARRAY_DYNAMIC_INDEXING:
+            self.features.shader_storage_texel_buffer_array_dynamic_indexing = true;
+        case CAPABILITY_UNIFORM_TEXEL_BUFFER_ARRAY_NON_UNIFORM_INDEXING:
+            self.features.shader_uniform_texel_buffer_array_non_uniform_indexing = true;
+        case CAPABILITY_STORAGE_TEXEL_BUFFER_ARRAY_NON_UNIFORM_INDEXING:
+            self.features.shader_storage_texel_buffer_array_non_uniform_indexing = true;
         default: break;
     }
 }

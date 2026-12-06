@@ -55,6 +55,8 @@ fn ResourceKind resource_named(String name) {
         case "Texture2dArray": return TEXTURE_2D_ARRAY;
         case "TextureCubeArray": return TEXTURE_CUBE_ARRAY;
         case "Image2dArray": return IMAGE_2D_ARRAY;
+        case "TextureBuffer": return TEXTURE_BUFFER;
+        case "ImageBuffer": return IMAGE_BUFFER;
         default: return NONE;
     }
 }

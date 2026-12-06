@@ -313,3 +313,46 @@ fn void test_uniform_marker_errors() @test {
     expect_check_error(
         compute_text("", "float x = c3sl::uniform(1.0f);"), "'uniform' takes an integer", "uniform(1.0f)");
 }
+
+const String TEXEL_BUFFERS = `
+TextureBuffer{float}    weights  @Binding(0, 0);
+ImageBuffer{uint}       counters @Binding(0, 1) @Format("r32ui");
+TextureBuffer{float}[4] palettes @Binding(0, 2);
+ImageBuffer{int}[2]     scratch  @Binding(0, 3);
+`;
+
+const String TEXEL_BUFFER_METHODS = TEXEL_BUFFERS +++ `
+fn void compute(uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(1, 1, 1) {
+    int index = (int)id.x;
+    float[<4>] weight = weights.fetch(index) + palettes[1].fetch(weights.size() - 1);
+    counters.atomic_add(index, (uint)weight.x);
+    scratch[0].store(index, scratch[1].load(index));
+}`;
+
+fn void test_texel_buffers_have_the_buffer_dim_and_descriptor_types() @test {
+    uint[] words = spirv_text(TEXEL_BUFFER_METHODS);
+    assert(has_capability(words, spirv::CAPABILITY_SAMPLED_BUFFER));
+    assert(has_capability(words, spirv::CAPABILITY_IMAGE_BUFFER));
+    assert(count_decorations(words, spirv::DECORATION_NON_UNIFORM) == 0);
+    c3sl::EntryReflection reflection = reflect_shader(TEXEL_BUFFER_METHODS);
+    assert(reflection.bindings.len == 4, "%d", reflection.bindings.len);
+    assert(binding_is(reflection.bindings[0], set: 0, binding: 0, count: 1, descriptor_type: 4));
+    assert(binding_is(reflection.bindings[1], set: 0, binding: 1, count: 1, descriptor_type: 5));
+    assert(binding_is(reflection.bindings[2], set: 0, binding: 2, count: 4, descriptor_type: 4));
+    assert(binding_is(reflection.bindings[3], set: 0, binding: 3, count: 2, descriptor_type: 5));
+    assert(!reflection.features.shader_uniform_texel_buffer_array_dynamic_indexing);
+}
+
+fn void test_a_texel_buffer_index_that_is_not_constant_needs_its_own_features() @test {
+    c3sl::EntryReflection reflection = reflect_shader(TEXEL_BUFFERS +++ `
+fn void compute(uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(1, 1, 1) {
+    float[<4>] color = palettes[c3sl::uniform(id.y) % 4].fetch(0);
+    scratch[id.x % 2].store(0, { (int)color.x, 0, 0, 0 });
+}`);
+    assert(reflection.features.shader_uniform_texel_buffer_array_dynamic_indexing);
+    assert(!reflection.features.shader_uniform_texel_buffer_array_non_uniform_indexing);
+    assert(reflection.features.shader_storage_texel_buffer_array_dynamic_indexing);
+    assert(reflection.features.shader_storage_texel_buffer_array_non_uniform_indexing);
+    assert(!reflection.features.shader_sampled_image_array_dynamic_indexing);
+    assert(!reflection.features.shader_storage_image_array_dynamic_indexing);
+}
