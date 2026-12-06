@@ -134,6 +134,7 @@ struct FunctionInfo {
     uint[2] mesh_limits;
     uint mesh_index_count;
     uint mesh_parts_start;
+    bool early_fragment_tests;
     bool is_builtin;
     bool checked;
     bool generic_instance;

@@ -26,6 +26,8 @@ enum Operation {
     ATOMIC_METHOD,
     BARRIER,
     DISCARD,
+    DEMOTE,
+    IS_HELPER_INVOCATION,
     DERIVATIVE,
     RESOURCE_METHOD,
     RAY_QUERY_METHOD,
@@ -2003,14 +2005,15 @@ fn TypeId Checker.check_function_call(
             span:     span,
         );
     }
-    if (info.is_builtin && name == "discard") {
+    if (info.is_builtin && (name == "discard" || name == "demote" || name == "is_helper_invocation")) {
         if (args.len != 0) {
-            self.error(span, "'discard' takes no arguments");
+            self.error(span, "'%s' takes no arguments", name);
             return POISON_TYPE;
         }
-        self.facts(context.file, id).operation = DISCARD;
-        self.note_fragment_use("discard");
-        return VOID_TYPE;
+        Operation operation = name == "discard" ? DISCARD : name == "demote" ? DEMOTE : IS_HELPER_INVOCATION;
+        self.facts(context.file, id).operation = operation;
+        self.note_fragment_use(name);
+        return operation == IS_HELPER_INVOCATION ? BOOL_TYPE : VOID_TYPE;
     }
     if (info.is_builtin) {
         self.error(span, "the built-in '%s' is not supported yet", name);

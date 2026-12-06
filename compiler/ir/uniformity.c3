@@ -260,6 +260,8 @@ fn Exits Uniformity.walk_inst(&self, Item item, Control control) {
             self.check_reached(item, control, false);
         case CALL:
             varying = self.walk_call(item, inst, args, control) || varying;
+        case IS_HELPER_INVOCATION:
+            varying = true;
         case DISCARD:
         case EMIT_MESH_TASKS:
             if (control.varying) exits = { .returned = true, .cause = control.cause };

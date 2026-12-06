@@ -55,6 +55,8 @@ enum Op {
     ARRAY_LENGTH,
     BARRIER,
     DISCARD,
+    DEMOTE,
+    IS_HELPER_INVOCATION,
     MESH_OUTPUTS,
     EMIT_MESH_TASKS,
     DERIVATIVE,
@@ -210,6 +212,7 @@ struct Function {
     uint[3] local_size;
     uint[2] mesh_limits;
     uint mesh_index_count;
+    bool early_fragment_tests;
     BlockId body;
     List{GpuUse} gpu_uses;
     List{IoVar} io;

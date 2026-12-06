@@ -1,0 +1,19 @@
+module shader_test::fragment_controls;
+import std::atomic, c3sl;
+
+Texture2d{float} albedo  @Binding(0, 0);
+Sampler          linear  @Binding(0, 1);
+uint[]           visible @Binding(0, 2) @Storage;
+
+fn float[<4>] cutout(float[<2>] uv @Location(0), bool helper @HelperInvocation) @Fragment {
+    float[<4>] color = albedo.sample(linear, uv);
+    if (color.w < 0.5f) c3sl::demote();
+    float[<4>] edge = { c3sl::ddx(color.w), c3sl::ddy(color.w), 0.0f, 0.0f };
+    if (helper || c3sl::is_helper_invocation()) return edge;
+    return color + edge;
+}
+
+fn float[<4>] counted(float[<2>] uv @Location(0)) @Fragment @EarlyFragmentTests {
+    atomic::fetch_add(&visible[0], 1u);
+    return albedo.sample(linear, uv);
+}

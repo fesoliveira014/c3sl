@@ -237,6 +237,7 @@ const uint EXECUTION_MODEL_VERTEX = 0;
 const uint EXECUTION_MODEL_FRAGMENT = 4;
 const uint EXECUTION_MODE_ORIGIN_UPPER_LEFT = 7;
 const uint EXECUTION_MODE_DEPTH_REPLACING = 12;
+const uint EXECUTION_MODE_EARLY_FRAGMENT_TESTS = 9;
 const uint STORAGE_CLASS_OUTPUT = 3;
 const uint DECORATION_LOCATION = 30;
 const uint DECORATION_FLAT = 14;
@@ -274,6 +275,7 @@ const uint CAPABILITY_MULTI_VIEWPORT = 57;
 const uint CAPABILITY_SHADER_LAYER = 69;
 const uint CAPABILITY_SHADER_VIEWPORT_INDEX = 70;
 const uint CAPABILITY_MULTI_VIEW = 4439;
+const uint CAPABILITY_DEMOTE_TO_HELPER_INVOCATION = 5379;
 
 // Resources. The values come from spirv.core.grammar.json of the Vulkan SDK 1.4.357.0.
 const ushort OP_TYPE_IMAGE = 25;
@@ -287,6 +289,8 @@ const ushort OP_IMAGE_SAMPLE_DREF_IMPLICIT_LOD = 89;
 const ushort OP_IMAGE_SAMPLE_DREF_EXPLICIT_LOD = 90;
 const ushort OP_IMAGE_FETCH = 95;
 const ushort OP_IMAGE_GATHER = 96;
+const ushort OP_DEMOTE_TO_HELPER_INVOCATION = 5380;
+const ushort OP_IS_HELPER_INVOCATION_EXT = 5381;
 const ushort OP_IMAGE_DREF_GATHER = 97;
 const ushort OP_IMAGE_QUERY_LEVELS = 106;
 const ushort OP_IMAGE_QUERY_SAMPLES = 107;

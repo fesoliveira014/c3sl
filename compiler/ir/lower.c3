@@ -186,6 +186,7 @@ fn void Lowerer.lower_function(&self, uint function, uint target, uint forms_sta
     ir.local_size = self.info.local_size;
     ir.mesh_limits = self.info.mesh_limits;
     ir.mesh_index_count = self.info.mesh_index_count;
+    ir.early_fragment_tests = self.info.early_fragment_tests;
     foreach (io : self.checker.io_vars.array_view()[self.info.io_start:self.info.io_count]) ir.io.push(io);
     self.block = ir.body;
     self.terminated = false;
@@ -740,6 +741,11 @@ fn ValueId Lowerer.lower_call(&self, ExprId id, Expr expr, ExprFacts facts) {
         case DISCARD:
             self.emit({ .op = DISCARD, .type = check::VOID_TYPE });
             return NO_VALUE;
+        case DEMOTE:
+            self.emit({ .op = DEMOTE, .type = check::VOID_TYPE });
+            return NO_VALUE;
+        case IS_HELPER_INVOCATION:
+            return self.emit({ .op = IS_HELPER_INVOCATION, .type = check::BOOL_TYPE });
         case MESH_OUTPUTS:
         case EMIT_MESH_TASKS:
             uint[3] counts;

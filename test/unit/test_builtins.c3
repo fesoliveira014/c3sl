@@ -40,3 +40,32 @@ fn void mesh(Corner[] corners @MeshVertices, uint[<3>][] triangles @MeshTriangle
     c3sl::set_mesh_outputs(0, 0);
 }`, "'layer' is not a built-in value of a mesh vertex", "layer @");
 }
+
+fn void test_demote_and_early_fragment_tests() @test {
+    uint[] words = spirv_text(`
+fn float[<4>] fragment(float alpha @Location(0)) @Fragment @EarlyFragmentTests {
+    if (alpha < 0.5f) c3sl::demote();
+    return { alpha, 0.0f, 0.0f, c3sl::is_helper_invocation() ? 0.0f : 1.0f };
+}`, "fragment");
+    assert(count_instructions(words, spirv::OP_DEMOTE_TO_HELPER_INVOCATION) == 1);
+    assert(count_instructions(words, spirv::OP_IS_HELPER_INVOCATION_EXT) == 1);
+    assert(count_instructions(words, spirv::OP_TERMINATE_INVOCATION) == 0);
+    assert(has_capability(words, spirv::CAPABILITY_DEMOTE_TO_HELPER_INVOCATION));
+    usz index = 5;
+    bool early = false;
+    while (index < words.len) {
+        uint count = words[index] >> 16;
+        bool is_mode = (ushort)(words[index] & 0xffff) == spirv::OP_EXECUTION_MODE;
+        if (is_mode && words[index + 2] == spirv::EXECUTION_MODE_EARLY_FRAGMENT_TESTS) early = true;
+        index += count;
+    }
+    assert(early);
+}
+
+fn void test_fragment_control_errors() @test {
+    expect_check_error(
+        compute_text("", "c3sl::demote();"), "demote", "compute");
+    expect_check_error(
+        "fn float[<4>] vertex() @Vertex @EarlyFragmentTests { return { 0.0f, 0.0f, 0.0f, 1.0f }; }",
+        "'@EarlyFragmentTests' is only for fragment entry points", "@EarlyFragmentTests");
+}

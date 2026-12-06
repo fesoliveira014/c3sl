@@ -46,6 +46,7 @@ bitstruct DeviceFeatures : ulong {
     bool shader_output_viewport_index;
     bool multi_viewport;
     bool multiview;
+    bool shader_demote_to_helper_invocation;
 }
 
 <* One `@Binding` variable that an entry point uses. `count` is the length of a resource array, 1 for one

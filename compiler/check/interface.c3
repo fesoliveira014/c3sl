@@ -260,6 +260,11 @@ fn void Checker.check_entry_point(&self, uint function) {
     SyntaxTree* tree = self.tree(info.decl.file);
     SourceSpan name_span = tree.span(tree.decl(info.decl.decl).name);
     self.functions.get_ref(function).io_start = (uint)self.io_vars.len();
+    Tag* early = self.find_tag(info.attributes, "c3sl.early_fragment_tests");
+    if (early && info.stage != FRAGMENT) {
+        self.error(early.span, "'@EarlyFragmentTests' is only for fragment entry points");
+    }
+    self.functions.get_ref(function).early_fragment_tests = early != null;
     Tag* local_size = self.find_tag(info.attributes, "c3sl.local_size");
     if (has_workgroups(info.stage)) {
         self.read_local_size(function, local_size, name_span);

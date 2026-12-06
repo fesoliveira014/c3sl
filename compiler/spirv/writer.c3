@@ -276,6 +276,7 @@ fn void Writer.add_capability(&self, uint capability) {
         case CAPABILITY_PHYSICAL_STORAGE_BUFFER_ADDRESSES: self.features.buffer_device_address = true;
         case CAPABILITY_SAMPLED_CUBE_ARRAY: self.features.image_cube_array = true;
         case CAPABILITY_SHADER_LAYER: self.features.shader_output_layer = true;
+        case CAPABILITY_DEMOTE_TO_HELPER_INVOCATION: self.features.shader_demote_to_helper_invocation = true;
         case CAPABILITY_SHADER_VIEWPORT_INDEX: self.features.shader_output_viewport_index = true;
         case CAPABILITY_MULTI_VIEWPORT: self.features.multi_viewport = true;
         case CAPABILITY_MULTI_VIEW: self.features.multiview = true;
@@ -948,6 +949,13 @@ fn void Writer.write_inst(&self, ValueId id) {
         case DISCARD:
             emit(&self.code, OP_TERMINATE_INVOCATION, {});
             self.label(self.new_id());
+        case DEMOTE:
+            self.add_capability(CAPABILITY_DEMOTE_TO_HELPER_INVOCATION);
+            emit(&self.code, OP_DEMOTE_TO_HELPER_INVOCATION, {});
+        case IS_HELPER_INVOCATION:
+            self.add_capability(CAPABILITY_DEMOTE_TO_HELPER_INVOCATION);
+            self.add_extension("SPV_EXT_demote_to_helper_invocation");
+            result = self.op(OP_IS_HELPER_INVOCATION_EXT, self.type_id(inst.type), {});
         case MESH_OUTPUTS:
             emit(&self.code, OP_SET_MESH_OUTPUTS_EXT, { self.value((ValueId)inst.a), self.value((ValueId)inst.b) });
         case EMIT_MESH_TASKS:
@@ -1806,6 +1814,7 @@ fn uint[] Writer.assemble(&self, uint entry) {
     }
     if (f.stage == FRAGMENT) {
         emit(&words, OP_EXECUTION_MODE, { id, EXECUTION_MODE_ORIGIN_UPPER_LEFT });
+        if (f.early_fragment_tests) emit(&words, OP_EXECUTION_MODE, { id, EXECUTION_MODE_EARLY_FRAGMENT_TESTS });
         foreach (&io : f.io) {
             if (io.builtin == FRAG_DEPTH) emit(&words, OP_EXECUTION_MODE, { id, EXECUTION_MODE_DEPTH_REPLACING });
         }

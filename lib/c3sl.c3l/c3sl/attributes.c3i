@@ -11,6 +11,7 @@ attrdef @ClosestHit    = @tag("c3sl.stage", "closest_hit");
 attrdef @AnyHit        = @tag("c3sl.stage", "any_hit");
 attrdef @Intersection  = @tag("c3sl.stage", "intersection");
 attrdef @Callable      = @tag("c3sl.stage", "callable");
+attrdef @EarlyFragmentTests = @tag("c3sl.early_fragment_tests", true);
 
 attrdef @LocalSize(x, y, z)                 = @tag("c3sl.local_size", { x, y, z });
 attrdef @MeshLimits(vertices, primitives)   = @tag("c3sl.mesh_limits", { vertices, primitives });

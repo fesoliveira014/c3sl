@@ -710,6 +710,7 @@ C3 requires that the name of a user attribute starts with an uppercase letter.
 | Attribute | Stage | Phase |
 |---|---|---|
 | `@Vertex`, `@Fragment` | Graphics | 2 |
+| `@EarlyFragmentTests`, with `@Fragment` | Fragment: the depth and stencil tests run before the shader (section 8.2) | Not part of a phase |
 | `@Compute`, with `@LocalSize(x, y, z)` | Compute | 1 |
 | `@Task`, `@Mesh`, with `@LocalSize` and `@MeshLimits(vertices, primitives)` | Mesh shading | 4 |
 | `@RayGeneration`, `@Miss`, `@ClosestHit`, `@AnyHit`, `@Intersection`, `@Callable` | Ray tracing | 4 |
@@ -787,7 +788,7 @@ C3 requires that the name of a user attribute starts with an uppercase letter.
 - A mesh entry point needs `@MeshLimits`, which is legal on it only. A task
   or mesh entry point has no `@Location` parameters (section 8.4).
 - An entry point that is not a fragment shader cannot reach `discard()`,
-  `ddx`, `ddy`, or `fwidth`, directly or through a function call. In the same
+  `demote()`, `is_helper_invocation()`, `ddx`, `ddy`, or `fwidth`, directly or through a function call. In the same
   way, only a mesh shader can reach `set_mesh_outputs`, and only a task
   shader can reach `emit_mesh_tasks`. The error is at the entry point and
   names the function.
@@ -855,6 +856,26 @@ enable the feature. The pixels are correct, and the validation layers
 report no error. `ddx(v)`, `ddy(v)`,
 and `fwidth(v)` take a `float` or a vector of `float` and give the same type.
 They are `OpDPdx`, `OpDPdy`, and `OpFwidth`.
+
+`c3sl::demote()` makes the fragment a helper invocation: it writes no output
+and no memory, but it continues, so the derivatives of the fragments around
+it stay valid. `discard()` ends the fragment, and a derivative after it in
+the same quad is undefined. `demote()` is `OpDemoteToHelperInvocation`, a
+core instruction of SPIR-V 1.6, with the `DemoteToHelperInvocation`
+capability. The reflection data lists `shader_demote_to_helper_invocation`.
+Vulkan 1.3 requires each device to support that feature (`vk.xml`), but the
+host enables it. `c3sl::is_helper_invocation()` tells whether the fragment
+is a helper invocation now, also after `demote()`. It is
+`OpIsHelperInvocationEXT`, with the extension
+`SPV_EXT_demote_to_helper_invocation`. A `@HelperInvocation` input has the
+value at the start of the entry point.
+
+`@EarlyFragmentTests` gives the fragment entry point the execution mode
+`EarlyFragmentTests`. The depth and stencil tests then run before the
+shader, so a fragment that fails them does not run, and does not write to a
+storage buffer or an image. `test/shaders/fragment_controls.c3sl` uses
+`demote()`, `is_helper_invocation()`, and `@EarlyFragmentTests`, and
+`spirv-val` accepts its SPIR-V.
 
 Each input and output is its own SPIR-V `Input` or `Output` variable. A
 user value has a `Location` decoration and a built-in value a `BuiltIn`
@@ -1793,7 +1814,8 @@ Expressions follow C3:
 resource types, the short vector and matrix names, and these built-in
 functions:
 
-- `discard()`; `ddx(v)`, `ddy(v)`, `fwidth(v)` in a fragment shader;
+- `discard()`, `demote()`, `is_helper_invocation()`; `ddx(v)`, `ddy(v)`,
+  `fwidth(v)` in a fragment shader;
 - `inverse(m)` for a matrix;
 - `smoothstep`, `step`, `fract`, `saturate`, which C3 does not have. The
   support library also gives them a body for the host;
@@ -1903,6 +1925,7 @@ case:
 | `shader_output_layer`, `shader_output_viewport_index` | is a vertex shader that writes `@Layer` or `@ViewportIndex` |
 | `multi_viewport` | is a fragment shader that reads `@ViewportIndex` |
 | `multiview` | reads `@ViewIndex` |
+| `shader_demote_to_helper_invocation` | calls `demote()` or `is_helper_invocation()` (section 8.2) |
 | `runtime_descriptor_array` | uses a resource array or an array of buffers without a length |
 | `shader_sampled_image_array_dynamic_indexing`, `shader_sampled_image_array_non_uniform_indexing` | indexes an array of textures or samplers with an index that is not a constant (section 9) |
 | `shader_storage_image_array_dynamic_indexing`, `shader_storage_image_array_non_uniform_indexing` | indexes an array of images with an index that is not a constant |
