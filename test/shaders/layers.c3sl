@@ -1,0 +1,38 @@
+module shader_test::layers;
+import c3sl;
+
+Texture2dArray{float}   cascades @Binding(0, 0);
+TextureCubeArray{float} probes   @Binding(0, 1);
+Image2dArray{uint}      tiles    @Binding(0, 2);
+Sampler                 linear   @Binding(0, 3);
+Texture2dArray{float}[] atlases  @Binding(1, 0);
+
+struct Varyings {
+    float[<4>] position @Position;
+    float[<3>] normal   @Location(0);
+    float[<2>] uv       @Location(1);
+    uint       layer    @Location(2) @Flat;
+}
+
+fn float[<4>] fragment(Varyings input) @Fragment {
+    float layer = (float)input.layer;
+    float shadow = cascades.sample_compare(linear, { input.uv.x, input.uv.y, layer }, 0.5f);
+    float sharp = cascades.sample_compare_lod(linear, { input.uv.x, input.uv.y, 0.0f }, 0.5f, 0.0f);
+    float[<4>] probe = probes.sample(linear, { input.normal.x, input.normal.y, input.normal.z, layer });
+    float[<4>] coarse = probes.sample_lod(linear, { input.normal.x, input.normal.y, input.normal.z, 1.0f }, 2.0f);
+    float far = probes.sample_compare(linear, { input.normal.x, input.normal.y, input.normal.z, 0.0f }, 0.25f);
+    float[<4>] atlas = atlases[input.layer].sample(linear, { input.uv.x, input.uv.y, 1.0f });
+    float[<4>] texel = cascades.fetch({ 1, 2, (int)input.layer }, 0);
+    int[<3>] size = cascades.size(0) + probes.size(0);
+    return probe * shadow * sharp * far + coarse + atlas + texel + (float)size.z;
+}
+
+fn void compute(uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(8, 8, 1) {
+    int[<3>] size = tiles.size();
+    int[<3>] coord = { (int)id.x, (int)id.y, (int)id.z };
+    if (coord.x >= size.x || coord.y >= size.y || coord.z >= size.z) return;
+    uint[<4>] value = tiles.load(coord);
+    tiles.store(coord, value + (uint[<4>]){ 1, 1, 1, 1 });
+    tiles.atomic_add({ 0, 0, coord.z }, 1u);
+    float[<4>] layer = cascades.sample_lod(linear, { 0.5f, 0.5f, (float)coord.z }, 0.0f);
+}

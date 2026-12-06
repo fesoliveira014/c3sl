@@ -220,6 +220,7 @@ fn c3sl::ReflectedBinding reflected_binding(TypeTable* types, ir::Global* global
             binding.descriptor_type = VK_DESCRIPTOR_TYPE_SAMPLER;
         case IMAGE_2D:
         case IMAGE_3D:
+        case IMAGE_2D_ARRAY:
             binding.descriptor_type = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
         case ACCELERATION_STRUCTURE:
             binding.descriptor_type = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
@@ -227,6 +228,8 @@ fn c3sl::ReflectedBinding reflected_binding(TypeTable* types, ir::Global* global
         case TEXTURE_3D:
         case TEXTURE_CUBE:
         case TEXTURE_2D_MS:
+        case TEXTURE_2D_ARRAY:
+        case TEXTURE_CUBE_ARRAY:
             binding.descriptor_type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
         case NONE:
             unreachable("the binding '%s' is not a resource", global.name);

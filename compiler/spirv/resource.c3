@@ -8,8 +8,9 @@ struct SampledImageType {
 }
 
 <* The SPIR-V type of a resource type: `OpTypeSampler`, `OpTypeAccelerationStructureKHR`, or an `OpTypeImage`
-   with an `Unknown` format. A texture is sampled (1) and an image is a storage image (2). `depth` gives the
-   form that depth comparison needs, as glslang writes it. *>
+   with an `Unknown` format. A texture is sampled (1) and an image is a storage image (2). A layered type is
+   `Arrayed`; a cube texture with layers needs `SampledCubeArray`. `depth` gives the form that depth comparison
+   needs, as glslang writes it. *>
 fn uint Writer.resource_type(&self, TypeId type, bool depth) {
     TypeInfo info = *self.types.get(type);
     uint id = self.new_id();
@@ -21,14 +22,13 @@ fn uint Writer.resource_type(&self, TypeId type, bool depth) {
         emit(&self.globals, OP_TYPE_ACCELERATION_STRUCTURE_KHR, { id });
         return id;
     }
-    uint dim = DIM_2D;
-    if (info.resource == TEXTURE_3D || info.resource == IMAGE_3D) dim = DIM_3D;
-    if (info.resource == TEXTURE_CUBE) dim = DIM_CUBE;
     uint multisampled = info.resource == TEXTURE_2D_MS ? 1 : 0;
-    uint sampled = info.resource == IMAGE_2D || info.resource == IMAGE_3D ? 2 : 1;
+    uint sampled = info.resource.is_image() ? 2 : 1;
+    uint arrayed = info.resource.is_layered() ? 1 : 0;
+    if (info.resource == TEXTURE_CUBE_ARRAY) self.add_capability(CAPABILITY_SAMPLED_CUBE_ARRAY);
     uint texel = self.type_id(info.element);
     emit(&self.globals, OP_TYPE_IMAGE, {
-        id, texel, dim, depth ? 1 : 0, 0, multisampled, sampled, IMAGE_FORMAT_UNKNOWN });
+        id, texel, image_dim(info.resource), depth ? 1 : 0, arrayed, multisampled, sampled, IMAGE_FORMAT_UNKNOWN });
     return id;
 }
 
@@ -72,8 +72,21 @@ fn uint Writer.resource_variable(&self, uint index) {
 fn bool Writer.is_storage_image(&self, TypeId type) {
     TypeId resource = self.types.resource_of(type);
     if (resource == check::POISON_TYPE) return false;
-    ResourceKind kind = self.types.get(resource).resource;
-    return kind == IMAGE_2D || kind == IMAGE_3D;
+    return self.types.get(resource).resource.is_image();
+}
+
+<* The `Dim` operand of `OpTypeImage` for a texture or an image kind. *>
+fn uint image_dim(ResourceKind kind) {
+    switch (kind) {
+        case TEXTURE_3D:
+        case IMAGE_3D:
+            return DIM_3D;
+        case TEXTURE_CUBE:
+        case TEXTURE_CUBE_ARRAY:
+            return DIM_CUBE;
+        default:
+            return DIM_2D;
+    }
 }
 
 <* The image type of the atomic methods of the image type `image`: the type with the format `R32ui`, `R32i`,
@@ -86,10 +99,10 @@ fn uint Writer.atomic_image_type(&self, TypeId image) {
     TypeId texel = self.flat(info.element);
     uint format = texel == check::FLOAT_TYPE ? IMAGE_FORMAT_R32F
         : texel == check::INT_TYPE ? IMAGE_FORMAT_R32I : IMAGE_FORMAT_R32UI;
-    uint dim = info.resource == IMAGE_3D ? DIM_3D : DIM_2D;
+    uint arrayed = info.resource.is_layered() ? 1 : 0;
     uint texel_type = self.type_id(texel);
     uint id = self.new_id();
-    emit(&self.globals, OP_TYPE_IMAGE, { id, texel_type, dim, 0, 0, 0, 2, format });
+    emit(&self.globals, OP_TYPE_IMAGE, { id, texel_type, image_dim(info.resource), 0, arrayed, 0, 2, format });
     self.atomic_image_types.push({ (uint)image, id });
     return id;
 }
@@ -188,7 +201,7 @@ fn uint Writer.resource_value(&self, Inst* inst) {
         self.non_uniform(pointer);
         self.non_uniform(value);
         ResourceKind kind = self.types.get(inst.type).resource;
-        bool storage = kind == IMAGE_2D || kind == IMAGE_3D;
+        bool storage = kind.is_image();
         if (kind == ACCELERATION_STRUCTURE) {
             self.add_capability(CAPABILITY_SHADER_NON_UNIFORM);
         } else if (storage) {

@@ -36,7 +36,16 @@ enum ResourceKind {
     TEXTURE_2D_MS,
     IMAGE_2D,
     IMAGE_3D,
+    TEXTURE_2D_ARRAY,
+    TEXTURE_CUBE_ARRAY,
+    IMAGE_2D_ARRAY,
 }
+
+<* True for a storage image: a resource that is loaded and stored by coordinate. *>
+fn bool ResourceKind.is_image(self) => self == IMAGE_2D || self == IMAGE_3D || self == IMAGE_2D_ARRAY;
+
+<* True for a texture or an image with layers: its coordinate and its size have one more component, the layer. *>
+fn bool ResourceKind.is_layered(self) => self == TEXTURE_2D_ARRAY || self == TEXTURE_CUBE_ARRAY || self == IMAGE_2D_ARRAY;
 
 enum LayoutState {
     NOT_STARTED,

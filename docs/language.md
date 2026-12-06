@@ -573,6 +573,7 @@ files.
 |---|---|
 | `Texture2d{Texel}`, `Texture3d{Texel}`, `TextureCube{Texel}`, `Texture2dMs{Texel}` | A texture that is read through a sampler or fetched by coordinate. `Texel` is `float`, `int`, or `uint`. |
 | `Image2d{Texel}`, `Image3d{Texel}` | A storage image that is loaded and stored by coordinate. |
+| `Texture2dArray{Texel}`, `TextureCubeArray{Texel}`, `Image2dArray{Texel}` | A texture or a storage image with layers. The last component of each coordinate is the layer, and `size` gives the layer count as its last component (section 9). |
 | `Sampler` | A sampler. One type serves normal and depth-compare sampling. |
 | `AccelerationStructure` | A ray tracing acceleration structure. |
 | `RayQuery` | A ray query: a local variable that traces one ray (section 8.6). It is not a resource, but it is usable only in `.c3sl` files too. |
@@ -1295,6 +1296,14 @@ of `glslc` for the same GLSL code, and `spirv-val` accepts them for Vulkan
   (`GL_EXT_shader_image_load_formatted`).
 - An array with no fixed length is an `OpTypeRuntimeArray`, with the
   `RuntimeDescriptorArray` capability.
+- A texture or an image with layers is an `OpTypeImage` with `Arrayed` 1.
+  `Texture2dArray` and `Image2dArray` take a coordinate of three
+  components, and `TextureCubeArray` a direction and a layer in four
+  components. `TextureCubeArray` adds the `SampledCubeArray` capability,
+  which needs the `imageCubeArray` feature (`vk.xml`).
+  `TextureCubeArray` has no `fetch` and no `sample_compare_lod`, as
+  `TextureCube` has none. `test/shaders/layers.c3sl` uses each method, and
+  `spirv-val` accepts its SPIR-V.
 - `sample_compare` and `sample_compare_lod` make the sampled image from the
   `Depth` 1 form of the image type, as `glslang` does. They are
   `OpImageSampleDrefImplicitLod` and `OpImageSampleDrefExplicitLod` with
@@ -1839,6 +1848,7 @@ case:
 | `shader_uniform_buffer_array_dynamic_indexing`, `shader_uniform_buffer_array_non_uniform_indexing` | indexes an array of uniform buffers with an index that is not a constant (section 9.1) |
 | `shader_storage_buffer_array_dynamic_indexing`, `shader_storage_buffer_array_non_uniform_indexing` | indexes an array of storage buffers with an index that is not a constant |
 | `ray_query` | uses a `RayQuery` |
+| `image_cube_array` | uses a `TextureCubeArray` (section 9) |
 | `buffer_device_address` | reads or writes through a `GpuPtr` (section 9.1) |
 | `vertex_pipeline_stores_and_atomics`, `fragment_stores_and_atomics` | is a vertex or a fragment entry point that changes a storage buffer or an image (section 9.1) |
 | `uniform_buffer_standard_layout` | has a uniform buffer whose type passes the std430 rules but not the std140 rules (section 9.1) |

@@ -46,6 +46,9 @@ typedef TextureCube <Texel> @feat(C3SL) = uint;
 typedef Texture2dMs <Texel> @feat(C3SL) = uint;
 typedef Image2d <Texel> @feat(C3SL) = uint;
 typedef Image3d <Texel> @feat(C3SL) = uint;
+typedef Texture2dArray <Texel> @feat(C3SL) = uint;
+typedef TextureCubeArray <Texel> @feat(C3SL) = uint;
+typedef Image2dArray <Texel> @feat(C3SL) = uint;
 
 fn Texel[<4>] Texture2d.sample(self, Sampler sampler, float[<2>] uv) @feat(C3SL);
 fn Texel[<4>] Texture2d.sample_lod(self, Sampler sampler, float[<2>] uv, float lod) @feat(C3SL);
@@ -93,6 +96,34 @@ fn Texel      Image3d.atomic_or(self, int[<3>] coord, Texel value) @feat(C3SL);
 fn Texel      Image3d.atomic_xor(self, int[<3>] coord, Texel value) @feat(C3SL);
 fn Texel      Image3d.atomic_exchange(self, int[<3>] coord, Texel value) @feat(C3SL);
 fn Texel      Image3d.atomic_compare_exchange(self, int[<3>] coord, Texel compare, Texel value) @feat(C3SL);
+
+fn Texel[<4>] Texture2dArray.sample(self, Sampler sampler, float[<3>] uv_layer) @feat(C3SL);
+fn Texel[<4>] Texture2dArray.sample_lod(self, Sampler sampler, float[<3>] uv_layer, float lod) @feat(C3SL);
+fn float      Texture2dArray.sample_compare(self, Sampler sampler, float[<3>] uv_layer, float reference) @feat(C3SL);
+fn float      Texture2dArray.sample_compare_lod(
+    self, Sampler sampler, float[<3>] uv_layer, float reference, float lod) @feat(C3SL);
+fn Texel[<4>] Texture2dArray.fetch(self, int[<3>] coord_layer, int lod) @feat(C3SL);
+fn int[<3>]   Texture2dArray.size(self, int lod) @feat(C3SL);
+
+fn Texel[<4>] TextureCubeArray.sample(self, Sampler sampler, float[<4>] direction_layer) @feat(C3SL);
+fn Texel[<4>] TextureCubeArray.sample_lod(self, Sampler sampler, float[<4>] direction_layer, float lod) @feat(C3SL);
+fn float      TextureCubeArray.sample_compare(
+    self, Sampler sampler, float[<4>] direction_layer, float reference) @feat(C3SL);
+fn int[<3>]   TextureCubeArray.size(self, int lod) @feat(C3SL);
+
+fn Texel[<4>] Image2dArray.load(self, int[<3>] coord_layer) @feat(C3SL);
+fn void       Image2dArray.store(self, int[<3>] coord_layer, Texel[<4>] value) @feat(C3SL);
+fn int[<3>]   Image2dArray.size(self) @feat(C3SL);
+fn Texel      Image2dArray.atomic_add(self, int[<3>] coord_layer, Texel value) @feat(C3SL);
+fn Texel      Image2dArray.atomic_sub(self, int[<3>] coord_layer, Texel value) @feat(C3SL);
+fn Texel      Image2dArray.atomic_min(self, int[<3>] coord_layer, Texel value) @feat(C3SL);
+fn Texel      Image2dArray.atomic_max(self, int[<3>] coord_layer, Texel value) @feat(C3SL);
+fn Texel      Image2dArray.atomic_and(self, int[<3>] coord_layer, Texel value) @feat(C3SL);
+fn Texel      Image2dArray.atomic_or(self, int[<3>] coord_layer, Texel value) @feat(C3SL);
+fn Texel      Image2dArray.atomic_xor(self, int[<3>] coord_layer, Texel value) @feat(C3SL);
+fn Texel      Image2dArray.atomic_exchange(self, int[<3>] coord_layer, Texel value) @feat(C3SL);
+fn Texel      Image2dArray.atomic_compare_exchange(self, int[<3>] coord_layer, Texel compare, Texel value)
+    @feat(C3SL);
 
 fn void              RayQuery.init(
     &self,
