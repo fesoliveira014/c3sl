@@ -83,6 +83,13 @@ enum BuiltinValue {
     RAY_GEOMETRY_INDEX,
     OBJECT_TO_WORLD,
     WORLD_TO_OBJECT,
+    LAYER,
+    VIEWPORT_INDEX,
+    VIEW_INDEX,
+    HELPER_INVOCATION,
+    BASE_VERTEX,
+    BASE_INSTANCE,
+    POINT_COORD,
 }
 
 struct ParamInfo {

@@ -63,6 +63,13 @@ fn BuiltinValue builtin_named(String name) {
         case name == "ray_geometry_index": return RAY_GEOMETRY_INDEX;
         case name == "object_to_world": return OBJECT_TO_WORLD;
         case name == "world_to_object": return WORLD_TO_OBJECT;
+        case name == "layer": return LAYER;
+        case name == "viewport_index": return VIEWPORT_INDEX;
+        case name == "view_index": return VIEW_INDEX;
+        case name == "helper_invocation": return HELPER_INVOCATION;
+        case name == "base_vertex": return BASE_VERTEX;
+        case name == "base_instance": return BASE_INSTANCE;
+        case name == "point_coord": return POINT_COORD;
         default: return NONE;
     }
 }
@@ -85,10 +92,19 @@ fn bool builtin_allowed(BuiltinValue value, Stage stage, bool output) {
         case VERTEX_INDEX:
         case INSTANCE_INDEX:
         case DRAW_INDEX:
+        case BASE_VERTEX:
+        case BASE_INSTANCE:
             return stage == VERTEX && !output;
         case FRONT_FACING:
         case SAMPLE_INDEX:
+        case HELPER_INVOCATION:
+        case POINT_COORD:
             return stage == FRAGMENT && !output;
+        case LAYER:
+        case VIEWPORT_INDEX:
+            return ((stage == VERTEX || stage == MESH) && output) || (stage == FRAGMENT && !output);
+        case VIEW_INDEX:
+            return (stage == VERTEX || stage == FRAGMENT || stage == MESH) && !output;
         case PRIMITIVE_ID:
             return (stage == FRAGMENT && !output) || (stage == MESH && output) || (is_hit_stage(stage) && !output);
         case CULL_PRIMITIVE:
@@ -170,7 +186,10 @@ fn bool Checker.builtin_type_ok(&self, BuiltinValue value, TypeId type) {
             return info.kind == ARRAY && info.element == FLOAT_TYPE;
         case FRONT_FACING:
         case CULL_PRIMITIVE:
+        case HELPER_INVOCATION:
             return type == BOOL_TYPE;
+        case POINT_COORD:
+            return type == self.types.vector(FLOAT_TYPE, 2);
         case SAMPLE_MASK:
             return type == self.types.array(UINT_TYPE, 1);
         case PRIMITIVE_LINE_INDICES:
@@ -208,7 +227,9 @@ fn String Checker.builtin_type_text(&self, BuiltinValue value) {
         case CLIP_DISTANCE: return "an array of 'float'";
         case FRONT_FACING:
         case CULL_PRIMITIVE:
+        case HELPER_INVOCATION:
             return "bool";
+        case POINT_COORD: return "float[<2>]";
         case SAMPLE_MASK: return "uint[1]";
         default: return "uint";
     }
@@ -484,8 +505,9 @@ fn void Checker.add_mesh_part(&self, uint function, IoVar part, AttributeSet att
     if (builtin) {
         part.builtin = builtin_named(builtin.value.text);
         BuiltinValue value = part.builtin;
-        bool allowed = part.per_primitive ? value == PRIMITIVE_ID || value == CULL_PRIMITIVE :
-            value == POSITION || value == POINT_SIZE || value == CLIP_DISTANCE;
+        bool allowed = part.per_primitive
+            ? value == PRIMITIVE_ID || value == CULL_PRIMITIVE || value == LAYER || value == VIEWPORT_INDEX
+            : value == POSITION || value == POINT_SIZE || value == CLIP_DISTANCE;
         if (!allowed) {
             self.error(
                 part.span, "'%s' is not a built-in value of a mesh %s", builtin.value.text,

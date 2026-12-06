@@ -249,6 +249,13 @@ const uint BUILT_IN_CLIP_DISTANCE = 3;
 const uint BUILT_IN_PRIMITIVE_ID = 7;
 const uint BUILT_IN_FRAG_COORD = 15;
 const uint BUILT_IN_FRONT_FACING = 17;
+const uint BUILT_IN_LAYER = 9;
+const uint BUILT_IN_VIEWPORT_INDEX = 10;
+const uint BUILT_IN_POINT_COORD = 16;
+const uint BUILT_IN_HELPER_INVOCATION = 23;
+const uint BUILT_IN_BASE_VERTEX = 4424;
+const uint BUILT_IN_BASE_INSTANCE = 4425;
+const uint BUILT_IN_VIEW_INDEX = 4440;
 const uint BUILT_IN_SAMPLE_ID = 18;
 const uint BUILT_IN_SAMPLE_MASK = 20;
 const uint BUILT_IN_SUBGROUP_SIZE = 36;
@@ -263,6 +270,10 @@ const uint CAPABILITY_GEOMETRY = 2;
 const uint CAPABILITY_CLIP_DISTANCE = 32;
 const uint CAPABILITY_SAMPLE_RATE_SHADING = 35;
 const uint CAPABILITY_DRAW_PARAMETERS = 4427;
+const uint CAPABILITY_MULTI_VIEWPORT = 57;
+const uint CAPABILITY_SHADER_LAYER = 69;
+const uint CAPABILITY_SHADER_VIEWPORT_INDEX = 70;
+const uint CAPABILITY_MULTI_VIEW = 4439;
 
 // Resources. The values come from spirv.core.grammar.json of the Vulkan SDK 1.4.357.0.
 const ushort OP_TYPE_IMAGE = 25;

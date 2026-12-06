@@ -1,0 +1,65 @@
+module shader_test::views;
+import c3sl;
+
+struct VertexOut {
+    float[<4>] position @Position;
+    uint       layer    @Layer;
+    uint       viewport @ViewportIndex;
+    float[<2>] uv       @Location(0);
+}
+
+struct FragmentIn {
+    float[<4>] position @Position;
+    uint       layer    @Layer;
+    uint       viewport @ViewportIndex;
+    uint       view     @ViewIndex;
+    bool       helper   @HelperInvocation;
+    float[<2>] point    @PointCoord;
+    float[<2>] uv       @Location(0);
+}
+
+struct Corner {
+    float[<4>] position @Position;
+}
+
+struct Face {
+    uint layer    @Layer;
+    uint viewport @ViewportIndex;
+}
+
+fn VertexOut vertex(
+    uint index @VertexIndex,
+    uint instance @InstanceIndex,
+    uint first_vertex @BaseVertex,
+    uint first_instance @BaseInstance,
+    uint view @ViewIndex,
+) @Vertex {
+    float x = (float)(index - first_vertex);
+    return {
+        .position = { x, (float)view, 0.0f, 1.0f },
+        .layer = instance - first_instance,
+        .viewport = view,
+        .uv = { x, 0.0f },
+    };
+}
+
+fn float[<4>] fragment(FragmentIn input) @Fragment {
+    if (input.helper) return { 0.0f, 0.0f, 0.0f, 0.0f };
+    float shade = (float)(input.layer + input.viewport + input.view);
+    return { input.point.x, input.point.y, input.uv.x, shade };
+}
+
+fn void mesh(
+    uint index @LocalInvocationIndex,
+    uint view @ViewIndex,
+    Corner[] corners @MeshVertices,
+    uint[<3>][] triangles @MeshTriangles,
+    Face[] faces @MeshPrimitives,
+) @Mesh @LocalSize(3, 1, 1) @MeshLimits(3, 1) {
+    c3sl::set_mesh_outputs(3, 1);
+    corners[index].position = { (float)index, 0.0f, 0.0f, 1.0f };
+    if (index == 0) {
+        triangles[0] = { 0, 1, 2 };
+        faces[0] = { .layer = view, .viewport = 1 };
+    }
+}

@@ -722,7 +722,11 @@ C3 requires that the name of a user attribute starts with an uppercase letter.
 | `@Flat`, `@NoPerspective`, `@Centroid`, `@Sample` | Interpolation. An integer input of a fragment shader must be `@Flat`. |
 | `@Push` | The parameter is the push constant block |
 | `@Position`, `@PointSize`, `@ClipDistance` | Vertex and mesh outputs. In a fragment input, `@Position` is the fragment coordinate. |
-| `@VertexIndex`, `@InstanceIndex`, `@DrawIndex` | Vertex inputs |
+| `@VertexIndex`, `@InstanceIndex`, `@DrawIndex`, `@BaseVertex`, `@BaseInstance` | Vertex inputs, of the type `uint` |
+| `@Layer`, `@ViewportIndex` | `uint` outputs of a vertex shader, members of the primitive struct of a mesh shader, and fragment inputs. They select the layer of a layered framebuffer and the viewport. |
+| `@ViewIndex` | A `uint` input of the vertex, fragment, and mesh stages: the view of a multiview render pass |
+| `@HelperInvocation` | A `bool` fragment input: `true` in a helper invocation, which computes derivatives and writes nothing |
+| `@PointCoord` | A `float[<2>]` fragment input: the position in a point primitive |
 | `@FrontFacing`, `@SampleIndex`, `@PrimitiveId` | Fragment inputs. `@PrimitiveId` is also a member of the primitive struct of a mesh shader, and an input of the intersection, any hit, and closest hit stages. |
 | `@CullPrimitive` | A member of the primitive struct of a mesh shader: `true` drops the primitive (section 8.4) |
 | `@PerPrimitive` | A fragment input that receives a member of the primitive struct of a mesh shader (section 8.4) |
@@ -867,8 +871,17 @@ struct result is stored member by member. `c3slc` also writes these rules.
 - A fragment entry point has the execution mode `OriginUpperLeft`, and
   `DepthReplacing` when it writes `@FragDepth`.
 - A built-in value adds its capability: `ClipDistance` for `@ClipDistance`,
-  `DrawParameters` for `@DrawIndex`, `SampleRateShading` for `@SampleIndex`
-  and `@Sample`, and `Geometry` for `@PrimitiveId` in a fragment shader.
+  `DrawParameters` for `@DrawIndex`, `@BaseVertex`, and `@BaseInstance`,
+  `SampleRateShading` for `@SampleIndex` and `@Sample`, `Geometry` for
+  `@PrimitiveId` and `@Layer` in a fragment shader, `MultiViewport` for
+  `@ViewportIndex` in a fragment shader, `ShaderLayer` and
+  `ShaderViewportIndex` for the two outputs of a vertex shader, and
+  `MultiView` for `@ViewIndex`. A mesh shader writes `@Layer` and
+  `@ViewportIndex` with `MeshShadingEXT` alone; Vulkan requires them in the
+  primitive struct there (VUID-Layer-Layer-07039 and
+  VUID-ViewportIndex-ViewportIndex-07060). `vk.xml` gives the feature of
+  each capability, and `test/shaders/views.c3sl` uses each value. `spirv-val`
+  accepts its SPIR-V.
 
 A vertex input with `@Location(n)` is a vertex attribute. A host library
 without vertex input state reads vertex data through a `GpuPtr` instead,
@@ -899,7 +912,7 @@ has at most one parameter of each kind:
 |---|---|---|
 | `@MeshVertices` | A vertex struct. Each member has `@Location(n)` or one of the built-in values `@Position`, `@PointSize`, and `@ClipDistance`. | The first limit |
 | `@MeshTriangles` | The vertex indices of one primitive: `uint[<3>]` for triangles, `uint[<2>]` for lines, or `uint` for points. Without this parameter, the primitives are triangles. | The second limit |
-| `@MeshPrimitives` | A primitive struct. Each member has `@Location(n)` or one of the built-in values `@PrimitiveId` and `@CullPrimitive`. | The second limit |
+| `@MeshPrimitives` | A primitive struct. Each member has `@Location(n)` or one of the built-in values `@PrimitiveId`, `@CullPrimitive`, `@Layer`, and `@ViewportIndex`. | The second limit |
 
 - `c3sl::set_mesh_outputs(vertex_count, primitive_count)` sets the number of
   vertices and primitives that the workgroup writes. Only a mesh shader can
@@ -1885,8 +1898,11 @@ case:
 | `shader_subgroup_rotate`, `shader_subgroup_rotate_clustered` | calls `subgroup_rotate` or `subgroup_clustered_rotate` (section 17.5) |
 | `sample_rate_shading` | reads `@SampleIndex` |
 | `shader_clip_distance` | writes `@ClipDistance` |
-| `shader_draw_parameters` | reads `@DrawIndex` |
-| `geometry_shader` | is a fragment shader that reads `@PrimitiveId` |
+| `shader_draw_parameters` | reads `@DrawIndex`, `@BaseVertex`, or `@BaseInstance` |
+| `geometry_shader` | is a fragment shader that reads `@PrimitiveId` or `@Layer` |
+| `shader_output_layer`, `shader_output_viewport_index` | is a vertex shader that writes `@Layer` or `@ViewportIndex` |
+| `multi_viewport` | is a fragment shader that reads `@ViewportIndex` |
+| `multiview` | reads `@ViewIndex` |
 | `runtime_descriptor_array` | uses a resource array or an array of buffers without a length |
 | `shader_sampled_image_array_dynamic_indexing`, `shader_sampled_image_array_non_uniform_indexing` | indexes an array of textures or samplers with an index that is not a constant (section 9) |
 | `shader_storage_image_array_dynamic_indexing`, `shader_storage_image_array_non_uniform_indexing` | indexes an array of images with an index that is not a constant |

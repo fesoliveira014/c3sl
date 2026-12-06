@@ -275,6 +275,10 @@ fn void Writer.add_capability(&self, uint capability) {
         case CAPABILITY_RAY_QUERY_KHR: self.features.ray_query = true;
         case CAPABILITY_PHYSICAL_STORAGE_BUFFER_ADDRESSES: self.features.buffer_device_address = true;
         case CAPABILITY_SAMPLED_CUBE_ARRAY: self.features.image_cube_array = true;
+        case CAPABILITY_SHADER_LAYER: self.features.shader_output_layer = true;
+        case CAPABILITY_SHADER_VIEWPORT_INDEX: self.features.shader_output_viewport_index = true;
+        case CAPABILITY_MULTI_VIEWPORT: self.features.multi_viewport = true;
+        case CAPABILITY_MULTI_VIEW: self.features.multiview = true;
         case CAPABILITY_IMAGE_GATHER_EXTENDED: self.features.shader_image_gather_extended = true;
         case CAPABILITY_UNIFORM_BUFFER_ARRAY_DYNAMIC_INDEXING:
             self.features.shader_uniform_buffer_array_dynamic_indexing = true;
@@ -1579,15 +1583,34 @@ fn uint builtin_decoration(BuiltinValue value, Stage stage) {
         case RAY_GEOMETRY_INDEX: return BUILT_IN_RAY_GEOMETRY_INDEX_KHR;
         case OBJECT_TO_WORLD: return BUILT_IN_OBJECT_TO_WORLD_KHR;
         case WORLD_TO_OBJECT: return BUILT_IN_WORLD_TO_OBJECT_KHR;
+        case LAYER: return BUILT_IN_LAYER;
+        case VIEWPORT_INDEX: return BUILT_IN_VIEWPORT_INDEX;
+        case VIEW_INDEX: return BUILT_IN_VIEW_INDEX;
+        case HELPER_INVOCATION: return BUILT_IN_HELPER_INVOCATION;
+        case BASE_VERTEX: return BUILT_IN_BASE_VERTEX;
+        case BASE_INSTANCE: return BUILT_IN_BASE_INSTANCE;
+        case POINT_COORD: return BUILT_IN_POINT_COORD;
         case NONE: unreachable("not a built-in value");
     }
 }
 
-<* The capability that a built-in value needs, or 0. *>
+<* The capability that a built-in value needs, or 0. A mesh shader writes `@Layer` and `@ViewportIndex` with
+   `MeshShadingEXT`; a vertex shader needs `ShaderLayer` or `ShaderViewportIndex`, and a fragment shader reads
+   them with `Geometry` or `MultiViewport`, as `glslang` writes them. *>
 fn uint builtin_capability(BuiltinValue value, Stage stage) {
     switch (value) {
         case CLIP_DISTANCE: return CAPABILITY_CLIP_DISTANCE;
-        case DRAW_INDEX: return CAPABILITY_DRAW_PARAMETERS;
+        case DRAW_INDEX:
+        case BASE_VERTEX:
+        case BASE_INSTANCE:
+            return CAPABILITY_DRAW_PARAMETERS;
+        case LAYER:
+            if (stage == VERTEX) return CAPABILITY_SHADER_LAYER;
+            return stage == FRAGMENT ? CAPABILITY_GEOMETRY : 0;
+        case VIEWPORT_INDEX:
+            if (stage == VERTEX) return CAPABILITY_SHADER_VIEWPORT_INDEX;
+            return stage == FRAGMENT ? CAPABILITY_MULTI_VIEWPORT : 0;
+        case VIEW_INDEX: return CAPABILITY_MULTI_VIEW;
         case SAMPLE_INDEX: return CAPABILITY_SAMPLE_RATE_SHADING;
         case PRIMITIVE_ID: return stage == FRAGMENT ? CAPABILITY_GEOMETRY : 0;
         case SUBGROUP_SIZE:
