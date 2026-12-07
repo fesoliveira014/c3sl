@@ -2042,8 +2042,8 @@ functions:
   `fwidth(v)` in a fragment shader;
 - `inverse(m)` for a matrix;
 - `uniform(i)`, which marks an index as dynamically uniform (section 9);
-- `smoothstep`, `step`, `fract`, `saturate`, which C3 does not have. The
-  support library also gives them a body for the host;
+- `smoothstep`, `step`, `fract`, `saturate`, and `inverse_sqrt`, which C3
+  does not have. The support library also gives them a body for the host;
 - `is_nan(v)`, `is_inf(v)`, and `is_finite(v)` of a float vector, which give
   a `bool` for each component. The C3 functions `math::is_nan`,
   `math::is_inf`, and `math::is_finite` take a scalar only. These also have
@@ -2163,9 +2163,9 @@ the operands and results of float instructions are not NaN or infinity.
 `test/shaders/math.c3sl` calls each function, and `spirv-val` accepts its
 SPIR-V.
 
-The support library declares `fract`, `saturate`, `step`, and `smoothstep`
-with a body in the interface file `c3sl/math.c3i`. `c3c` uses the body on
-the host, and `c3slc` uses the GLSL.std.450 instruction.
+The support library declares `fract`, `saturate`, `step`, `smoothstep`, and
+the other functions with a host body in the interface file `c3sl/math.c3i`.
+`c3c` uses the body on the host, and `c3slc` uses the SPIR-V instruction.
 
 ## 14. Device features
 

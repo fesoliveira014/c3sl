@@ -18,7 +18,7 @@ fn float[<4>] fragment(QuadPush push @Push, float[<2>] uv @Location(0), uint mas
     int bits = mask.popcount() + mask.clz() + mask.ctz() + (int)bits::reverse(mask);
     float s = math::sinh(x) + math::cosh(x) + math::tanh(x) + math::asinh(x) + math::acosh(x + 1.0f);
     s += math::atanh(x * 0.5f) + math::atan2(x, 2.0f) + math::deg_to_rad(x) + math::rad_to_deg(x);
-    s += math::hypot(x, 2.0f) + math::sqr(x);
+    s += math::hypot(x, 2.0f) + math::sqr(x) + c3sl::inverse_sqrt(x) + c3sl::inverse_sqrt(v).y;
     float[<3>] picked = math::select(lt, v, n);
     uint key = bitcast(x, uint) ^ bitcast(v, uint[<3>]).y;
     float total = a + b + c + d + e + (float)f + (float)g + h.x + k + n.x + (float)bits + s + picked.y;

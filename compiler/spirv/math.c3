@@ -19,6 +19,7 @@ fn uint glsl_std_instruction(MathFunction function, TypeKind kind, bool signed) 
         case LOG2: return 30;
         case POW: return 26;
         case SQRT: return 31;
+        case INVERSE_SQRT: return 32;
         case ABS: return real ? 4 : 5;
         case SIGN: return real ? 6 : 7;
         case FLOOR: return 8;

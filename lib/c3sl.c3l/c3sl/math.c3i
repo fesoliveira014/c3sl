@@ -5,6 +5,10 @@ import std::math;
    @require values::@is_floatlike(x) : "x must be a float or a float vector" *>
 macro fract(x) => x - math::floor(x);
 
+<* 1 divided by the square root of each component.
+   @require values::@is_floatlike(x) : "x must be a float or a float vector" *>
+macro inverse_sqrt(x) => 1 / math::sqrt(x);
+
 <* Each component clamped to the range 0 to 1.
    @require values::@is_floatlike(x) : "x must be a float or a float vector" *>
 macro saturate(x) => math::clamp(x, ($Typeof(x))0, ($Typeof(x))1);

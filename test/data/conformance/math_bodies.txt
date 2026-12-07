@@ -48,3 +48,7 @@ fv = fv.refract(fv);
 f = fv.refract(fv, f);
 fv = fv.refract(fv, fv);
 f = f.refract(f, f);
+# inverse_sqrt.
+f = c3sl::inverse_sqrt(f); fv = c3sl::inverse_sqrt(fv); d = c3sl::inverse_sqrt(d);
+f = c3sl::inverse_sqrt(i);
+f = c3sl::inverse_sqrt(f, f);

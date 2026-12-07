@@ -89,6 +89,11 @@ fn void test_normalized_packing_on_host() @test {
     }
 }
 
+fn void test_inverse_sqrt_on_host() @test {
+    assert(c3sl::inverse_sqrt(4.0f) == 0.5f);
+    assert(c3sl::inverse_sqrt((Vec2f){ 16.0f, 0.25f }) == { 0.25f, 2.0f });
+}
+
 fn void test_push_is_aligned_checks_each_pushed_pointer() @test {
     EntryReflection reflection = {
         .push_size     = 20,
