@@ -10,11 +10,12 @@ is [`gpu.c3l`](https://github.com/fesoliveira014/gpu.c3l). The project targets
 
 ## Status
 
-c3sl v0.4.0 (2026-12-06) implements the design: the compute, graphics,
+c3sl v0.5.0 (2026-12-07) implements the design: the compute, graphics,
 mesh, and ray tracing stages, the language breadth, the run-time compile
 (`lib/c3slc.c3l`), the six designed items of language section 17, the
 uniform and storage buffer bindings of language section 9.1, arrays of
-buffers, layered textures, texel buffers, input attachments, and the `-g`
+buffers, layered textures, texel buffers, input attachments, the bit and pack
+functions of language section 13, the `--depfile` output, and the `-g`
 debug information. The proposal at the end of language section 5.2
 (decision 17) is open and not implemented.
 Phase 6, the Shokado backend, stays deferred. `gpu.c3l` is the main user: it
