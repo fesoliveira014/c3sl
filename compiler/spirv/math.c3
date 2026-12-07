@@ -67,6 +67,8 @@ fn uint Writer.math(&self, Inst* inst, uint[] args) {
     if (function == POPCOUNT) return self.op(OP_BIT_COUNT, result, operands.array_view());
     if (function == IS_NAN) return self.op(OP_IS_NAN, result, operands.array_view());
     if (function == IS_INF) return self.op(OP_IS_INF, result, operands.array_view());
+    if (function == OR) return self.op(OP_ANY, result, operands.array_view());
+    if (function == AND) return self.op(OP_ALL, result, operands.array_view());
     if (function == TRANSPOSE) return self.op(OP_TRANSPOSE, result, operands.array_view());
     if (function == SELECT) return self.op(OP_SELECT, result, operands.array_view());
     TypeId operand = self.types.scalar_of(self.flat(self.function.type_of((ValueId)args[0])));

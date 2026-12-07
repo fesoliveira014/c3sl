@@ -2082,6 +2082,9 @@ meaning, so a shared function can call them on both sides:
 - vector methods: `.dot`, `.cross` (3 elements only), `.length`,
   `.distance`, `.normalize`, `.lerp`, `.reflect`, `.sum`, `.product`, `.min`,
   `.max`, and the `comp_*` comparisons;
+- the methods `.or()` and `.and()` of a `bool` vector, which give a `bool`:
+  true when one component is true, or when all are, as in
+  `c3sl::is_nan(v).or()`;
 - the integer method `.popcount()` of an `int` or a `uint`, which gives an
   `int`. Vulkan has the instruction for 32-bit integers only
   (VUID-RuntimeSpirv-None-10824), so another width is an error;
@@ -2130,6 +2133,7 @@ a `double` argument is an error. The other functions also take `double`.
 order. `copysign` and the other names of `std::math` are host-only.
 `math::lerp` is `@private` in C3 0.8.6, so `c3c` and `c3slc` both reject a
 call of it. The vector method `.lerp` has the same meaning.
+`.or()` and `.and()` are `OpAny` and `OpAll`.
 `is_nan` and `is_inf` are `OpIsNan` and `OpIsInf`. `is_finite` is the
 opposite of both together, because `OpIsFinite` needs the `Kernel`
 capability. `c3slc` does not declare the SPIR-V execution mode

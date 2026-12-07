@@ -74,6 +74,8 @@ enum MathFunction {
     IS_NAN,
     IS_INF,
     IS_FINITE,
+    OR,
+    AND,
 }
 
 <* The number of arguments of a function, the receiver of a method included. *>
@@ -452,6 +454,26 @@ fn TypeId Checker.check_float_test(
     facts.operation = MATH;
     facts.index = (uint)function.ordinal;
     return vector ? self.types.vector(BOOL_TYPE, self.types.get(flat).length) : BOOL_TYPE;
+}
+
+<* `mask.or()` or `mask.and()` of a vector of bool: true when one element is true, or when all are, as in C3. *>
+fn TypeId Checker.check_mask_method(
+    &self, Context context, ExprId id, MathFunction function, uint[] args, TypeId receiver, SourceSpan span
+) {
+    String name = function == OR ? "or" : "and";
+    if (self.types.scalar_of(self.types.flat(receiver)) != BOOL_TYPE) {
+        self.error(span, "c3sl has '%s' for a vector of bool only, not for '%s'", name, self.types.name(receiver));
+        return POISON_TYPE;
+    }
+    if (args.len != 0) {
+        self.error(span, "'%s' takes no arguments", name);
+        return POISON_TYPE;
+    }
+    ExprFacts* facts = self.facts(context.file, id);
+    facts.operation = MATH;
+    facts.index = (uint)function.ordinal;
+    facts.function = 1;
+    return BOOL_TYPE;
 }
 
 <* True when a call of `name` is the C3 macro `bitcast`: the name has no path, and the module does not declare

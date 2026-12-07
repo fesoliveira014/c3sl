@@ -2196,6 +2196,17 @@ fn TypeId Checker.check_method_call(&self, Context context, ExprId id, Expr expr
         if (catch values) return POISON_TYPE;
         return self.check_math(context, id, math, values, receiver, span);
     }
+    if (info.kind == VECTOR && (name == "or" || name == "and")) {
+        self.convert(context, callee.a, receiver);
+        return self.check_mask_method(
+            context:  context,
+            id:       id,
+            function: name == "or" ? MathFunction.OR : MathFunction.AND,
+            args:     tree.ids(expr.list),
+            receiver: receiver,
+            span:     span,
+        );
+    }
     if (flat_kind == MATRIX) {
         return self.check_matrix_method(
             context: context,

@@ -15,3 +15,14 @@ bool[<3>] t = c3sl::is_nan(uv);
 bool[<2>] t = c3sl::is_nan(fv);
 bool[<3>] t = c3sl::is_nan({ 1.0f, f, f });
 import std::math; @@ fv = math::select(c3sl::is_finite(fv), fv, fv * 0);
+# The methods .or() and .and() of a bool vector.
+bool t = c3sl::is_nan(fv).or(); t = c3sl::is_finite(fv).and();
+bool t = fv.comp_lt(fv * 2).or();
+bool[<2>] m = { true, false }; if (m.or() && !m.and()) f = 1;
+bool[<4>] m; bool t = m.or() | m.and();
+bool[<3>] m; bool t = m.or(m);
+bool[<3>] m; f = m.or();
+bool m; bool t = m.or();
+bool t = fv.or();
+reject: i = (int)uv.or(); # c3sl has the reductions of a bool vector only
+typedef Mask = bool[<3>]; @@ Mask m; bool t = m.or();

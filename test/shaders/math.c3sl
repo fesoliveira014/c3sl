@@ -25,6 +25,6 @@ fn float[<4>] fragment(QuadPush push @Push, float[<2>] uv @Location(0), uint mas
     total += bitcast(key, float);
     if (math::is_nan(total) || math::is_inf(total) || !math::is_finite(x)) total = 0.0f;
     v = math::select(c3sl::is_nan(v), n, v);
-    if (c3sl::is_finite(v)[0] && !c3sl::is_inf(n)[1]) total += v.x;
+    if (c3sl::is_finite(v).and() && !c3sl::is_inf(n).or()) total += v.x;
     return { total, lt[0] ? 1.0f : 0.0f, h.y, 1.0f };
 }
