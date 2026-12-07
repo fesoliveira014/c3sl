@@ -2041,6 +2041,9 @@ functions:
 - `discard()`, `demote()`, `is_helper_invocation()`; `ddx(v)`, `ddy(v)`,
   `fwidth(v)` in a fragment shader;
 - `inverse(m)` for a matrix;
+- `outer_product(column, row)` of two `float` or `double` vectors of the same
+  type: the matrix whose column `i` is `column * row[i]`, as GLSL
+  `outerProduct` (`OpOuterProduct`). It also has a body for the host;
 - `uniform(i)`, which marks an index as dynamically uniform (section 9);
 - `smoothstep`, `step`, `fract`, `saturate`, and `inverse_sqrt`, which C3
   does not have. The support library also gives them a body for the host;

@@ -1835,6 +1835,7 @@ fn TypeId Checker.check_call(&self, Context context, ExprId id, Expr expr) {
                     return self.check_derivative(context, id, name, args, span);
                 }
                 if (name == "inverse") return self.check_inverse(context, id, args, span);
+                if (name == "outer_product") return self.check_outer_product(context, id, args, span);
                 if (name == "uniform") return self.check_uniform(context, id, args, span);
                 SubgroupFunction subgroup;
                 uint form;

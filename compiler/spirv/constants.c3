@@ -364,6 +364,7 @@ const uint CAPABILITY_STORAGE_TEXEL_BUFFER_ARRAY_NON_UNIFORM_INDEXING = 5312;
 const ushort OP_EXT_INST_IMPORT = 11;
 const ushort OP_EXT_INST = 12;
 const ushort OP_DOT = 148;
+const ushort OP_OUTER_PRODUCT = 147;
 const ushort OP_TRANSPOSE = 84;
 const ushort OP_MATRIX_TIMES_SCALAR = 143;
 const ushort OP_MATRIX_TIMES_VECTOR = 145;

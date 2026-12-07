@@ -17,6 +17,20 @@ macro mod(x, y) => x - y * math::floor(x / y);
    @require values::@is_floatlike(x) : "x must be a float or a float vector" *>
 macro saturate(x) => math::clamp(x, ($Typeof(x))0, ($Typeof(x))1);
 
+<* The matrix whose column `i` is `column * row[i]`.
+   @require values::@is_vector(column) && values::@is_floatlike(column) : "column must be a float vector"
+   @require $Typeof(column) == $Typeof(row) : "column and row must have the same type"
+   @require $Typeof(column)::len <= 4 : "C3 has matrices of 2, 3, and 4 columns" *>
+macro outer_product(column, row) {
+    $switch $Typeof(column)::len:
+        $case 2: Matrix2x2{$Typeof(column[0])} result;
+        $case 3: Matrix3x3{$Typeof(column[0])} result;
+        $default: Matrix4x4{$Typeof(column[0])} result;
+    $endswitch
+    foreach (i, factor : row) result = result.set_column((usz)i, column * factor);
+    return result;
+}
+
 <* Two 16-bit floats in a `uint`: `v.x` in the low half and `v.y` in the high half. *>
 macro uint pack_half_2x16(float[<2>] v) => (uint)half_from_float(v.x) | (uint)half_from_float(v.y) << 16;
 

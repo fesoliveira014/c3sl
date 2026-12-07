@@ -277,6 +277,35 @@ fn TypeId Checker.check_matrix_method(
     }
 }
 
+<* `c3sl::outer_product(column, row)`: the matrix whose column `i` is `column * row[i]`, as GLSL `outerProduct`.
+   The matrices of C3 are square, so both vectors have the same type. *>
+fn TypeId Checker.check_outer_product(&self, Context context, ExprId id, uint[] args, SourceSpan span) {
+    ExprId[]? values = self.math_values(context, args);
+    if (catch values) return POISON_TYPE;
+    if (values.len != 2) {
+        self.error(span, "'outer_product' takes 2 arguments");
+        return POISON_TYPE;
+    }
+    TypeId[2] types;
+    foreach (index, value : values) {
+        types[index] = self.check_expr(context, value);
+        if (types[index] == POISON_TYPE) return POISON_TYPE;
+        self.convert(context, value, types[index]);
+    }
+    TypeId vector = self.types.flat(types[0]);
+    TypeId scalar = self.types.scalar_of(vector);
+    if (!self.types.is_vector(vector) || (scalar != FLOAT_TYPE && scalar != DOUBLE_TYPE)
+        || self.types.flat(types[1]) != vector) {
+        self.error(span, "'outer_product' needs two vectors of the same length of float or double, not '%s' and '%s'",
+            self.types.name(types[0]), self.types.name(types[1]));
+        return POISON_TYPE;
+    }
+    ExprFacts* facts = self.facts(context.file, id);
+    facts.operation = MATH;
+    facts.index = (uint)MathFunction.OUTER_PRODUCT.ordinal;
+    return self.types.matrix(scalar, self.types.get(vector).length);
+}
+
 <* `c3sl::inverse(m)`: the inverse of a matrix, as GLSL `inverse`. The result is not defined when the
    determinant is zero. *>
 fn TypeId Checker.check_inverse(&self, Context context, ExprId id, uint[] args, SourceSpan span) {

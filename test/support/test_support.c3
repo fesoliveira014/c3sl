@@ -101,6 +101,16 @@ fn void test_mod_has_the_sign_of_the_divisor_on_host() @test {
     assert(c3sl::mod((Vec2f){ -1.0f, 7.0f }, 4.0f) == { 3.0f, 3.0f });
 }
 
+fn void test_outer_product_on_host() @test {
+    Mat3f m = c3sl::outer_product((Vec3f){ 1.0f, 2.0f, 3.0f }, (Vec3f){ 10.0f, 20.0f, 40.0f });
+    assert(m.column(1) == { 20.0f, 40.0f, 60.0f });
+    assert(m.row(1) == { 20.0f, 40.0f, 80.0f });
+    Mat2f n = c3sl::outer_product((Vec2f){ 1.0f, 2.0f }, (Vec2f){ 3.0f, 5.0f });
+    assert(n.column(0) == { 3.0f, 6.0f } && n.column(1) == { 5.0f, 10.0f });
+    Mat4f w = c3sl::outer_product((Vec4f){ 1.0f, 2.0f, 3.0f, 4.0f }, (Vec4f){ 0.0f, 0.0f, 0.0f, 2.0f });
+    assert(w.column(3) == { 2.0f, 4.0f, 6.0f, 8.0f } && w.column(0) == {});
+}
+
 fn void test_push_is_aligned_checks_each_pushed_pointer() @test {
     EntryReflection reflection = {
         .push_size     = 20,

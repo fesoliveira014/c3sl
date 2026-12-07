@@ -70,6 +70,7 @@ enum MathFunction {
     ROW,
     SET_COLUMN,
     SET_ROW,
+    OUTER_PRODUCT,
     INVERSE_SQRT,
     MOD,
     REFRACT,

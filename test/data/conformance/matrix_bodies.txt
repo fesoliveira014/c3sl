@@ -37,3 +37,12 @@ import std::math; const Matrix3f SCALE = { .m = { 2, 0, 0, 0, 2, 0, 0, 0, 2 } };
 import std::math; const Matrix4 DOUBLE = { .m00 = 1.5 }; @@ d = DOUBLE.m00 + DOUBLE.m33;
 import std::math; const Matrix2f HALF = { 0.5f, 0, 0, 0.5f }; const Matrix2f[2] PAIR = { HALF, HALF }; @@ f = (PAIR[1] * HALF).m00;
 import std::math; struct Camera { Matrix2f view; float zoom; } const Camera CAM = { .view = { 1, 0, 0, 1 }, .zoom = 2 }; @@ f = CAM.view.m11 * CAM.zoom;
+# outer_product.
+import std::math; @@ Matrix3f m = c3sl::outer_product(fv, fv * 2); fv = m * fv; fv = m.column(1);
+import std::math; @@ Matrix2f m = c3sl::outer_product(fv.xy, fv.yz); float[<4>] w; Matrix4f n = c3sl::outer_product(w, w);
+import std::math; @@ double[<3>] dv; Matrix3 m = c3sl::outer_product(dv, dv);
+import std::math; @@ Matrix3f m = c3sl::outer_product(fv, fv.xy);
+import std::math; @@ double[<3>] dv; Matrix3f m = c3sl::outer_product(fv, dv);
+import std::math; @@ Matrix3f m = c3sl::outer_product(fv, 2.0f);
+import std::math; @@ Matrix2f m = c3sl::outer_product(fv, fv);
+import std::math; @@ Matrix3f m = c3sl::outer_product(uv, uv);
