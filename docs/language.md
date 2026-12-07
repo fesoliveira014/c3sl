@@ -2077,7 +2077,9 @@ meaning, so a shared function can call them on both sides:
 - vector methods: `.dot`, `.cross` (3 elements only), `.length`,
   `.distance`, `.normalize`, `.lerp`, `.reflect`, `.sum`, `.product`, `.min`,
   `.max`, and the `comp_*` comparisons;
-- the integer method `.popcount()` of a scalar, which gives an `int`;
+- the integer method `.popcount()` of an `int` or a `uint`, which gives an
+  `int`. Vulkan has the instruction for 32-bit integers only
+  (VUID-RuntimeSpirv-None-10824), so another width is an error;
 - the matrix types `Matrix2f`, `Matrix3f`, `Matrix4f`, and their `double`
   forms, with the operations of section 4.2.
 

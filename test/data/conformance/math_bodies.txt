@@ -30,3 +30,6 @@ reject: import std::math; @@ d = math::pow(d, 2.0); # GLSL.std.450 Pow takes no 
 reject: import std::math; @@ d = math::sinh(d); # GLSL.std.450 Sinh takes no 64-bit float
 reject: import std::math; @@ d = math::atan2(d, d); # GLSL.std.450 Atan2 takes no 64-bit float
 reject: import std::math; @@ d = math::log(d, 2.0); # GLSL.std.450 Log takes no 64-bit float
+i = u.popcount() + i.popcount();
+reject: i = l.popcount(); # VUID-RuntimeSpirv-None-10824: a 32-bit integer only
+reject: i = c.popcount(); # VUID-RuntimeSpirv-None-10824: a 32-bit integer only

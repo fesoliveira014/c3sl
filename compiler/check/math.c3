@@ -153,6 +153,10 @@ fn bool MathFunction.float32_only(self) {
     }
 }
 
+<* True when the instruction of the function takes 32-bit integers only: without `maintenance9`, Vulkan has
+   no other width (VUID-RuntimeSpirv-None-10824). *>
+fn bool MathFunction.int32_only(self) => self == POPCOUNT;
+
 <* True when the C3 macro takes a scalar only. *>
 fn bool MathFunction.scalar_only(self) {
     switch (self) {
@@ -290,8 +294,8 @@ fn TypeId Checker.check_math(
             self.types.name(type));
         return POISON_TYPE;
     }
-    if (function == POPCOUNT && kind != INTEGER) {
-        self.error(main_span, "'popcount' needs an integer, not '%s'", self.types.name(type));
+    if (function.int32_only() && (kind != INTEGER || self.types.get(scalar).size != 4)) {
+        self.error(main_span, "c3sl has '%s' for 32-bit integers only, not for '%s'", name, self.types.name(type));
         return POISON_TYPE;
     }
     if (function.float32_only() && kind == FLOAT && self.types.get(scalar).size == 8) {
