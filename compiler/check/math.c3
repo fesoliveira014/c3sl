@@ -124,6 +124,12 @@ fn bool MathFunction.takes_integers(self) {
         case MAX_ELEMENT:
         case POPCOUNT:
         case SELECT:
+        case COMP_LT:
+        case COMP_LE:
+        case COMP_EQ:
+        case COMP_GT:
+        case COMP_GE:
+        case COMP_NE:
             return true;
         default:
             return false;

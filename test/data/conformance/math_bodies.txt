@@ -33,3 +33,10 @@ reject: import std::math; @@ d = math::log(d, 2.0); # GLSL.std.450 Log takes no 
 i = u.popcount() + i.popcount();
 reject: i = l.popcount(); # VUID-RuntimeSpirv-None-10824: a 32-bit integer only
 reject: i = c.popcount(); # VUID-RuntimeSpirv-None-10824: a 32-bit integer only
+# The comparisons of integer vectors.
+bool t = uv.comp_lt(uv * 2).and() && uv.comp_le(uv).or() && uv.comp_eq(uv).and() && uv.comp_ne(uv).or();
+int[<2>] p = { i, -1 }; int[<2>] size = { 4, 4 }; bool t = p.comp_ge(size).or() || p.comp_gt(size).or();
+int[<2>] p = { i, -1 }; bool t = p.comp_lt((int[<2>]){}).or();
+long[<2>] p = { l, l }; bool t = p.comp_lt(p).or();
+bool t = uv.comp_lt(fv).or();
+bool t = u.comp_lt(u);

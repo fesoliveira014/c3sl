@@ -2113,7 +2113,8 @@ untyped list such as `{ 1, 2 }`; `c3c` 0.8.6 rejects it, and so does
 argument: the receiver of a method, `x` of `step` and `smoothstep`, and
 the first argument of the other functions, except the two values of
 `select`, which must have the same type. Only `abs`, `sign`, `min`, `max`,
-`clamp`, `select`, the reductions, and `popcount` also take integers.
+`clamp`, `select`, the reductions, the `comp_*` comparisons, and `popcount`
+also take integers.
 `math::atan2` gives a `float` only when both arguments are `float`, as in
 C3; otherwise the result is a `double`.
 
