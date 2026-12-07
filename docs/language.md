@@ -2000,6 +2000,11 @@ Expressions follow C3:
   `c3sl::smoothstep`, and the divisor of `c3sl::mod` can also be scalars. The
   cast converts the scalar first, so `(uint[<3>])true` is 1 in each
   component. `test/data/conformance/splat_bodies.txt` holds the cases.
+- A cast of a bool vector to an integer vector gives an integer with all bits
+  set for each true component, as in C3: `(int[<3>])mask` has -1, and
+  `(uint[<3>])mask` has 4294967295. GLSL gives 1 here. For 1, use
+  `(uint[<3>])mask & 1`. A cast to a float vector gives 1.0, and a cast of a
+  single `bool` gives 1. A program built with `c3c` 0.8.6 gave these values.
 - Vector operators work on each element. Swizzles use `xyzw` or `rgba` and can
   be assigned (`v.xy = w.zw`).
 - An initializer list makes a struct, an array, or a vector:

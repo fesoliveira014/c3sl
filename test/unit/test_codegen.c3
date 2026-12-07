@@ -232,6 +232,40 @@ fn uint constant_value(uint[] words, uint id) {
     unreachable("the module has no constant %d", id);
 }
 
+<* The values of the components of the first vector that `op`, OpConstantComposite or OpCompositeConstruct, makes in
+   a compute shader with the statement `body`, after the declarations `decls`. *>
+fn uint[<3>] first_vector(String decls, String body, ushort op) {
+    uint[] words = spirv_text(string::tformat(
+        "%s fn void compute(uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(1, 1, 1) { %s }", decls, body));
+    uint[] made = find_instruction(words, op);
+    assert(made.len == 5, "the instruction has %d operands", made.len);
+    return { constant_value(words, made[2]), constant_value(words, made[3]), constant_value(words, made[4]) };
+}
+
+fn void test_constant_vector_converts_each_component() @test {
+    const String LIST = "const uint[<3>] NUMBERS = { 5, 6, 7 };";
+    uint[<3>] expected = { bitcast(5.0f, uint), bitcast(6.0f, uint), bitcast(7.0f, uint) };
+    assert(first_vector(LIST, "float[<3>] a; a = NUMBERS;", spirv::OP_CONSTANT_COMPOSITE) == expected);
+    assert(first_vector(LIST +++ "const float[<3>] REALS = NUMBERS;", "float[<3>] a = REALS;",
+        spirv::OP_CONSTANT_COMPOSITE) == expected);
+    expected = { expected.x, expected.x, expected.x };
+    assert(first_vector("const uint[<3>] FIVE = 5;", "float[<3>] a; a = FIVE;", spirv::OP_CONSTANT_COMPOSITE)
+        == expected);
+    assert(first_vector("", "float[<3>] a = 5;", spirv::OP_CONSTANT_COMPOSITE) == expected);
+    assert(first_vector("", "uint[<3>] a = (uint[<3>])true;", spirv::OP_CONSTANT_COMPOSITE) == { 1, 1, 1 });
+}
+
+fn void test_bool_vector_cast_has_the_values_of_c3() @test {
+    uint all = 0xffffffff;
+    assert(first_vector("", "uint[<3>] a = (uint[<3>])id.comp_lt(id);", spirv::OP_COMPOSITE_CONSTRUCT)
+        == { all, all, all });
+    assert(first_vector("", "int[<3>] a = (int[<3>])id.comp_lt(id);", spirv::OP_COMPOSITE_CONSTRUCT)
+        == { all, all, all });
+    uint one = bitcast(1.0f, uint);
+    assert(first_vector("", "float[<3>] a = (float[<3>])id.comp_lt(id);", spirv::OP_COMPOSITE_CONSTRUCT)
+        == { one, one, one });
+}
+
 <* The operands after the instruction number of each OpExtInst of the debug set with the number `instruction`. *>
 fn uint[][] debug_instructions(uint[] words, uint instruction) {
     List{uint[]} found;

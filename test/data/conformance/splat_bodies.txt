@@ -83,3 +83,8 @@ fv = fv.lerp(f, 0.5f);
 fv = fv.cross(f);
 bool[<3>] b = fv.comp_lt(0);
 import std::math; @@ Matrix3f m; m = m.set_column(1, f);
+# A cast of a bool vector, and a constant vector with another element type.
+bool[<3>] b; uv = (uint[<3>])b & 1; int[<3>] n = (int[<3>])b; fv = (float[<3>])b; char[<3>] k = (char[<3>])b;
+bool[<3>] b; short[<3>] s = (short[<3>])b; ulong[<3>] q = (ulong[<3>])b; double[<3>] p = (double[<3>])b;
+const uint[<3>] LIST = { 5, 6, 7 }; const float[<3>] REALS = LIST; const uint[<3>] SAME = 9; @@ fv = LIST; fv += SAME; fv = REALS;
+const char[<3>] LIST = { 5, 6, 7 }; @@ uv = LIST; long[<3>] q = LIST; double[<3>] p = LIST;

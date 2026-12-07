@@ -1487,7 +1487,8 @@ fn uint Writer.convert(&self, uint value, TypeId from, TypeId to) {
     switch {
         case from_kind == BOOL:
             TypeId scalar = self.types.scalar_of(self.flat(to));
-            ConstValue unit = to_kind == FLOAT ? check::float_value(1) : check::int_value(1);
+            // As in C3, a true component of a vector becomes an integer with all bits set, and a single bool 1.
+            ConstValue unit = to_kind == FLOAT ? check::float_value(1) : check::int_value(length > 0 ? -1 : 1);
             uint one = self.constant_id(scalar, unit);
             uint zero = self.null_id(scalar);
             if (length > 0) {
