@@ -22,7 +22,7 @@ fn bool Checker.std_matrix_named(&self, Context context, TypeRef ref, SourceSpan
                 return false;
         }
     }
-    if (!self.imports_math(context.file)) return false;
+    if (!self.imports_std(context.file, "std::math")) return false;
     TypeId scalar = POISON_TYPE;
     uint count;
     switch (text) {

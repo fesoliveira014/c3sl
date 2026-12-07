@@ -70,6 +70,11 @@ enum MathFunction {
     ROW,
     SET_COLUMN,
     SET_ROW,
+    CLZ,
+    CTZ,
+    FIND_MSB,
+    FIND_LSB,
+    REVERSE,
     BITCAST,
     IS_NAN,
     IS_INF,
@@ -133,6 +138,9 @@ fn bool MathFunction.takes_integers(self) {
         case MIN_ELEMENT:
         case MAX_ELEMENT:
         case POPCOUNT:
+        case CLZ:
+        case CTZ:
+        case REVERSE:
         case SELECT:
         case COMP_LT:
         case COMP_LE:
@@ -175,9 +183,10 @@ fn bool MathFunction.float32_only(self) {
     }
 }
 
-<* True when the instruction of the function takes 32-bit integers only: without `maintenance9`, Vulkan has
-   no other width (VUID-RuntimeSpirv-None-10824). *>
-fn bool MathFunction.int32_only(self) => self == POPCOUNT;
+<* True when the instruction of the function takes 32-bit integers only. `OpBitCount` and `OpBitReverse` have
+   no other width in Vulkan without `maintenance9` (VUID-RuntimeSpirv-None-10824), and `FindUMsb` and
+   `FindILsb` have none in GLSL.std.450. *>
+fn bool MathFunction.int32_only(self) => self == POPCOUNT || self == CLZ || self == CTZ || self == REVERSE;
 
 <* True when the C3 macro takes a scalar only. *>
 fn bool MathFunction.scalar_only(self) {
@@ -192,22 +201,27 @@ fn bool MathFunction.scalar_only(self) {
     }
 }
 
-<* True when the file imports `std::math`, or all of `std`. *>
-fn bool Checker.imports_math(&self, uint file) {
+<* True when the file imports the module `name`, such as `std::math`, or all of `std`. *>
+fn bool Checker.imports_std(&self, uint file, String name) {
     SyntaxTree* tree = self.tree(file);
     foreach (&item : tree.imports) {
         String path = tree.name_text(item.path);
-        if (path == "std" || path == "std::math") return true;
+        if (path == "std" || path == name) return true;
     }
     return false;
 }
 
-<* The `std::math` function that a call of `name` is, such as `math::sin`. False for another name. *>
+<* The `std::math` function that a call of `name` is, such as `math::sin`, or `bits::reverse`. False for another
+   name. *>
 fn bool Checker.math_named(&self, Context context, Name name, MathFunction* function) {
     SyntaxTree* tree = self.tree(context.file);
     String text = tree.name_text(name);
+    if (text == "bits::reverse" || text == "std::bits::reverse") {
+        *function = REVERSE;
+        return self.imports_std(context.file, "std::bits");
+    }
     if (!text.starts_with("math::") && !text.starts_with("std::math::")) return false;
-    if (!self.imports_math(context.file)) return false;
+    if (!self.imports_std(context.file, "std::math")) return false;
     switch (tree.text(name.last)) {
         case "sin": *function = SIN;
         case "cos": *function = COS;
@@ -283,6 +297,8 @@ fn bool math_method_named(String name, MathFunction* function) {
         case "comp_ge": *function = COMP_GE;
         case "comp_ne": *function = COMP_NE;
         case "popcount": *function = POPCOUNT;
+        case "clz": *function = CLZ;
+        case "ctz": *function = CTZ;
         default: return false;
     }
     return true;
@@ -380,8 +396,10 @@ fn TypeId Checker.check_math(
         case MAX_ELEMENT:
             return scalar;
         case POPCOUNT:
+        case CLZ:
+        case CTZ:
             if (vector) {
-                self.error(main_span, "c3sl has 'popcount' for a scalar integer only");
+                self.error(main_span, "c3sl has '%s' for a scalar integer only", name);
                 return POISON_TYPE;
             }
             return INT_TYPE;

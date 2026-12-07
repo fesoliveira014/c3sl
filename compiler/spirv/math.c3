@@ -45,6 +45,8 @@ fn uint glsl_std_instruction(MathFunction function, TypeKind kind, bool signed) 
         case CROSS: return 68;
         case NORMALIZE: return 69;
         case REFLECT: return 71;
+        case FIND_LSB: return 73;
+        case FIND_MSB: return 75;
         case PACK_SNORM_4X8: return 54;
         case PACK_UNORM_4X8: return 55;
         case PACK_SNORM_2X16: return 56;
@@ -75,6 +77,7 @@ fn uint Writer.math(&self, Inst* inst, uint[] args) {
     }
     if (function == DOT) return self.op(OP_DOT, result, operands.array_view());
     if (function == POPCOUNT) return self.op(OP_BIT_COUNT, result, operands.array_view());
+    if (function == REVERSE) return self.op(OP_BIT_REVERSE, result, operands.array_view());
     if (function == IS_NAN) return self.op(OP_IS_NAN, result, operands.array_view());
     if (function == IS_INF) return self.op(OP_IS_INF, result, operands.array_view());
     if (function == OR) return self.op(OP_ANY, result, operands.array_view());

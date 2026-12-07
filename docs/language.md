@@ -2093,9 +2093,12 @@ meaning, so a shared function can call them on both sides:
 - the methods `.or()` and `.and()` of a `bool` vector, which give a `bool`:
   true when one component is true, or when all are, as in
   `c3sl::is_nan(v).or()`;
-- the integer method `.popcount()` of an `int` or a `uint`, which gives an
-  `int`. Vulkan has the instruction for 32-bit integers only
-  (VUID-RuntimeSpirv-None-10824), so another width is an error;
+- the integer methods `.popcount()`, `.clz()`, and `.ctz()` of an `int` or a
+  `uint`, which give an `int`: the number of 1 bits, and the number of 0 bits
+  above the highest and below the lowest 1 bit. `.clz()` and `.ctz()` of 0
+  are 32;
+- `bits::reverse(x)` of an `int`, a `uint`, or a vector of them. A file that
+  calls it imports `std::bits` or `std`;
 - the matrix types `Matrix2f`, `Matrix3f`, `Matrix4f`, and their `double`
   forms, with the operations of section 4.2.
 
@@ -2121,8 +2124,10 @@ untyped list such as `{ 1, 2 }`; `c3c` 0.8.6 rejects it, and so does
 argument: the receiver of a method, `x` of `step` and `smoothstep`, and
 the first argument of the other functions, except the two values of
 `select`, which must have the same type. Only `abs`, `sign`, `min`, `max`,
-`clamp`, `select`, the reductions, the `comp_*` comparisons, and `popcount`
-also take integers.
+`clamp`, `select`, the reductions, and the `comp_*` comparisons also take
+integers. `popcount`, `clz`, `ctz`, and `reverse` take only 32-bit integers,
+because Vulkan (VUID-RuntimeSpirv-None-10824) and GLSL.std.450 have no other
+width. Another width is an error.
 `math::atan2` gives a `float` only when both arguments are `float`, as in
 C3; otherwise the result is a `double`.
 
@@ -2142,7 +2147,9 @@ a `double` argument is an error. The other functions also take `double`.
 order. `copysign` and the other names of `std::math` are host-only.
 `math::lerp` is `@private` in C3 0.8.6, so `c3c` and `c3slc` both reject a
 call of it. The vector method `.lerp` has the same meaning.
-`.or()` and `.and()` are `OpAny` and `OpAll`.
+`.or()` and `.and()` are `OpAny` and `OpAll`, and `bits::reverse` is
+`OpBitReverse`. `.clz()` and `.ctz()` are `FindUMsb` and `FindILsb` with an
+`OpSelect` for 0.
 `is_nan` and `is_inf` are `OpIsNan` and `OpIsInf`. `is_finite` is the
 opposite of both together, because `OpIsFinite` needs the `Kernel`
 capability. `c3slc` does not declare the SPIR-V execution mode

@@ -23,3 +23,16 @@ fn uint bitcast(float x) => (uint)x; @@ u = bitcast(f);
 reject: bool t; c = bitcast(t, char); # SPIR-V has no bits for a bool
 reject: struct Pair { uint a; } @@ Pair p; u = bitcast(p, uint); # numbers and vectors of numbers only
 reject: uint[2] p; d = bitcast(p, double); # numbers and vectors of numbers only
+# clz, ctz, and bits::reverse.
+i = u.clz() + u.ctz() + i.clz() + i.ctz();
+import std::bits; @@ u = bits::reverse(u); i = bits::reverse(i); uv = bits::reverse(uv);
+import std; @@ u = std::bits::reverse(u) ^ bits::reverse(u);
+u = bits::reverse(u);
+import std::bits; @@ f = bits::reverse(f);
+import std::bits; @@ u = bits::reverse(u, 2);
+i = f.clz();
+i = u.clz(2);
+reject: i = l.clz(); # GLSL.std.450 FindUMsb takes a 32-bit integer only
+reject: i = c.ctz(); # GLSL.std.450 FindILsb takes a 32-bit integer only
+reject: import std::bits; @@ c = bits::reverse(c); # VUID-RuntimeSpirv-None-10824: a 32-bit integer only
+reject: import std::bits; @@ l = bits::reverse(l); # VUID-RuntimeSpirv-None-10824: a 32-bit integer only

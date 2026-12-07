@@ -1662,6 +1662,19 @@ fn ValueId Lowerer.lower_math(&self, Expr expr, ExprFacts facts) {
             double factor = function == DEG_TO_RAD ? math::PI / 180 : 180 / math::PI;
             ValueId scale = self.constant(operand, check::float_value(factor));
             return self.emit({ .op = MUL, .type = operand, .a = values[0], .b = (uint)scale });
+        case CLZ:
+        case CTZ:
+            // The GLSL.std.450 instructions have no bit number for 0. C3 gives 32.
+            ValueId none = self.zero(operand);
+            ValueId empty = self.emit({ .op = EQ, .type = check::BOOL_TYPE, .a = values[0], .b = (uint)none });
+            MathFunction find = function == CLZ ? MathFunction.FIND_MSB : MathFunction.FIND_LSB;
+            ValueId bit = self.math(find, type, { values[0] });
+            if (function == CLZ) {
+                ValueId top = self.constant(type, check::int_value(31));
+                bit = self.emit({ .op = SUB, .type = type, .a = (uint)top, .b = (uint)bit });
+            }
+            ValueId width = self.constant(type, check::int_value(32));
+            return self.math(SELECT, type, { (uint)empty, (uint)width, (uint)bit });
         case IS_FINITE:
             // OpIsFinite needs the capability Kernel, which Vulkan does not have.
             ValueId nan = self.math(IS_NAN, type, { values[0] });

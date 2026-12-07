@@ -369,6 +369,7 @@ const ushort OP_MATRIX_TIMES_SCALAR = 143;
 const ushort OP_MATRIX_TIMES_VECTOR = 145;
 const ushort OP_MATRIX_TIMES_MATRIX = 146;
 const ushort OP_BIT_COUNT = 205;
+const ushort OP_BIT_REVERSE = 204;
 const ushort OP_IS_NAN = 156;
 const ushort OP_IS_INF = 157;
 
