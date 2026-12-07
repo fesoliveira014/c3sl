@@ -140,7 +140,7 @@ fn uint Checker.read_global(&self, uint symbol, Decl decl, SourceSpan span) {
         ConstValue? value = self.check_constant(context, decl.value, type);
         if (catch value) return 0;
         TypeId found = self.facts(context.file, decl.value).type;
-        if (!self.convert(context, decl.value, type)) return 0;
+        if (!self.convert(context, decl.value, type, widen: true)) return 0;
         constant = self.add_constant(self.convert_value(value, found, type));
     }
     self.globals.push({

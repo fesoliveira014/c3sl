@@ -651,7 +651,7 @@ fn void Checker.check_local(&self, Context context, StmtId id, Stmt stmt) {
         self.current.resource_allowed = stmt.type != syntax::NO_TYPE && type == POISON_TYPE;
         TypeId value = self.check_expr(context, stmt.a, type);
         if (stmt.type == syntax::NO_TYPE) type = value;
-        self.convert(context, stmt.a, type);
+        self.convert(context, stmt.a, type, widen: true);
         if (is_const) {
             ConstValue* found = self.constant_of(context.file, stmt.a);
             if (!found && value != POISON_TYPE) {

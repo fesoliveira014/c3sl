@@ -555,7 +555,7 @@ fn ValueId Lowerer.lower_value(&self, ExprId id, ExprFacts facts) {
         case CAST:
             ValueId value = self.lower_expr(expr.a);
             if (facts.type == check::VOID_TYPE) return NO_VALUE;
-            return self.cast(value, self.facts(expr.a).target, facts.type);
+            return self.convert(value, self.facts(expr.a).target, facts.type);
         case INIT_LIST:
             return self.lower_init_list(expr, facts.type);
         default:
@@ -563,10 +563,6 @@ fn ValueId Lowerer.lower_value(&self, ExprId id, ExprFacts facts) {
     }
 }
 
-fn ValueId Lowerer.cast(&self, ValueId value, TypeId from, TypeId to) {
-    if (self.base(from) == self.base(to)) return value;
-    return self.emit({ .op = CONVERT, .type = to, .a = (uint)value });
-}
 
 fn ValueId Lowerer.lower_unary(&self, ExprId id, Expr expr, ExprFacts facts) {
     switch (expr.op) {
@@ -633,7 +629,8 @@ fn ValueId Lowerer.widen(&self, ValueId value, TypeId type) {
     TypeId value_type = self.current().type_of(value);
     TypeInfo* source = self.types.get(self.base(value_type));
     if (source.kind == VECTOR || source.kind == MATRIX) return value;
-    return self.emit({ .op = SPLAT, .type = self.types.vector(value_type, target.length), .a = (uint)value });
+    TypeId vector = self.types.vector(self.base(value_type), target.length);
+    return self.emit({ .op = SPLAT, .type = vector, .a = (uint)value });
 }
 
 fn ValueId Lowerer.lower_binary(&self, Expr expr, ExprFacts facts) {

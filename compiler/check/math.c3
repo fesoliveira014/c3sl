@@ -391,7 +391,8 @@ fn TypeId Checker.check_math(
         }
         TypeId target = (function == LERP || function == REFRACT) && index == 2 ? scalar : type;
         if (self.check_expr(context, value, target) == POISON_TYPE) return POISON_TYPE;
-        if (!self.convert(context, value, target)) return POISON_TYPE;
+        bool widen = function == POW || function == MOD || function == STEP || function == SMOOTHSTEP;
+        if (!self.convert(context, value, target, widen: widen)) return POISON_TYPE;
     }
     ExprFacts* facts = self.facts(context.file, id);
     facts.operation = MATH;

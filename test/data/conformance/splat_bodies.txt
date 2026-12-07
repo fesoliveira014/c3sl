@@ -1,0 +1,85 @@
+# A scalar that becomes a vector (language, section 13). Text before "@@" goes before the entry point.
+# A declaration widens a scalar.
+float[<3>] a = f; a = fv; float[<3>] b = 1; float[<3>] e = 1.5; float[<3>] g = u > 1 ? f : 2.0f; uint[<3>] w = c;
+float[<3>] a = d;
+uint[<3>] a = i;
+char[<3>] a = 300;
+float[<3>] a = fv.xy;
+float[<3>][2] a = f;
+bool t = u > 1; bool[<3>] a = t; bool[<3>] b = true;
+alias Vec = float[<3>]; @@ Vec v = f;
+typedef Vec = float[<3>]; @@ Vec v = f;
+typedef Scale = inline float; @@ Scale x = (Scale)f; float[<3>] a = x; fv = fv * x; fv *= x; fv = u > 1 ? fv : x;
+for (float[<3>] a = f; a.x < 3; a += f) { fv += a; }
+float[2] q; foreach (float[<3>] e : q) { fv += e; }
+const uint[<3>] TRI = 7; const uint SEVEN = TRI.y; @@ u = SEVEN + TRI.x; uv = TRI * 2; uv = TRI * TRI; u = TRI[i];
+tlocal float[<3>] offset = 2; tlocal uint[<3>] mask = { 1, 2, 3 }; @@ fv += offset; uv += mask;
+long[<3>] a = i; a = a + 1;
+# An operation widens a scalar.
+fv += f; fv *= 2; fv.xy += f; uv <<= 1; uv &= 1; fv = 1 - fv; uv = 1 | uv; fv = fv + i;
+fv = fv + d;
+bool b = fv == f;
+bool[<3>] b; b |= true;
+bool[<3>] b; b = b | true;
+typedef Vec = inline float[<3>]; @@ Vec v; v *= 2; fv = v * f;
+typedef Vec = inline float[<3>]; @@ Vec v; v *= f;
+typedef Vec = float[<3>]; @@ Vec v; v *= 2;
+fv = u > 1 ? fv : f; fv = u > 1 ? f * 2 : fv; fv = u > 1 ? fv : 0; fv = u > 1 ? 2.5 : fv; uv = u > 1 ? uv : u > 2 ? u : uv;
+double[<3>] a = u > 1 ? fv : f; char[<3>] k; k = u > 1 ? k : 3;
+const float[<3>] ONE = { 1, 2, 3 }; const float[<3>] TWO = false ? ONE : 2; @@ fv = TWO; fv = true ? 2 : ONE;
+fv = u > 1 ? d : fv;
+uv = u > 1 ? uv : i;
+uv = u > 1 ? uv : f;
+fv = u > 1 ? fv : uv;
+bool[<3>] b; b = u > 1 ? b : true;
+typedef Vec = float[<3>]; @@ Vec v; v = u > 1 ? v : f;
+# An assignment, an argument, a return, and an element of a list do not.
+fv = f;
+fv = 1;
+fv.xy = f;
+fv = f + f;
+fv = u > 1 ? 1.0f : 2.0f;
+float[<3>][2] a; a[0] = f;
+float[<3>][2] a = { f, f };
+struct Rec { float[<3>] v; } @@ Rec r = { .v = 1 };
+struct Rec { float[<3>] v; } @@ Rec r; r.v = f;
+struct Rec { float[<3>] v; } const Rec ONE = { 1 }; @@ fv = ONE.v;
+float[<3>] $k = 2; fv = $k;
+fn float g(float[<3>] v) => v.x; @@ f = g(f);
+fn float g(float[<3>] v) => v.x; @@ f = g(v: 1);
+fn float g(float[<3>] v = 1) => v.x; @@ f = g();
+fn float[<3>] g(float x) => x; @@ fv = g(f);
+fn float[<3>] g() { return 0; } @@ fv = g();
+GpuPtr{float[<3>]} p = { root.input.address }; p[0] = f;
+GpuPtr{float[<3>]} p = { root.input.address }; p.store(f);
+uv = c3sl::subgroup_add(u);
+# A cast does.
+fv = (float[<3>])f; fv = (float[<3>])1; fv = (float[<3>])d; fv = (float[<3>])-f; uv = (uint[<3>])f; uv = (uint[<3>])-1;
+bool t = u > 1; uv = (uint[<3>])t; fv = (float[<3>])t; bool[<3>] b = (bool[<3>])t; b = (bool[<3>])u; b = (bool[<3>])f;
+char[<3>] k = (char[<3>])300; k = (char[<3>])u; fv.xy = (float[<2>])f; u = ((uint[<3>])u).x + ((uint[<3>])u)[i];
+long[<2>] q = (long[<2>])l; q = (long[<2>])i; double[<2>] p = (double[<2>])f;
+struct Rec { uint[<3>] v; uint w; } const Rec SEVEN = { (uint[<3>])7, 2 }; @@ u = SEVEN.v.y + SEVEN.w; uv = SEVEN.v;
+const uint[<3>][2] ROWS = { (uint[<3>])7, { 1, 2, 3 } }; @@ uv = ROWS[i]; uv = ROWS[0];
+const bool[<2>] YES = (bool[<2>])2; const int[<2>] TWO = (int[<2>])2.7f; @@ i = YES.x ? TWO.x : 0; i = TWO[i];
+fn float g(float[<3>] v = (float[<3>])1) => v.x; fn float[<3>] h(float x) => (float[<3>])x; @@ f = g() + g(h(f));
+typedef Vec = float[<3>]; typedef Scale = float; @@ Scale x = (Scale)f; Vec v = (Vec)x; v = (Vec)i; fv = (float[<3>])x;
+constdef Kind : uint { LOW = 1, HIGH = 2 } @@ Kind e = Kind.HIGH; uv = (uint[<3>])e; fv = (float[<3>])Kind.LOW;
+uv = -(uint[<3>])7; uv = ~(uint[<3>])7; uv = (uint[<3>])7 << 2; uv = uv / (uint[<3>])3; bool b = (uint[<3>])7 == uv;
+uint[<3>] $k = (uint[<3>])2; $k = (uint[<3>])3; uv = $k * 2; u = $k.x;
+enum Kind : uint { LOW, HIGH } @@ Kind e = HIGH; uv = (uint[<3>])e;
+bitstruct Bits : uint { int a : 0..3; } @@ Bits b; uv = (uint[<3>])b;
+fv = (float[<3>])fv.xy;
+f = (float)fv;
+float[3] a = (float[3])f;
+import std::math; @@ Matrix3f m = (Matrix3f)f;
+# Math arguments.
+import std::math; @@ fv = math::pow(fv, f); fv = math::pow(fv, 2); fv = math::max(fv, (float[<3>])0);
+fv = c3sl::step(0.5f, fv); fv = c3sl::step(f, fv); fv = c3sl::smoothstep(0.0f, 1.0f, fv); fv = c3sl::mod(fv, 2);
+import std::math; @@ fv = math::max(fv, 0.0f);
+import std::math; @@ fv = math::clamp(fv, 0.0f, 1.0f);
+import std::math; @@ fv = math::fma(fv, f, f);
+f = fv.dot(1.0f);
+fv = fv.lerp(f, 0.5f);
+fv = fv.cross(f);
+bool[<3>] b = fv.comp_lt(0);
+import std::math; @@ Matrix3f m; m = m.set_column(1, f);

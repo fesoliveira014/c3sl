@@ -1279,7 +1279,7 @@ fn uint Writer.global_variable(&self, uint index) {
     uint pointer = self.pointer_id(storage, self.type_id(global.type));
     uint initializer = 0;
     if (global.constant != 0) {
-        initializer = self.initial_value(global.type, self.program.constants[(sz)global.constant - 1]);
+        initializer = self.constant_id(global.type, self.program.constants[(sz)global.constant - 1]);
     } else if (private || (global.kind == WORKGROUP && !global.noinit)) {
         initializer = self.null_id(global.type);
     }
@@ -1295,20 +1295,6 @@ fn uint Writer.global_variable(&self, uint index) {
     return variable;
 }
 
-<* A constant of `type` with the scalar `value`; a vector has the value in each component. *>
-fn uint Writer.initial_value(&self, TypeId type, ConstValue value) {
-    TypeInfo info = *self.types.get(self.flat(type));
-    if (info.kind != VECTOR) return self.constant_id(type, value);
-    uint scalar = self.constant_id(info.element, value);
-    List{uint} operands;
-    operands.tinit();
-    operands.push(self.type_id(type));
-    uint id = self.new_id();
-    operands.push(id);
-    for (uint i = 0; i < info.length; i++) operands.push(scalar);
-    emit(&self.globals, OP_CONSTANT_COMPOSITE, operands.array_view());
-    return id;
-}
 
 <* An atomic instruction on `pointer`, with the device scope and relaxed semantics, as glslang writes them for
    GLSL (language, section 16.3). `type` is the type of the target, and `memory` the kind of memory that holds

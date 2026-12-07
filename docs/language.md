@@ -1990,8 +1990,16 @@ and `c3c` must agree on.
 Expressions follow C3:
 
 - C3 operator precedence applies. Bit operators bind tighter than comparisons.
-- There is no implicit narrowing. A scalar widens to a vector in arithmetic
-  with a vector (`v * 0.5f`).
+- There is no implicit narrowing.
+- A scalar becomes a vector, with its value in each component, where C3 allows
+  it: in an operation with a vector (`v * 0.5f`, `v += 1`), in a ternary whose
+  other value is a vector (`lit ? color : 0`), and as the first value of a
+  declaration (`float[<3>] a = 1;`). An assignment, an argument, a `return`,
+  and an element of an initializer list need a cast: `v = (float[<3>])f;`.
+  The exponent of `math::pow`, the edges of `c3sl::step` and
+  `c3sl::smoothstep`, and the divisor of `c3sl::mod` can also be scalars. The
+  cast converts the scalar first, so `(uint[<3>])true` is 1 in each
+  component. `test/data/conformance/splat_bodies.txt` holds the cases.
 - Vector operators work on each element. Swizzles use `xyzw` or `rgba` and can
   be assigned (`v.xy = w.zw`).
 - An initializer list makes a struct, an array, or a vector:

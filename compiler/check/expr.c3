@@ -456,7 +456,7 @@ fn uint Checker.symbol_constant(&self, uint index) {
     if (try value) {
         TypeId found = self.facts(context.file, decl.value).type;
         if (declared == POISON_TYPE) type = found;
-        if (declared == POISON_TYPE || self.convert(context, decl.value, declared)) {
+        if (declared == POISON_TYPE || self.convert(context, decl.value, declared, widen: true)) {
             result = self.add_constant(self.convert_value(value, found, type));
         }
     }
@@ -508,8 +508,9 @@ fn TypeId Checker.max_type(&self, TypeId a, TypeId b) {
 }
 
 <* Record that expression `id` converts implicitly to `target`. Report an error and return false when C3
-   needs a cast. *>
-fn bool Checker.convert(&self, Context context, ExprId id, TypeId target) {
+   needs a cast. With `widen`, a scalar can become a vector. C3 allows this in a declaration and in an operation
+   with a vector, but not in an assignment, an argument, a return, or an element of a list. *>
+fn bool Checker.convert(&self, Context context, ExprId id, TypeId target, bool widen = false) {
     ExprFacts* facts = self.facts(context.file, id);
     TypeId from = facts.type;
     facts.target = target;
@@ -522,6 +523,7 @@ fn bool Checker.convert(&self, Context context, ExprId id, TypeId target) {
         id:     id,
         from:   from,
         target: target,
+        widen:  widen,
     );
     switch (result) {
         case ALLOWED:
@@ -550,8 +552,8 @@ enum Conversion {
 }
 
 <* The C3 rule for an implicit conversion of expression `id` from `from` to `target` (specification,
-   "Assignability", "Implicit widening", and "Implicit narrowing"). *>
-fn Conversion Checker.conversion(&self, uint file, ExprId id, TypeId from, TypeId target) {
+   "Assignability", "Implicit widening", and "Implicit narrowing"). `widen` is the parameter of `convert`. *>
+fn Conversion Checker.conversion(&self, uint file, ExprId id, TypeId from, TypeId target, bool widen = false) {
     if (from == target) return ALLOWED;
     TypeInfo* source = self.types.get(from);
     TypeInfo* goal = self.types.get(target);
@@ -561,9 +563,11 @@ fn Conversion Checker.conversion(&self, uint file, ExprId id, TypeId from, TypeI
             id:     id,
             from:   source.element,
             target: target,
+            widen:  widen,
         );
     }
     if (goal.kind == VECTOR && source.kind != VECTOR && source.kind != ARRAY) {
+        if (!widen) return NOT_ALLOWED;
         return self.conversion(
             file:   file,
             id:     id,
@@ -734,8 +738,16 @@ fn bool Checker.compatible(&self, TypeId from, TypeId target) {
     return !source.is_signed && goal.is_signed && source.size < goal.size;
 }
 
-<* `value`, which has the type `from`, as a value of the type `target`. *>
+<* `value`, which has the type `from`, as a value of the type `target`. A scalar becomes a list with the value in
+   each component of a vector. *>
 fn ConstValue Checker.convert_value(&self, ConstValue value, TypeId from, TypeId target) {
+    TypeInfo vector = *self.types.get(self.types.flat(target));
+    if (vector.kind == VECTOR && value.kind != LIST && value.kind != NONE) {
+        ConstValue component = self.convert_value(value, from, vector.element);
+        uint start = (uint)self.constants.len();
+        for (uint i = 0; i < vector.length; i++) self.constants.push(component);
+        return { .kind = LIST, .list_start = start, .list_count = vector.length };
+    }
     TypeInfo* goal = self.types.get(self.types.flat(self.types.scalar_of(target)));
     switch (goal.kind) {
         case FLOAT:
@@ -1174,6 +1186,12 @@ fn TypeId Checker.check_arithmetic(&self, Context context, ExprId id, Expr expr,
     } else if (left_vector || right_vector) {
         result = left_vector ? left_flat : right_flat;
         ExprId scalar = left_vector ? expr.b : expr.a;
+        if ((left_vector ? right_flat : left_flat) == BOOL_TYPE) {
+            self.error(
+                span, "'%s' %s '%s' is not possible", self.types.name(left), tree.text(expr.token),
+                self.types.name(right));
+            return POISON_TYPE;
+        }
         if (!self.convert(context, scalar, self.types.get(result).element)) return POISON_TYPE;
     } else if (self.is_distinct(left) || self.is_distinct(right)) {
         result = self.distinct_operands(
@@ -1396,7 +1414,8 @@ fn TypeId Checker.check_assign(&self, Context context, ExprId id, Expr expr) {
             self.types.name(right), self.types.name(left));
         return POISON_TYPE;
     }
-    self.convert(context, expr.b, flat);
+    // C3 converts to the type `left`. For an inline typedef of a vector, only a constant scalar does.
+    self.convert(context, expr.b, flat, widen: left == flat || self.constant_of(context.file, expr.b));
     return left;
 }
 
@@ -1410,16 +1429,23 @@ fn TypeId Checker.check_ternary(&self, Context context, ExprId id, Expr expr, Ty
     if (then_type != else_type) {
         TypeId then_flat = self.types.flat(then_type);
         TypeId else_flat = self.types.flat(else_type);
-        if (!self.types.is_numeric(then_flat) || !self.types.is_numeric(else_flat)) {
-            self.error(
-                self.expr_span(context.file, id), "the two values have different types: '%s' and '%s'",
-                self.types.name(then_type), self.types.name(else_type));
-            return POISON_TYPE;
+        bool distinct = self.is_distinct(then_type) || self.is_distinct(else_type);
+        switch {
+            case self.types.is_numeric(then_flat) && self.types.is_numeric(else_flat):
+                result = self.max_type(then_flat, else_flat);
+            case !distinct && self.types.is_vector(then_flat) && self.types.is_numeric(else_flat):
+                result = then_flat;
+            case !distinct && self.types.is_vector(else_flat) && self.types.is_numeric(then_flat):
+                result = else_flat;
+            default:
+                self.error(
+                    self.expr_span(context.file, id), "the two values have different types: '%s' and '%s'",
+                    self.types.name(then_type), self.types.name(else_type));
+                return POISON_TYPE;
         }
-        result = self.max_type(then_flat, else_flat);
     }
-    bool converted = self.convert(context, expr.b, result);
-    if (!self.convert(context, expr.c, result) || !converted) return POISON_TYPE;
+    bool converted = self.convert(context, expr.b, result, widen: true);
+    if (!self.convert(context, expr.c, result, widen: true) || !converted) return POISON_TYPE;
     ConstValue* condition_value = self.constant_of(context.file, expr.a);
     ConstValue* then_value = self.constant_of(context.file, expr.b);
     ConstValue* else_value = self.constant_of(context.file, expr.c);
@@ -1447,12 +1473,16 @@ fn TypeId Checker.check_cast(&self, Context context, ExprId id, Expr expr) {
     bool scalar_b = b.kind == INTEGER || b.kind == FLOAT || b.kind == BOOL;
     bool allowed = from == to || (scalar_a && scalar_b);
     if (a.kind == VECTOR && b.kind == VECTOR) allowed = a.length == b.length;
+    if (scalar_a && b.kind == VECTOR) {
+        TypeKind kind = self.types.kind(self.types.flat(source));
+        allowed = kind != ENUM && kind != BITSTRUCT;
+    }
     if (!allowed) {
         self.error(span, "'%s' cannot be cast to '%s'", self.types.name(source), self.types.name(target));
         return POISON_TYPE;
     }
     ConstValue* value = self.constant_of(context.file, expr.a);
-    if (value && !self.types.is_vector(to)) {
+    if (value && (scalar_a || !self.types.is_vector(to))) {
         self.facts(context.file, id).constant = self.add_constant(self.convert_value(*value, source, to));
     }
     return target;

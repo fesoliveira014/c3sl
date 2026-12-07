@@ -179,6 +179,7 @@ fn void Checker.check_foreach(&self, Context context, StmtId id, Stmt stmt) {
                 id:     stmt.a,
                 from:   element,
                 target: declared,
+                widen:  true,
             );
             value_type = declared;
             if (stmt.by_ref || conversion != ALLOWED) {
