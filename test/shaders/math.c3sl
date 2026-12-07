@@ -20,6 +20,8 @@ fn float[<4>] fragment(QuadPush push @Push, float[<2>] uv @Location(0), uint mas
     s += math::atanh(x * 0.5f) + math::atan2(x, 2.0f) + math::deg_to_rad(x) + math::rad_to_deg(x);
     s += math::hypot(x, 2.0f) + math::sqr(x);
     float[<3>] picked = math::select(lt, v, n);
+    uint key = bitcast(x, uint) ^ bitcast(v, uint[<3>]).y;
     float total = a + b + c + d + e + (float)f + (float)g + h.x + k + n.x + (float)bits + s + picked.y;
+    total += bitcast(key, float);
     return { total, lt[0] ? 1.0f : 0.0f, h.y, 1.0f };
 }

@@ -70,6 +70,7 @@ enum MathFunction {
     ROW,
     SET_COLUMN,
     SET_ROW,
+    BITCAST,
 }
 
 <* The number of arguments of a function, the receiver of a method included. *>
@@ -408,6 +409,54 @@ fn TypeId Checker.check_select(&self, Context context, ExprId id, ExprId[] value
     facts.index = (uint)MathFunction.SELECT.ordinal;
     facts.function = 0;
     return type;
+}
+
+<* True when a call of `name` is the C3 macro `bitcast`: the name has no path, and the module does not declare
+   it. *>
+fn bool Checker.bitcast_named(&self, Context context, Name name) {
+    if (self.tree(context.file).name_text(name) != "bitcast") return false;
+    uint module_id = self.visible_modules(context.section)[0];
+    return !@ok(self.modules[module_id].symbols.get("bitcast"));
+}
+
+<* `bitcast(value, Type)`: the bits of a number or a vector of numbers as another type of the same size, as in
+   C3. *>
+fn TypeId Checker.check_bitcast(&self, Context context, ExprId id, uint[] args, SourceSpan span) {
+    ExprId[]? values = self.math_values(context, args);
+    if (catch values) return POISON_TYPE;
+    if (values.len != 2) {
+        self.error(span, "'bitcast' takes 2 arguments: a value and a type");
+        return POISON_TYPE;
+    }
+    Expr target = *self.tree(context.file).expr(values[1]);
+    SourceSpan target_span = self.expr_span(context.file, values[1]);
+    if (target.kind != TYPE) {
+        self.error(target_span, "the second argument of 'bitcast' is a type, as in 'bitcast(x, uint)'");
+        return POISON_TYPE;
+    }
+    TypeId from = self.check_expr(context, values[0]);
+    TypeId to = self.resolve_type(context, target.type);
+    if (from == POISON_TYPE || to == POISON_TYPE) return POISON_TYPE;
+    foreach (index, type : (TypeId[2]){ from, to }) {
+        TypeId scalar = self.types.flat(self.types.scalar_of(self.types.flat(type)));
+        if (self.types.is_integer(scalar) || self.types.is_float(scalar)) continue;
+        self.error(
+            index == 0 ? self.expr_span(context.file, values[0]) : target_span,
+            "c3sl has 'bitcast' for numbers and vectors of numbers, not for '%s'", self.types.name(type));
+        return POISON_TYPE;
+    }
+    uint from_size = self.types.get(self.types.flat(from)).size;
+    uint to_size = self.types.get(self.types.flat(to)).size;
+    if (from_size != to_size) {
+        self.error(span, "'bitcast' needs two types of the same size: '%s' has %d bytes, and '%s' has %d",
+            self.types.name(from), from_size, self.types.name(to), to_size);
+        return POISON_TYPE;
+    }
+    self.convert(context, values[0], from);
+    ExprFacts* facts = self.facts(context.file, id);
+    facts.operation = MATH;
+    facts.index = (uint)MathFunction.BITCAST.ordinal;
+    return to;
 }
 
 <* The argument expressions of a call for a math function. A named argument is an error. *>

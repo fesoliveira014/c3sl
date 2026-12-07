@@ -1,0 +1,25 @@
+# bitcast and the bit functions (language, section 13). Text before "@@" goes before the entry point.
+u = bitcast(f, uint); f = bitcast(u, float); i = bitcast(1.0f, int); f = bitcast(0x3f800000, float);
+uv = bitcast(fv, uint[<3>]); fv = bitcast(uv * 2, float[<3>]);
+uint[<2>] h = bitcast(d, uint[<2>]); d = bitcast(h, double);
+l = bitcast(d, long); d = bitcast(l, double); float[<2>] p = bitcast(l, float[<2>]);
+char[<4>] b = bitcast(u, char[<4>]); u = bitcast(b, uint); ushort[<2>] s = bitcast(b, ushort[<2>]);
+u = bitcast(i, uint); u = bitcast(u, uint); f = bitcast(f, float);
+typedef Key = uint; @@ Key k = bitcast(f, Key); f = bitcast(k, float); Vec3u w = bitcast(fv, Vec3u);
+uint[<2>] a = bitcast(root.input.address, uint[<2>]); GpuAddress g = bitcast(a, GpuAddress);
+GpuAddress g = bitcast(d, GpuAddress); d = bitcast(g, double);
+uint[<4>] q = bitcast((double[<2>]){ d, d }, uint[<4>]);
+u = bitcast(d, uint);
+u = bitcast(1.0, uint);
+u = bitcast(c, uint);
+u = bitcast(f);
+u = bitcast(f, u);
+u = bitcast(uint, f);
+i = bitcast(f, uint);
+f = bitcast(f, uint);
+uv = bitcast({ 1.0f, 2.0f, 3.0f }, uint[<3>]);
+bitcast(f, uint) = 2;
+fn uint bitcast(float x) => (uint)x; @@ u = bitcast(f);
+reject: bool t; c = bitcast(t, char); # SPIR-V has no bits for a bool
+reject: struct Pair { uint a; } @@ Pair p; u = bitcast(p, uint); # numbers and vectors of numbers only
+reject: uint[2] p; d = bitcast(p, double); # numbers and vectors of numbers only

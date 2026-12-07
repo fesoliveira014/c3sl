@@ -1803,6 +1803,7 @@ fn TypeId Checker.check_call(&self, Context context, ExprId id, Expr expr) {
                 if (catch values) return POISON_TYPE;
                 return self.check_math(context, id, math, values, POISON_TYPE, span);
             }
+            if (self.bitcast_named(context, callee.name)) return self.check_bitcast(context, id, args, span);
             uint symbol = self.lookup(context, callee.name, true);
             if (symbol == NO_SYMBOL) {
                 foreach (arg : args) self.check_expr(context, self.arg_value(context.file, (ExprId)arg));

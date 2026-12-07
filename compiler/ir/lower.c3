@@ -1634,6 +1634,10 @@ fn ValueId Lowerer.math(&self, MathFunction function, TypeId type, uint[] args) 
 fn ValueId Lowerer.lower_math(&self, Expr expr, ExprFacts facts) {
     SyntaxTree* tree = self.tree();
     MathFunction function = MathFunction::from_ordinal(facts.index);
+    if (function == BITCAST) {
+        ValueId value = self.lower_expr((ExprId)tree.ids(expr.list)[0]);
+        return self.math(BITCAST, facts.type, { (uint)value });
+    }
     List{uint} values;
     values.tinit();
     if (facts.function == 1) values.push((uint)self.lower_expr(tree.expr(expr.a).a));

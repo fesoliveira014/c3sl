@@ -2083,6 +2083,13 @@ meaning, so a shared function can call them on both sides:
 - the matrix types `Matrix2f`, `Matrix3f`, `Matrix4f`, and their `double`
   forms, with the operations of section 4.2.
 
+**`bitcast(value, Type)`.** This C3 macro gives the bits of a value as
+another type of the same size, as in `bitcast(f, uint)`. It needs no import.
+In a shader, both types are numbers or vectors of numbers, such as
+`bitcast(d, uint[<2>])`. Structs, arrays, matrices, bitstructs, and `bool`
+are errors. `c3slc` writes `OpBitcast`. A `GpuAddress` can become a
+`uint[<2>]` and back, also in a build without `shaderInt64` (section 17.6).
+
 **A subset of the C3 atomic operations.** `c3slc` implements
 `atomic::fetch_add`, `fetch_sub`, `fetch_and`, `fetch_or`, `fetch_xor`,
 `fetch_min`, and `fetch_max` of `std::atomic`. It also implements the macros

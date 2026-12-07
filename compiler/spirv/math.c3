@@ -51,13 +51,18 @@ fn uint glsl_std_instruction(MathFunction function, TypeKind kind, bool signed) 
     }
 }
 
-<* A MATH instruction: `OpDot`, `OpBitCount`, or an `OpExtInst` of GLSL.std.450. *>
+<* A MATH instruction: a core instruction such as `OpDot`, or an `OpExtInst` of GLSL.std.450. *>
 fn uint Writer.math(&self, Inst* inst, uint[] args) {
     MathFunction function = MathFunction::from_ordinal(inst.a);
     uint result = self.type_id(inst.type);
     List{uint} operands;
     operands.tinit();
     foreach (arg : args) operands.push(self.value((ValueId)arg));
+    if (function == BITCAST) {
+        // OpBitcast needs two different types. Without shaderInt64, a GPU address is a `uint[<2>]` already.
+        bool same = self.type_id(self.function.type_of((ValueId)args[0])) == result;
+        return same ? operands[0] : self.op(OP_BITCAST, result, operands.array_view());
+    }
     if (function == DOT) return self.op(OP_DOT, result, operands.array_view());
     if (function == POPCOUNT) return self.op(OP_BIT_COUNT, result, operands.array_view());
     if (function == TRANSPOSE) return self.op(OP_TRANSPOSE, result, operands.array_view());
