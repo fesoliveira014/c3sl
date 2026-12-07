@@ -13,7 +13,7 @@ fn float[<4>] fragment(QuadPush push @Push, float[<2>] uv @Location(0), uint mas
     float[<2>] h = c3sl::fract(uv) + c3sl::saturate(uv) + c3sl::step(0.5f, uv) + c3sl::smoothstep(0.0f, 1.0f, uv);
     float[<3>] v = { uv.x, uv.y, 1.0f };
     float k = v.dot(v) + v.length() + v.distance(v) + v.sum() + v.product() + v.min() + v.max();
-    float[<3>] n = v.normalize() + v.reflect(v) + v.cross(v) + v.lerp(v, 0.5f);
+    float[<3>] n = v.normalize() + v.reflect(v) + v.cross(v) + v.lerp(v, 0.5f) + v.refract(v, 0.75f);
     bool[<3>] lt = v.comp_lt(n);
     int bits = mask.popcount() + mask.clz() + mask.ctz() + (int)bits::reverse(mask);
     float s = math::sinh(x) + math::cosh(x) + math::tanh(x) + math::asinh(x) + math::acosh(x + 1.0f);

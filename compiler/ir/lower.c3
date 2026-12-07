@@ -1662,6 +1662,7 @@ fn ValueId Lowerer.lower_math(&self, Expr expr, ExprFacts facts) {
             double factor = function == DEG_TO_RAD ? math::PI / 180 : 180 / math::PI;
             ValueId scale = self.constant(operand, check::float_value(factor));
             return self.emit({ .op = MUL, .type = operand, .a = values[0], .b = (uint)scale });
+        case REFRACT: return self.lower_refract((ValueId)values[0], (ValueId)values[1], (ValueId)values[2]);
         case CLZ:
         case CTZ:
             // The GLSL.std.450 instructions have no bit number for 0. C3 gives 32.
@@ -1728,6 +1729,32 @@ fn ValueId Lowerer.lower_math(&self, Expr expr, ExprFacts facts) {
         default:
             return self.math(function, type, values.array_view());
     }
+}
+
+<* `v.refract(n, ratio)` with the meaning of the C3 method. GLSL.std.450 `Refract` gives the zero vector on total
+   internal reflection, and C3 gives `v`. With `c = dot(v, n)` and `k = 1 - ratio * ratio * (1 - c * c)`, the
+   result is `v` when `k < 0`, or `ratio * v - (ratio * c + sqrt(k)) * n`. *>
+fn ValueId Lowerer.lower_refract(&self, ValueId v, ValueId n, ValueId ratio) {
+    TypeId vector = self.current().type_of(v);
+    TypeId scalar = self.types.get(self.types.flat(vector)).element;
+    uint one = (uint)self.constant(scalar, check::float_value(1.0));
+    uint c = (uint)self.math(DOT, scalar, { (uint)v, (uint)n });
+    uint cc = (uint)self.emit({ .op = MUL, .type = scalar, .a = c, .b = c });
+    uint sine = (uint)self.emit({ .op = SUB, .type = scalar, .a = one, .b = cc });
+    uint square = (uint)self.emit({ .op = MUL, .type = scalar, .a = (uint)ratio, .b = (uint)ratio });
+    uint scaled = (uint)self.emit({ .op = MUL, .type = scalar, .a = square, .b = sine });
+    uint k = (uint)self.emit({ .op = SUB, .type = scalar, .a = one, .b = scaled });
+    uint along = (uint)self.emit({ .op = MUL, .type = scalar, .a = (uint)ratio, .b = c });
+    uint root = (uint)self.math(SQRT, scalar, { k });
+    uint factor = (uint)self.emit({ .op = ADD, .type = scalar, .a = along, .b = root });
+    uint ratios = (uint)self.emit({ .op = SPLAT, .type = vector, .a = (uint)ratio });
+    uint factors = (uint)self.emit({ .op = SPLAT, .type = vector, .a = factor });
+    uint bent = (uint)self.emit({ .op = MUL, .type = vector, .a = ratios, .b = (uint)v });
+    uint normal = (uint)self.emit({ .op = MUL, .type = vector, .a = factors, .b = (uint)n });
+    uint result = (uint)self.emit({ .op = SUB, .type = vector, .a = bent, .b = normal });
+    uint zero = (uint)self.zero(scalar);
+    uint total = (uint)self.emit({ .op = LT, .type = check::BOOL_TYPE, .a = k, .b = zero });
+    return self.math(SELECT, vector, { total, (uint)v, result });
 }
 
 <* A read of a bitstruct field: shift the backing integer and keep the bits of the field. A signed field

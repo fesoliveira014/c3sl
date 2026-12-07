@@ -40,3 +40,11 @@ int[<2>] p = { i, -1 }; bool t = p.comp_lt((int[<2>]){}).or();
 long[<2>] p = { l, l }; bool t = p.comp_lt(p).or();
 bool t = uv.comp_lt(fv).or();
 bool t = u.comp_lt(u);
+# refract.
+fv = fv.refract(fv * 2, 0.75f) + fv.refract(fv, 1);
+double[<3>] dv = { d, d, d }; dv = dv.refract(dv, d);
+fv.xy = fv.xy.refract(fv.yz, 0.5f);
+fv = fv.refract(fv);
+f = fv.refract(fv, f);
+fv = fv.refract(fv, fv);
+f = f.refract(f, f);

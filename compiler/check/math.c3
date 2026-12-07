@@ -70,6 +70,7 @@ enum MathFunction {
     ROW,
     SET_COLUMN,
     SET_ROW,
+    REFRACT,
     CLZ,
     CTZ,
     FIND_MSB,
@@ -118,6 +119,7 @@ fn uint MathFunction.arity(self) {
         case FMA:
         case SMOOTHSTEP:
         case LERP:
+        case REFRACT:
         case SELECT:
             return 3;
         default:
@@ -284,6 +286,7 @@ fn bool math_method_named(String name, MathFunction* function) {
         case "distance": *function = DISTANCE;
         case "normalize": *function = NORMALIZE;
         case "reflect": *function = REFLECT;
+        case "refract": *function = REFRACT;
         case "cross": *function = CROSS;
         case "lerp": *function = LERP;
         case "sum": *function = SUM;
@@ -306,7 +309,8 @@ fn bool math_method_named(String name, MathFunction* function) {
 
 <* Check a call of a math function. `values` holds the argument expressions; for a method, the receiver is
    the first. All arguments get the type of the main argument: the receiver, `x` of `step` and `smoothstep`,
-   `then_value` of `select`, or the first argument. `lerp` takes a scalar amount, and `select` a mask of bool.
+   `then_value` of `select`, or the first argument. `lerp` takes a scalar amount, `refract` a scalar ratio, and
+   `select` a mask of bool.
    A method passes the type of its receiver, which is checked already. *>
 fn TypeId Checker.check_math(
     &self, Context context, ExprId id, MathFunction function, ExprId[] values, TypeId receiver, SourceSpan span
@@ -348,15 +352,15 @@ fn TypeId Checker.check_math(
     }
     if (function == SELECT) return self.check_select(context, id, values, type, span);
     bool needs_vector = function == DOT || function == LENGTH || function == DISTANCE || function == NORMALIZE ||
-        function == REFLECT || function == CROSS || function == SUM || function == PRODUCT ||
+        function == REFLECT || function == REFRACT || function == CROSS || function == SUM || function == PRODUCT ||
         function == MIN_ELEMENT || function == MAX_ELEMENT || function >= COMP_LT && function <= COMP_NE;
     if (method && needs_vector && !vector) {
         self.error(
             main_span, "'%s' is a method of a vector, not of '%s'", name, self.types.name(type));
         return POISON_TYPE;
     }
-    if (function == CROSS && self.types.get(flat).length != 3) {
-        self.error(main_span, "c3sl has 'cross' for 3-element vectors only");
+    if ((function == CROSS || function == REFRACT) && self.types.get(flat).length != 3) {
+        self.error(main_span, "c3sl has '%s' for 3-element vectors only", name);
         return POISON_TYPE;
     }
     foreach (index, value : values) {
@@ -378,7 +382,7 @@ fn TypeId Checker.check_math(
             self.convert(context, value, second);
             continue;
         }
-        TypeId target = function == LERP && index == 2 ? scalar : type;
+        TypeId target = (function == LERP || function == REFRACT) && index == 2 ? scalar : type;
         if (self.check_expr(context, value, target) == POISON_TYPE) return POISON_TYPE;
         if (!self.convert(context, value, target)) return POISON_TYPE;
     }

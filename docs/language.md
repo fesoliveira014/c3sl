@@ -2087,9 +2087,9 @@ meaning, so a shared function can call them on both sides:
   scalar `float`, `double`, or `float16` and give a `bool`. As in C3, `atan2`, `asinh`, `acosh`, and `atanh` take
   a scalar, and `select(mask, then_value, else_value)` takes two vectors of
   the same type and a `bool` vector of the same length;
-- vector methods: `.dot`, `.cross` (3 elements only), `.length`,
-  `.distance`, `.normalize`, `.lerp`, `.reflect`, `.sum`, `.product`, `.min`,
-  `.max`, and the `comp_*` comparisons;
+- vector methods: `.dot`, `.cross` and `.refract` (3 elements only),
+  `.length`, `.distance`, `.normalize`, `.lerp`, `.reflect`, `.sum`,
+  `.product`, `.min`, `.max`, and the `comp_*` comparisons;
 - the methods `.or()` and `.and()` of a `bool` vector, which give a `bool`:
   true when one component is true, or when all are, as in
   `c3sl::is_nan(v).or()`;
@@ -2147,6 +2147,11 @@ a `double` argument is an error. The other functions also take `double`.
 order. `copysign` and the other names of `std::math` are host-only.
 `math::lerp` is `@private` in C3 0.8.6, so `c3c` and `c3slc` both reject a
 call of it. The vector method `.lerp` has the same meaning.
+`v.refract(n, ratio)` is also the C3 method, and not the GLSL.std.450
+instruction `Refract`: on total internal reflection, C3 gives `v`, and
+`Refract` gives the zero vector. A shader from GLSL that tests the result for
+zero must test the angle instead: `1 - ratio * ratio * (1 - c * c) < 0`, with
+`c = v.dot(n)`.
 `.or()` and `.and()` are `OpAny` and `OpAll`, and `bits::reverse` is
 `OpBitReverse`. `.clz()` and `.ctz()` are `FindUMsb` and `FindILsb` with an
 `OpSelect` for 0.
