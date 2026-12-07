@@ -10,7 +10,7 @@ is [`gpu.c3l`](https://github.com/fesoliveira014/gpu.c3l). The project targets
 
 ## Status
 
-c3sl v0.5.0 (2026-12-07) implements the design: the compute, graphics,
+c3sl v0.5.1 (2026-12-07) implements the design: the compute, graphics,
 mesh, and ray tracing stages, the language breadth, the run-time compile
 (`lib/c3slc.c3l`), the six designed items of language section 17, the
 uniform and storage buffer bindings of language section 9.1, arrays of
