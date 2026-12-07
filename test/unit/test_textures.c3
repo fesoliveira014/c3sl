@@ -99,6 +99,8 @@ fn void test_texture_method_operands_that_must_be_constants() @test {
 
 fn void test_implicit_level_methods_are_for_the_fragment_stage() @test {
     expect_check_error(
+        compute_text(SAMPLED, "float[<2>] a = albedo.query_lod(linear, { 0.5f, 0.5f });"), "query_lod", "compute");
+    expect_check_error(
         compute_text(SAMPLED, "float[<4>] a = albedo.sample_bias(linear, { 0.5f, 0.5f }, 1.0f);"), "sample_bias",
         "compute");
     expect_check_error(

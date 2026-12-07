@@ -23,6 +23,7 @@ enum ResourceMethod {
     SAMPLE_LOD_OFFSET,
     LEVELS,
     SAMPLES,
+    QUERY_LOD,
 }
 
 <* The AtomicKind of an atomic method of an image, such as `atomic_add`. False for another name. *>
@@ -301,8 +302,8 @@ fn bool TypeTable.is_runtime_array(&self, TypeId type) {
 }
 
 <* Check a call of a built-in method of a resource, such as `texture.sample(sampler, uv)`. `symbol` is the
-   method in the support library. `sample` and `sample_compare` choose the level of detail from the
-   derivatives, so only a fragment shader can use them. *>
+   method in the support library. A method that takes the level of detail from the derivatives, such as `sample`
+   and `query_lod`, is for a fragment shader only. *>
 fn TypeId Checker.check_resource_method(
     &self, Context context, ExprId id, Expr expr, uint symbol, TypeId receiver, SourceSpan span
 ) {
@@ -348,6 +349,7 @@ fn TypeId Checker.check_resource_method(
         case "sample_lod_offset": method = SAMPLE_LOD_OFFSET;
         case "levels": method = LEVELS;
         case "samples": method = SAMPLES;
+        case "query_lod": method = QUERY_LOD;
         default:
             if (method == ATOMIC) break;
             self.error(span, "the method '%s' is not supported yet", name);
@@ -373,8 +375,15 @@ fn TypeId Checker.check_resource_method(
     facts.function = function;
     facts.index = (uint)method.ordinal;
     if (method == ATOMIC) facts.index |= (uint)atomic.ordinal << 8;
-    if (method == SAMPLE || method == SAMPLE_COMPARE || method == SAMPLE_BIAS || method == SAMPLE_OFFSET) {
-        self.note_fragment_use(name);
+    switch (method) {
+        case SAMPLE:
+        case SAMPLE_COMPARE:
+        case SAMPLE_BIAS:
+        case SAMPLE_OFFSET:
+        case QUERY_LOD:
+            self.note_fragment_use(name);
+        default:
+            break;
     }
     if (self.types.get(receiver).resource.is_input_attachment()) self.note_fragment_use("InputAttachment.load");
     return self.functions[function].result;

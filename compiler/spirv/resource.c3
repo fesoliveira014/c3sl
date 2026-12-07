@@ -368,6 +368,10 @@ fn uint Writer.resource_method(&self, Inst* inst, uint[] args) {
         case SAMPLES:
             self.add_capability(CAPABILITY_IMAGE_QUERY);
             return self.op(OP_IMAGE_QUERY_SAMPLES, result, { resource });
+        case QUERY_LOD:
+            self.add_capability(CAPABILITY_IMAGE_QUERY);
+            uint sampled = self.sampled_image(args, false);
+            return self.op(OP_IMAGE_QUERY_LOD, result, { sampled, self.value((ValueId)args[2]) });
         case ATOMIC:
             unreachable("image_atomic writes the atomic methods");
     }

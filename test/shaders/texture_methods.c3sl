@@ -1,5 +1,5 @@
 module shader_test::texture_methods;
-import c3sl;
+import c3sl, std::math;
 
 Texture2d{float}        albedo   @Binding(0, 0);
 Texture2d{float}        depth    @Binding(0, 1);
@@ -34,6 +34,10 @@ fn float[<4>] fragment(Varyings input) @Fragment {
     float[<4>] probe = probes.gather(linear, { input.normal.x, input.normal.y, input.normal.z, 0.0f }, 3);
     int levels = albedo.levels() + sky.levels() + volume.levels() + cascades.levels() + probes.levels();
     int count = resolved.samples();
+    float[<2>] lod = albedo.query_lod(linear, input.uv) + ids.query_lod(linear, input.uv);
+    lod += volume.query_lod(linear, input.normal) + sky.query_lod(linear, input.normal);
+    lod += cascades.query_lod(linear, input.uv) + probes.query_lod(linear, input.normal);
+    base += albedo.sample_lod(linear, input.uv, math::floor(lod.y)) * lod.x;
     float lit = shadow(input.uv, 0.5f);
     return (base + left + right + reds + greens + env + layer + probe) * lit + (float)(levels + count + (int)owners.x);
 }

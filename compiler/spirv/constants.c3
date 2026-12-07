@@ -295,6 +295,7 @@ const ushort OP_IMAGE_GATHER = 96;
 const ushort OP_DEMOTE_TO_HELPER_INVOCATION = 5380;
 const ushort OP_IS_HELPER_INVOCATION_EXT = 5381;
 const ushort OP_IMAGE_DREF_GATHER = 97;
+const ushort OP_IMAGE_QUERY_LOD = 105;
 const ushort OP_IMAGE_QUERY_LEVELS = 106;
 const ushort OP_IMAGE_QUERY_SAMPLES = 107;
 const ushort OP_IMAGE_READ = 98;

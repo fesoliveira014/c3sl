@@ -71,6 +71,7 @@ fn Texel[<4>] Texture2d.gather_offset(self, Sampler sampler, float[<2>] uv, int 
     @feat(C3SL);
 fn float[<4>] Texture2d.gather_compare(self, Sampler sampler, float[<2>] uv, float reference) @feat(C3SL);
 fn int        Texture2d.levels(self) @feat(C3SL);
+fn float[<2>] Texture2d.query_lod(self, Sampler sampler, float[<2>] uv) @feat(C3SL);
 
 fn Texel[<4>] Texture3d.sample(self, Sampler sampler, float[<3>] uvw) @feat(C3SL);
 fn Texel[<4>] Texture3d.sample_lod(self, Sampler sampler, float[<3>] uvw, float lod) @feat(C3SL);
@@ -82,6 +83,7 @@ fn Texel[<4>] Texture3d.sample_offset(self, Sampler sampler, float[<3>] uvw, int
 fn Texel[<4>] Texture3d.sample_lod_offset(self, Sampler sampler, float[<3>] uvw, float lod, int[<3>] offset)
     @feat(C3SL);
 fn int        Texture3d.levels(self) @feat(C3SL);
+fn float[<2>] Texture3d.query_lod(self, Sampler sampler, float[<3>] uvw) @feat(C3SL);
 
 fn Texel[<4>] TextureCube.sample(self, Sampler sampler, float[<3>] direction) @feat(C3SL);
 fn Texel[<4>] TextureCube.sample_lod(self, Sampler sampler, float[<3>] direction, float lod) @feat(C3SL);
@@ -93,6 +95,7 @@ fn Texel[<4>] TextureCube.sample_bias(self, Sampler sampler, float[<3>] directio
 fn Texel[<4>] TextureCube.gather(self, Sampler sampler, float[<3>] direction, int component) @feat(C3SL);
 fn float[<4>] TextureCube.gather_compare(self, Sampler sampler, float[<3>] direction, float reference) @feat(C3SL);
 fn int        TextureCube.levels(self) @feat(C3SL);
+fn float[<2>] TextureCube.query_lod(self, Sampler sampler, float[<3>] direction) @feat(C3SL);
 
 fn Texel[<4>] Texture2dMs.fetch(self, int[<2>] coord, int sample_index) @feat(C3SL);
 fn int[<2>]   Texture2dMs.size(self) @feat(C3SL);
@@ -142,6 +145,7 @@ fn Texel[<4>] Texture2dArray.gather_offset(self, Sampler sampler, float[<3>] uv_
     @feat(C3SL);
 fn float[<4>] Texture2dArray.gather_compare(self, Sampler sampler, float[<3>] uv_layer, float reference) @feat(C3SL);
 fn int        Texture2dArray.levels(self) @feat(C3SL);
+fn float[<2>] Texture2dArray.query_lod(self, Sampler sampler, float[<2>] uv) @feat(C3SL);
 
 fn Texel[<4>] TextureCubeArray.sample(self, Sampler sampler, float[<4>] direction_layer) @feat(C3SL);
 fn Texel[<4>] TextureCubeArray.sample_lod(self, Sampler sampler, float[<4>] direction_layer, float lod) @feat(C3SL);
@@ -155,6 +159,7 @@ fn Texel[<4>] TextureCubeArray.gather(self, Sampler sampler, float[<4>] directio
 fn float[<4>] TextureCubeArray.gather_compare(
     self, Sampler sampler, float[<4>] direction_layer, float reference) @feat(C3SL);
 fn int        TextureCubeArray.levels(self) @feat(C3SL);
+fn float[<2>] TextureCubeArray.query_lod(self, Sampler sampler, float[<3>] direction) @feat(C3SL);
 
 fn Texel[<4>] Image2dArray.load(self, int[<3>] coord_layer) @feat(C3SL);
 fn void       Image2dArray.store(self, int[<3>] coord_layer, Texel[<4>] value) @feat(C3SL);

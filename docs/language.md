@@ -1421,6 +1421,7 @@ Built-in methods read and write resources:
 | `texture.gather(sampler, uv, component)`, `texture.gather_offset(sampler, uv, component, offset)` | Read one component of the four texels that bilinear filtering uses. `component` is a constant from 0 to 3. Any stage. Not on `Texture3d` and `Texture2dMs`; `gather_offset` only on `Texture2d` and `Texture2dArray`. |
 | `texture.gather_compare(sampler, uv, reference)` | The depth comparison of the four texels, for a texture of `float`. Any stage. |
 | `texture.levels()`, `texture.samples()` | The number of mip levels, and the number of samples of a `Texture2dMs` |
+| `texture.query_lod(sampler, uv)` | A `float[<2>]` about the sample that `sample` would take: the mip level in `x`, and the level of detail relative to the base level in `y`. On a texture with layers, `uv` has no layer. Fragment stage only. Not on `Texture2dMs`. |
 | `image.load(coord)`, `image.store(coord, value)` | Storage image access |
 | `buffer.fetch(index)`, `buffer.size()` | Read one texel of a `TextureBuffer`; the number of texels |
 | `buffer.load(index)`, `buffer.store(index, value)`, `buffer.size()` | Storage texel buffer access on an `ImageBuffer`. It also has the atomic methods of an image (section 17.2), and `@Format`. |
@@ -1464,8 +1465,9 @@ kind of array, and `spirv-val` accepts its SPIR-V.
   member, or data in GPU memory. A function that needs a texture takes its
   index, as `sample_2d` below does.
 - An entry point that is not a fragment shader cannot reach `sample`,
-  `sample_compare`, `sample_bias`, or `sample_offset`, directly or through a
-  call (section 8.1). These choose the level of detail from the derivatives.
+  `sample_compare`, `sample_bias`, `sample_offset`, or `query_lod`, directly
+  or through a call (section 8.1). These take the level of detail from the
+  derivatives.
 
 `c3slc` writes a resource as a `UniformConstant` variable with the
 `DescriptorSet` and `Binding` decorations. These forms come from the output
@@ -1547,8 +1549,8 @@ of `glslc` for the same GLSL code, and `spirv-val` accepts them for Vulkan
   marked with `c3sl::uniform` adds only that capability.
 - `size` is `OpImageQuerySizeLod`, or `OpImageQuerySize` for a multisampled
   texture and a storage image, with the `ImageQuery` capability. `levels`
-  and `samples` are `OpImageQueryLevels` and `OpImageQuerySamples`, with the
-  same capability.
+  and `samples` are `OpImageQueryLevels` and `OpImageQuerySamples`, and
+  `query_lod` is `OpImageQueryLod`, with the same capability.
 - `sample_grad` is `OpImageSampleExplicitLod` with the `Grad` operand, and
   `sample_bias` is `OpImageSampleImplicitLod` with the `Bias` operand.
 - An offset of `sample_offset` and `sample_lod_offset` is the `ConstOffset`
