@@ -792,6 +792,18 @@ project file can do this with an `exec` entry or a `prepare` target; both
 need `c3c --trust=full`. C3 0.8.6 adds `depends-on` between targets and
 environment variables for `exec`. The exact project file is not tested yet.
 
+With `--depfile <file>`, `c3slc` also writes a dependency file, so a build
+program can run `c3slc` again only when a source file changed. The file is
+one rule in the Make format. The targets are the output files: the bindings,
+and then the SPIR-V files. The dependencies are the input files and all
+files that they import, also those of the support library. `c3slc` writes
+the file last, and only when the compile succeeds. The rule does not know of
+a new file that adds declarations to an imported module, or of a new version
+of `c3slc`. I checked the file with Ninja (`depfile`) and GNU Make
+(`include`) on Windows: each runs `c3slc` again after a change of a shared
+`.c3i` file, and not without a change. Ninja needs each target as an output
+of its `build` line, with the first binding first.
+
 The host code imports the generated binding. It gives the SPIR-V bytes and
 the entry point name of each stage to its graphics library. Section 2 of the
 language definition has an example. A host library can also take the reflection data

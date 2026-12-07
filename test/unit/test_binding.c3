@@ -23,6 +23,24 @@ fn void test_std430_rules() @test {
     assert(tail.contains("in the padding after 'inner'"), "%s", tail);
 }
 
+fn void test_depfile_text() @test {
+    Compilation compilation = c3slc::create_compilation(mem);
+    defer c3slc::destroy_compilation(&compilation);
+    CompileOptions options = {
+        .inputs      = { "test/shaders/sprites.c3sl" },
+        .search_dirs = { "lib/c3sl.c3l", "test/shaders" },
+    };
+    c3slc::compile_program(&compilation, &options)!!;
+    String text = c3slc::depfile_text(&compilation, "a b#$");
+    String targets =
+        `a\ b\#$$/sprites_pass.c3 a\ b\#$$/sprites_pass.vertex.spv a\ b\#$$/sprites_pass.fragment.spv: \`;
+    assert(text.starts_with(targets), "%s", text);
+    foreach (file : (String[]){ "test/shaders/sprites.c3sl", "test/shaders/sprites.c3i", "c3sl/types.c3i" }) {
+        assert(text.contains(file), "%s", text);
+    }
+    assert(!text.contains("doubler"), "%s", text);
+}
+
 fn void test_binding_text() @test {
     Compilation compilation = check_text(string::tformat("%s%s", CHECK_PREFIX, `
 struct Local { uint a; }

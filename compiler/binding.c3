@@ -26,7 +26,7 @@ fn void? write_bindings(Compilation* compilation, String output_dir) {
         if (function.stage == NONE || array::contains(done.array_view(), function.module_name)) continue;
         done.push(function.module_name);
         @pool() {
-            String path = string::tformat("%s/%s.c3", output_dir, short_module_name(function.module_name));
+            String path = binding_path(output_dir, function.module_name);
             String text = binding_text(compilation, function.module_name);
             if (catch err = file::save(path, text)) {
                 compilation.failed_path = path.copy(compilation.allocator);
@@ -34,6 +34,11 @@ fn void? write_bindings(Compilation* compilation, String output_dir) {
             }
         };
     }
+}
+
+<* The path of the binding of the shader module `module_name`, in the temporary allocator. *>
+fn String binding_path(String output_dir, String module_name) {
+    return string::tformat("%s/%s.c3", output_dir, short_module_name(module_name));
 }
 
 <* The last part of a module name: `scene_pass` for `demo::scene_pass`. *>

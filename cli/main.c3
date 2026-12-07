@@ -18,6 +18,7 @@ Options:
   --profile <name> The layout validation profile: 'scalar' (the default) or 'std430'.
   --without <name> Write shaders that run without the device feature <name>. Only 'shaderInt64' is
                    supported.
+  --depfile <file> Write <file>, a Make rule that lists the output files and the files that they come from.
   --check          Parse and check the input files and the files that they import. Write nothing.
   --list-modules   List the files that the input files import, directly or not.
   --dump-tokens    Write the tokens of each input file.
@@ -43,6 +44,7 @@ struct Arguments {
     List{String} search_dirs;
     List{String} features;
     String output_dir;
+    String depfile;
     c3slc::LayoutProfile profile;
     bool debug_lines;
     bool without_int64;
@@ -79,6 +81,10 @@ fn int main(String[] args) {
         io::eprintfn("%s", USAGE);
         return EXIT_USAGE;
     }
+    if (arguments.depfile && arguments.mode != COMPILE) {
+        io::eprintfn("c3slc: '--depfile' is only for a run that writes the output files");
+        return EXIT_USAGE;
+    }
     return run(&arguments);
 }
 
@@ -92,6 +98,12 @@ fn void? parse_arguments(String[] args, Arguments* arguments) {
                     return INVALID_ARGUMENTS~;
                 }
                 arguments.output_dir = args[++i];
+            case arg == "--depfile":
+                if (i + 1 >= args.len) {
+                    io::eprintfn("c3slc: '--depfile' must be followed by a file");
+                    return INVALID_ARGUMENTS~;
+                }
+                arguments.depfile = args[++i];
             case arg == "-I":
                 if (i + 1 >= args.len) {
                     io::eprintfn("c3slc: '-I' must be followed by a directory");
@@ -189,6 +201,9 @@ fn int run(Arguments* arguments) {
                 if (!failure && arguments.mode == COMPILE) {
                     failure = @catch(c3slc::write_spirv(&compilation, arguments.output_dir, options.debug_lines));
                     if (!failure) failure = @catch(c3slc::write_bindings(&compilation, arguments.output_dir));
+                    if (!failure && arguments.depfile) {
+                        failure = @catch(c3slc::write_depfile(&compilation, arguments.output_dir, arguments.depfile));
+                    }
                 }
             }
         }

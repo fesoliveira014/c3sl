@@ -170,10 +170,7 @@ fn void? write_spirv(Compilation* compilation, String output_dir, bool debug_lin
     foreach (index, &function : compilation.program.functions) {
         if (function.stage == NONE) continue;
         @pool() {
-            String module_name = function.module_name;
-            sz? separator = module_name.rindex_of("::");
-            if (try separator) module_name = module_name[separator + 2..];
-            String path = string::tformat("%s/%s.%s.spv", output_dir, module_name, function.name);
+            String path = spirv_path(output_dir, function.module_name, function.name);
             SourceMap* sources = debug_lines ? &compilation.sources : null;
             uint[] words = spirv::write_entry_point(&compilation.program, (uint)index, sources);
             char[] bytes = ((char*)words.ptr)[:words.len * 4];
@@ -183,6 +180,11 @@ fn void? write_spirv(Compilation* compilation, String output_dir, bool debug_lin
             }
         };
     }
+}
+
+<* The path of the SPIR-V file of the entry point `entry`, in the temporary allocator. *>
+fn String spirv_path(String output_dir, String module_name, String entry) {
+    return string::tformat("%s/%s.%s.spv", output_dir, short_module_name(module_name), entry);
 }
 
 <* Write one line for each file of the compilation: its module names, then its path.

@@ -121,6 +121,7 @@ The program writes one SPIR-V file for each entry point, as
 ```sh
 build/c3slc -o build -I lib/c3sl.c3l -I test/shaders test/shaders/doubler.c3sl
 build/c3slc -g -o build -I lib/c3sl.c3l -I test/shaders test/shaders/doubler.c3sl   # with debug information
+build/c3slc -o build --depfile build/doubler.d -I lib/c3sl.c3l -I test/shaders test/shaders/doubler.c3sl
 build/c3slc --check -I lib/c3sl.c3l -I test/shaders test/shaders/doubler.c3sl
 build/c3slc --check --profile std430 -I lib/c3sl.c3l -I test/shaders test/shaders/histogram.c3sl
 build/c3slc --check --without shaderInt64 -I lib/c3sl.c3l -I test/shaders test/shaders/doubler.c3sl
