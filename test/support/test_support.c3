@@ -44,6 +44,16 @@ fn void test_step_and_smoothstep_on_host() @test {
     assert(c3sl::smoothstep(0.0f, 1.0f, 2.0f) == 1.0f);
 }
 
+fn void test_float_tests_of_a_vector_on_host() @test {
+    Vec4f v = { 1.0f, float::nan, float::inf, -float::inf };
+    bool[<4>] nan = c3sl::is_nan(v);
+    assert(!nan[0] && nan[1] && !nan[2] && !nan[3]);
+    bool[<4>] inf = c3sl::is_inf(v);
+    assert(!inf[0] && !inf[1] && inf[2] && inf[3]);
+    bool[<4>] finite = c3sl::is_finite(v);
+    assert(finite[0] && !finite[1] && !finite[2] && !finite[3]);
+}
+
 fn void test_push_is_aligned_checks_each_pushed_pointer() @test {
     EntryReflection reflection = {
         .push_size     = 20,

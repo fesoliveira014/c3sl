@@ -9,6 +9,18 @@ macro fract(x) => x - math::floor(x);
    @require values::@is_floatlike(x) : "x must be a float or a float vector" *>
 macro saturate(x) => math::clamp(x, ($Typeof(x))0, ($Typeof(x))1);
 
+<* True for each component of `v` that is not a number. `math::is_nan` is the test for a scalar.
+   @require values::@is_vector(v) && values::@is_floatlike(v) : "v must be a float vector" *>
+macro is_nan(v) => v.comp_ne(v);
+
+<* True for each component of `v` that is an infinity. `math::is_inf` is the test for a scalar.
+   @require values::@is_vector(v) && values::@is_floatlike(v) : "v must be a float vector" *>
+macro is_inf(v) => math::abs(v).comp_eq(($Typeof(v))$Typeof(v[0])::inf);
+
+<* True for each component of `v` that is a finite number. `math::is_finite` is the test for a scalar.
+   @require values::@is_vector(v) && values::@is_floatlike(v) : "v must be a float vector" *>
+macro is_finite(v) => math::abs(v).comp_lt(($Typeof(v))$Typeof(v[0])::inf);
+
 <* 0 for each component of `x` below `edge`, 1 for the others.
    @require values::@is_floatlike(x) : "x must be a float or a float vector" *>
 macro step(edge, x) => saturate(math::floor(x - edge) + 1);

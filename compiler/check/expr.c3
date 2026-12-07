@@ -1799,6 +1799,16 @@ fn TypeId Checker.check_call(&self, Context context, ExprId id, Expr expr) {
             }
             MathFunction math;
             if (self.math_named(context, callee.name, &math)) {
+                if (math >= IS_NAN && math <= IS_FINITE) {
+                    return self.check_float_test(
+                        context:  context,
+                        id:       id,
+                        function: math,
+                        args:     args,
+                        vector:   false,
+                        span:     span,
+                    );
+                }
                 ExprId[]? values = self.math_values(context, args);
                 if (catch values) return POISON_TYPE;
                 return self.check_math(context, id, math, values, POISON_TYPE, span);
@@ -1836,6 +1846,16 @@ fn TypeId Checker.check_call(&self, Context context, ExprId id, Expr expr) {
                         function: subgroup,
                         form:     form,
                         args:     args,
+                        span:     span,
+                    );
+                }
+                if (float_test_named(name, &math)) {
+                    return self.check_float_test(
+                        context:  context,
+                        id:       id,
+                        function: math,
+                        args:     args,
+                        vector:   true,
                         span:     span,
                     );
                 }

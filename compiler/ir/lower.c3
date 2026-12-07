@@ -1662,6 +1662,12 @@ fn ValueId Lowerer.lower_math(&self, Expr expr, ExprFacts facts) {
             double factor = function == DEG_TO_RAD ? math::PI / 180 : 180 / math::PI;
             ValueId scale = self.constant(operand, check::float_value(factor));
             return self.emit({ .op = MUL, .type = operand, .a = values[0], .b = (uint)scale });
+        case IS_FINITE:
+            // OpIsFinite needs the capability Kernel, which Vulkan does not have.
+            ValueId nan = self.math(IS_NAN, type, { values[0] });
+            ValueId inf = self.math(IS_INF, type, { values[0] });
+            ValueId either = self.emit({ .op = BIT_OR, .type = type, .a = (uint)nan, .b = (uint)inf });
+            return self.emit({ .op = NOT, .type = type, .a = (uint)either });
         case SQR:
             return self.emit({ .op = MUL, .type = operand, .a = values[0], .b = values[0] });
         case HYPOT:

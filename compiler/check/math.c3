@@ -71,6 +71,9 @@ enum MathFunction {
     SET_COLUMN,
     SET_ROW,
     BITCAST,
+    IS_NAN,
+    IS_INF,
+    IS_FINITE,
 }
 
 <* The number of arguments of a function, the receiver of a method included. *>
@@ -224,7 +227,7 @@ fn bool Checker.math_named(&self, Context context, Name name, MathFunction* func
         case "hypot": *function = HYPOT;
         case "sqr": *function = SQR;
         case "select": *function = SELECT;
-        default: return false;
+        default: return float_test_named(tree.text(name.last), function);
     }
     return true;
 }
@@ -409,6 +412,46 @@ fn TypeId Checker.check_select(&self, Context context, ExprId id, ExprId[] value
     facts.index = (uint)MathFunction.SELECT.ordinal;
     facts.function = 0;
     return type;
+}
+
+<* The test `is_nan`, `is_inf`, or `is_finite`. False for another name. *>
+fn bool float_test_named(String name, MathFunction* function) {
+    switch (name) {
+        case "is_nan": *function = IS_NAN;
+        case "is_inf": *function = IS_INF;
+        case "is_finite": *function = IS_FINITE;
+        default: return false;
+    }
+    return true;
+}
+
+<* `math::is_nan(x)` of a float, which gives a bool, or, with `vector`, `c3sl::is_nan(v)` of a vector of float,
+   which gives a bool for each element. `is_inf` and `is_finite` are the same. *>
+fn TypeId Checker.check_float_test(
+    &self, Context context, ExprId id, MathFunction function, uint[] args, bool vector, SourceSpan span
+) {
+    String name = string::tformat("%s", function).to_lower_tcopy();
+    ExprId[]? values = self.math_values(context, args);
+    if (catch values) return POISON_TYPE;
+    if (values.len != 1) {
+        self.error(span, "'%s' takes 1 argument", name);
+        return POISON_TYPE;
+    }
+    TypeId type = self.check_expr(context, values[0]);
+    if (type == POISON_TYPE) return POISON_TYPE;
+    TypeId flat = self.types.flat(type);
+    if (!self.types.is_float(self.types.scalar_of(flat)) || self.types.is_vector(flat) != vector) {
+        self.error(
+            self.expr_span(context.file, values[0]), "'%s::%s' needs a %s, not '%s'; '%s::%s' takes a %s",
+            vector ? "c3sl" : "math", name, vector ? "vector of float" : "float", self.types.name(type),
+            vector ? "math" : "c3sl", name, vector ? "float" : "vector of float");
+        return POISON_TYPE;
+    }
+    self.convert(context, values[0], type);
+    ExprFacts* facts = self.facts(context.file, id);
+    facts.operation = MATH;
+    facts.index = (uint)function.ordinal;
+    return vector ? self.types.vector(BOOL_TYPE, self.types.get(flat).length) : BOOL_TYPE;
 }
 
 <* True when a call of `name` is the C3 macro `bitcast`: the name has no path, and the module does not declare

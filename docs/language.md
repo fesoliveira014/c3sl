@@ -2044,6 +2044,10 @@ functions:
 - `uniform(i)`, which marks an index as dynamically uniform (section 9);
 - `smoothstep`, `step`, `fract`, `saturate`, which C3 does not have. The
   support library also gives them a body for the host;
+- `is_nan(v)`, `is_inf(v)`, and `is_finite(v)` of a float vector, which give
+  a `bool` for each component. The C3 functions `math::is_nan`,
+  `math::is_inf`, and `math::is_finite` take a scalar only. These also have
+  a body for the host;
 - `set_mesh_outputs` and `emit_mesh_tasks` (section 8.4);
 - `trace_ray`, `report_hit`, `ignore_intersection`, `terminate_ray`, and
   `execute_callable` (section 8.5);
@@ -2070,8 +2074,9 @@ meaning, so a shared function can call them on both sides:
   `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh`, `exp`, `exp2`, `ln`,
   `log2`, `log(x, base)`, `pow`, `sqrt`, `sqr`, `hypot`, `abs`, `sign`,
   `floor`, `ceil`, `trunc`, `round`, `roundeven`, `min`, `max`, `clamp`,
-  `fma`, `deg_to_rad`, `rad_to_deg`, and `select`. `min` and `max`
-  take two arguments. As in C3, `atan2`, `asinh`, `acosh`, and `atanh` take
+  `fma`, `deg_to_rad`, `rad_to_deg`, `select`, `is_nan`, `is_inf`, and
+  `is_finite`. `min` and `max` take two arguments. The three tests take a
+  scalar `float`, `double`, or `float16` and give a `bool`. As in C3, `atan2`, `asinh`, `acosh`, and `atanh` take
   a scalar, and `select(mask, then_value, else_value)` takes two vectors of
   the same type and a `bool` vector of the same length;
 - vector methods: `.dot`, `.cross` (3 elements only), `.length`,
@@ -2125,6 +2130,11 @@ a `double` argument is an error. The other functions also take `double`.
 order. `copysign` and the other names of `std::math` are host-only.
 `math::lerp` is `@private` in C3 0.8.6, so `c3c` and `c3slc` both reject a
 call of it. The vector method `.lerp` has the same meaning.
+`is_nan` and `is_inf` are `OpIsNan` and `OpIsInf`. `is_finite` is the
+opposite of both together, because `OpIsFinite` needs the `Kernel`
+capability. `c3slc` does not declare the SPIR-V execution mode
+`SignedZeroInfNanPreserve`. Without it, an implementation can assume that
+the operands and results of float instructions are not NaN or infinity.
 `test/shaders/math.c3sl` calls each function, and `spirv-val` accepts its
 SPIR-V.
 

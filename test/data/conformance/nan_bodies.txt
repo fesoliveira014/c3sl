@@ -1,0 +1,17 @@
+# The tests for NaN and infinity (language, section 13). Text before "@@" goes before the entry point.
+import std::math; @@ bool t = math::is_nan(f) || math::is_inf(f) || math::is_finite(f);
+import std::math; @@ bool t = math::is_nan(d) || math::is_inf(d) || math::is_finite(d);
+import std::math; @@ float16 h = (float16)f; bool t = math::is_nan(h) || math::is_finite(h);
+import std::math; @@ bool t = math::is_nan(fv);
+import std::math; @@ bool t = math::is_nan(f, f);
+import std::math; @@ bool t = math::is_nan(1.0f / f);
+import std::math; @@ f = math::is_nan(f);
+reject: import std::math; @@ bool t = math::is_nan(i); # C3 converts the integer to a double
+bool t = math::is_nan(f);
+bool[<3>] t = c3sl::is_nan(fv); t = c3sl::is_inf(fv); t = c3sl::is_finite(fv);
+double[<2>] dv = { d, d }; bool[<2>] t = c3sl::is_nan(dv); t = c3sl::is_inf(dv); t = c3sl::is_finite(dv);
+bool t = c3sl::is_nan(f);
+bool[<3>] t = c3sl::is_nan(uv);
+bool[<2>] t = c3sl::is_nan(fv);
+bool[<3>] t = c3sl::is_nan({ 1.0f, f, f });
+import std::math; @@ fv = math::select(c3sl::is_finite(fv), fv, fv * 0);
