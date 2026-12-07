@@ -45,8 +45,16 @@ fn uint glsl_std_instruction(MathFunction function, TypeKind kind, bool signed) 
         case CROSS: return 68;
         case NORMALIZE: return 69;
         case REFLECT: return 71;
+        case PACK_SNORM_4X8: return 54;
+        case PACK_UNORM_4X8: return 55;
+        case PACK_SNORM_2X16: return 56;
+        case PACK_UNORM_2X16: return 57;
         case PACK_HALF_2X16: return 58;
+        case UNPACK_SNORM_2X16: return 60;
+        case UNPACK_UNORM_2X16: return 61;
         case UNPACK_HALF_2X16: return 62;
+        case UNPACK_SNORM_4X8: return 63;
+        case UNPACK_UNORM_4X8: return 64;
         case DETERMINANT: return 33;
         case INVERSE: return 34;
         default: return 0;

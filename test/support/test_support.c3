@@ -74,6 +74,21 @@ fn void test_half_floats_on_host() @test {
     }
 }
 
+fn void test_normalized_packing_on_host() @test {
+    assert(c3sl::pack_unorm_4x8({ 1.0f, 0.0f, 0.2f, 7.0f }) == 0xff3300ff);
+    assert(c3sl::pack_snorm_4x8({ 1.0f, -1.0f, 0.0f, -7.0f }) == 0x8100817f);
+    assert(c3sl::pack_unorm_2x16({ 1.0f, -1.0f }) == 0x0000ffff);
+    assert(c3sl::pack_snorm_2x16({ 1.0f, -1.0f }) == 0x80017fff);
+    Vec4f lowest = c3sl::unpack_snorm_4x8(0x8000817f);
+    assert(lowest == { 1.0f, -1.0f, 0.0f, -1.0f });
+    assert(c3sl::unpack_snorm_2x16(0x80007fff) == { 1.0f, -1.0f });
+    for (uint i = 0; i < 256; i++) {
+        uint packed = i | (255 - i) << 8 | (i ^ 0x55) << 16 | i << 24;
+        assert(c3sl::pack_unorm_4x8(c3sl::unpack_unorm_4x8(packed)) == packed);
+        assert(c3sl::pack_unorm_2x16(c3sl::unpack_unorm_2x16(packed)) == packed);
+    }
+}
+
 fn void test_push_is_aligned_checks_each_pushed_pointer() @test {
     EntryReflection reflection = {
         .push_size     = 20,

@@ -77,7 +77,15 @@ enum MathFunction {
     OR,
     AND,
     PACK_HALF_2X16,
+    PACK_UNORM_2X16,
+    PACK_SNORM_2X16,
+    PACK_UNORM_4X8,
+    PACK_SNORM_4X8,
     UNPACK_HALF_2X16,
+    UNPACK_UNORM_2X16,
+    UNPACK_SNORM_2X16,
+    UNPACK_UNORM_4X8,
+    UNPACK_SNORM_4X8,
 }
 
 <* The number of arguments of a function, the receiver of a method included. *>
@@ -468,7 +476,15 @@ fn TypeId Checker.check_float_test(
 fn bool pack_named(String name, MathFunction* function) {
     switch (name) {
         case "pack_half_2x16": *function = PACK_HALF_2X16;
+        case "pack_unorm_2x16": *function = PACK_UNORM_2X16;
+        case "pack_snorm_2x16": *function = PACK_SNORM_2X16;
+        case "pack_unorm_4x8": *function = PACK_UNORM_4X8;
+        case "pack_snorm_4x8": *function = PACK_SNORM_4X8;
         case "unpack_half_2x16": *function = UNPACK_HALF_2X16;
+        case "unpack_unorm_2x16": *function = UNPACK_UNORM_2X16;
+        case "unpack_snorm_2x16": *function = UNPACK_SNORM_2X16;
+        case "unpack_unorm_4x8": *function = UNPACK_UNORM_4X8;
+        case "unpack_snorm_4x8": *function = UNPACK_SNORM_4X8;
         default: return false;
     }
     return true;
@@ -478,12 +494,13 @@ fn bool pack_named(String name, MathFunction* function) {
 fn TypeId Checker.check_pack(&self, Context context, ExprId id, MathFunction function, uint[] args, SourceSpan span) {
     ExprId[]? values = self.math_values(context, args);
     if (catch values) return POISON_TYPE;
+    String name = string::tformat("%s", function).to_lower_tcopy();
     if (values.len != 1) {
-        self.error(span, "'%s' takes 1 argument", string::tformat("%s", function).to_lower_tcopy());
+        self.error(span, "'%s' takes 1 argument", name);
         return POISON_TYPE;
     }
-    TypeId vector = self.types.vector(FLOAT_TYPE, 2);
-    bool unpack = function == UNPACK_HALF_2X16;
+    TypeId vector = self.types.vector(FLOAT_TYPE, name.ends_with("4x8") ? 4 : 2);
+    bool unpack = name.starts_with("unpack");
     TypeId param = unpack ? UINT_TYPE : vector;
     if (self.check_expr(context, values[0], param) == POISON_TYPE) return POISON_TYPE;
     if (!self.convert(context, values[0], param)) return POISON_TYPE;

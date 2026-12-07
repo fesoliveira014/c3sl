@@ -6,3 +6,7 @@ fv.xy = c3sl::unpack_half_2x16(i);
 fv.xy = c3sl::unpack_half_2x16(l);
 f = c3sl::unpack_half_2x16(u);
 u = c3sl::pack_half_2x16();
+float[<4>] w = c3sl::unpack_unorm_4x8(u) + c3sl::unpack_snorm_4x8(u); u = c3sl::pack_unorm_4x8(w) + c3sl::pack_snorm_4x8(w);
+fv.xy = c3sl::unpack_unorm_2x16(u) + c3sl::unpack_snorm_2x16(u); u = c3sl::pack_unorm_2x16(fv.xy) + c3sl::pack_snorm_2x16(fv.yz);
+u = c3sl::pack_unorm_4x8(fv);
+fv.xy = c3sl::unpack_unorm_4x8(u);

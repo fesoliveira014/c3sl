@@ -2051,6 +2051,11 @@ functions:
 - `pack_half_2x16(v)` and `unpack_half_2x16(u)`: two 16-bit floats in a
   `uint`, with `v.x` in the low half. They need no `shaderFloat16`. They
   also have a body for the host, which rounds to the nearest value;
+- `pack_unorm_4x8`, `pack_snorm_4x8`, `pack_unorm_2x16`, `pack_snorm_2x16`,
+  and an `unpack_` function for each: four or two normalized integers in a
+  `uint`, with `v.x` in the low bits. A value outside 0 to 1 (`unorm`) or
+  -1 to 1 (`snorm`) is clamped. They also have a body for the host. For
+  `PackDouble2x32`, use `bitcast` of a `uint[<2>]` to `double`;
 - `set_mesh_outputs` and `emit_mesh_tasks` (section 8.4);
 - `trace_ray`, `report_hit`, `ignore_intersection`, `terminate_ray`, and
   `execute_callable` (section 8.5);
