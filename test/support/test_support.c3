@@ -54,6 +54,26 @@ fn void test_float_tests_of_a_vector_on_host() @test {
     assert(finite[0] && !finite[1] && !finite[2] && !finite[3]);
 }
 
+fn void test_half_floats_on_host() @test {
+    assert(c3sl::pack_half_2x16({ 1.0f, -2.0f }) == 0xc0003c00);
+    assert(c3sl::pack_half_2x16({ 65504.0f, 65519.0f }) == 0x7bff7bff);
+    assert(c3sl::pack_half_2x16({ 65520.0f, -float::inf }) == 0xfc007c00);
+    // Ties go to the even neighbor, also between the largest subnormal and the smallest normal value.
+    assert(c3sl::pack_half_2x16({ 0x1.002p0f, 0x1.006p0f }) == 0x3c023c00);
+    assert(c3sl::pack_half_2x16({ 0x1p-24f, 0x1p-25f }) == 0x00000001);
+    assert(c3sl::pack_half_2x16({ 0x1.8p-25f, 0x1.ffep-15f }) == 0x04000001);
+    Vec2f nan = c3sl::unpack_half_2x16(c3sl::pack_half_2x16({ float::nan, 0.0f }));
+    assert(math::is_nan(nan.x) && nan.y == 0.0f);
+    for (uint half = 0; half < 0x10000; half++) {
+        bool is_nan = (half & 0x7c00) == 0x7c00 && (half & 0x3ff) != 0;
+        if (is_nan) continue;
+        uint packed = half | (half ^ 0x8000) << 16;
+        Vec2f values = c3sl::unpack_half_2x16(packed);
+        assert(values.x == -values.y);
+        assert(c3sl::pack_half_2x16(values) == packed, "%x", half);
+    }
+}
+
 fn void test_push_is_aligned_checks_each_pushed_pointer() @test {
     EntryReflection reflection = {
         .push_size     = 20,

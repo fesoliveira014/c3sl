@@ -9,6 +9,14 @@ macro fract(x) => x - math::floor(x);
    @require values::@is_floatlike(x) : "x must be a float or a float vector" *>
 macro saturate(x) => math::clamp(x, ($Typeof(x))0, ($Typeof(x))1);
 
+<* Two 16-bit floats in a `uint`: `v.x` in the low half and `v.y` in the high half. *>
+macro uint pack_half_2x16(float[<2>] v) => (uint)half_from_float(v.x) | (uint)half_from_float(v.y) << 16;
+
+<* The two 16-bit floats of `packed`: the low half first. *>
+macro float[<2>] unpack_half_2x16(uint packed) {
+    return { float_from_half((ushort)(packed & 0xffff)), float_from_half((ushort)(packed >> 16)) };
+}
+
 <* True for each component of `v` that is not a number. `math::is_nan` is the test for a scalar.
    @require values::@is_vector(v) && values::@is_floatlike(v) : "v must be a float vector" *>
 macro is_nan(v) => v.comp_ne(v);

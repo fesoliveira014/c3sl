@@ -2048,6 +2048,9 @@ functions:
   a `bool` for each component. The C3 functions `math::is_nan`,
   `math::is_inf`, and `math::is_finite` take a scalar only. These also have
   a body for the host;
+- `pack_half_2x16(v)` and `unpack_half_2x16(u)`: two 16-bit floats in a
+  `uint`, with `v.x` in the low half. They need no `shaderFloat16`. They
+  also have a body for the host, which rounds to the nearest value;
 - `set_mesh_outputs` and `emit_mesh_tasks` (section 8.4);
 - `trace_ray`, `report_hit`, `ignore_intersection`, `terminate_ray`, and
   `execute_callable` (section 8.5);

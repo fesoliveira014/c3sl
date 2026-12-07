@@ -76,6 +76,8 @@ enum MathFunction {
     IS_FINITE,
     OR,
     AND,
+    PACK_HALF_2X16,
+    UNPACK_HALF_2X16,
 }
 
 <* The number of arguments of a function, the receiver of a method included. *>
@@ -460,6 +462,35 @@ fn TypeId Checker.check_float_test(
     facts.operation = MATH;
     facts.index = (uint)function.ordinal;
     return vector ? self.types.vector(BOOL_TYPE, self.types.get(flat).length) : BOOL_TYPE;
+}
+
+<* The pack or unpack function `name` of the support library. False for another name. *>
+fn bool pack_named(String name, MathFunction* function) {
+    switch (name) {
+        case "pack_half_2x16": *function = PACK_HALF_2X16;
+        case "unpack_half_2x16": *function = UNPACK_HALF_2X16;
+        default: return false;
+    }
+    return true;
+}
+
+<* A function that packs a vector of float into a `uint`, or unpacks a `uint`. *>
+fn TypeId Checker.check_pack(&self, Context context, ExprId id, MathFunction function, uint[] args, SourceSpan span) {
+    ExprId[]? values = self.math_values(context, args);
+    if (catch values) return POISON_TYPE;
+    if (values.len != 1) {
+        self.error(span, "'%s' takes 1 argument", string::tformat("%s", function).to_lower_tcopy());
+        return POISON_TYPE;
+    }
+    TypeId vector = self.types.vector(FLOAT_TYPE, 2);
+    bool unpack = function == UNPACK_HALF_2X16;
+    TypeId param = unpack ? UINT_TYPE : vector;
+    if (self.check_expr(context, values[0], param) == POISON_TYPE) return POISON_TYPE;
+    if (!self.convert(context, values[0], param)) return POISON_TYPE;
+    ExprFacts* facts = self.facts(context.file, id);
+    facts.operation = MATH;
+    facts.index = (uint)function.ordinal;
+    return unpack ? vector : UINT_TYPE;
 }
 
 <* `mask.or()` or `mask.and()` of a vector of bool: true when one element is true, or when all are, as in C3. *>

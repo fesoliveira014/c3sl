@@ -1849,6 +1849,7 @@ fn TypeId Checker.check_call(&self, Context context, ExprId id, Expr expr) {
                         span:     span,
                     );
                 }
+                if (pack_named(name, &math)) return self.check_pack(context, id, math, args, span);
                 if (float_test_named(name, &math)) {
                     return self.check_float_test(
                         context:  context,
