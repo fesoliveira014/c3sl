@@ -78,6 +78,7 @@ fn uint Writer.math(&self, Inst* inst, uint[] args) {
     }
     if (function == DOT) return self.op(OP_DOT, result, operands.array_view());
     if (function == POPCOUNT) return self.op(OP_BIT_COUNT, result, operands.array_view());
+    if (function == MOD) return self.op(OP_F_MOD, result, operands.array_view());
     if (function == REVERSE) return self.op(OP_BIT_REVERSE, result, operands.array_view());
     if (function == IS_NAN) return self.op(OP_IS_NAN, result, operands.array_view());
     if (function == IS_INF) return self.op(OP_IS_INF, result, operands.array_view());

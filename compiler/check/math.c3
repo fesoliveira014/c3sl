@@ -71,6 +71,7 @@ enum MathFunction {
     SET_COLUMN,
     SET_ROW,
     INVERSE_SQRT,
+    MOD,
     REFRACT,
     CLZ,
     CTZ,
@@ -99,6 +100,7 @@ enum MathFunction {
 fn uint MathFunction.arity(self) {
     switch (self) {
         case POW:
+        case MOD:
         case MIN:
         case MAX:
         case STEP:
@@ -273,6 +275,7 @@ fn bool c3sl_math_named(String name, MathFunction* function) {
     switch (name) {
         case "fract": *function = FRACT;
         case "inverse_sqrt": *function = INVERSE_SQRT;
+        case "mod": *function = MOD;
         case "saturate": *function = SATURATE;
         case "step": *function = STEP;
         case "smoothstep": *function = SMOOTHSTEP;

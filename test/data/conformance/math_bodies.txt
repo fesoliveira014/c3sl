@@ -52,3 +52,8 @@ f = f.refract(f, f);
 f = c3sl::inverse_sqrt(f); fv = c3sl::inverse_sqrt(fv); d = c3sl::inverse_sqrt(d);
 f = c3sl::inverse_sqrt(i);
 f = c3sl::inverse_sqrt(f, f);
+# mod.
+f = c3sl::mod(f, 2.0f); fv = c3sl::mod(fv, fv * 2); fv = c3sl::mod(fv, 2.0f); d = c3sl::mod(d, d);
+u = c3sl::mod(u, 2u);
+f = c3sl::mod(f);
+fv = c3sl::mod(fv, fv.xy);

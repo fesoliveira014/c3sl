@@ -2044,6 +2044,9 @@ functions:
 - `uniform(i)`, which marks an index as dynamically uniform (section 9);
 - `smoothstep`, `step`, `fract`, `saturate`, and `inverse_sqrt`, which C3
   does not have. The support library also gives them a body for the host;
+- `mod(x, y)` of floats, which is `x - y * floor(x / y)`, as GLSL `mod`
+  (`OpFMod`). The result has the sign of `y`, and the result of the C3
+  operator `%` has the sign of `x`. It also has a body for the host;
 - `is_nan(v)`, `is_inf(v)`, and `is_finite(v)` of a float vector, which give
   a `bool` for each component. The C3 functions `math::is_nan`,
   `math::is_inf`, and `math::is_finite` take a scalar only. These also have

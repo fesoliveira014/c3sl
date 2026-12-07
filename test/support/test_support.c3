@@ -94,6 +94,13 @@ fn void test_inverse_sqrt_on_host() @test {
     assert(c3sl::inverse_sqrt((Vec2f){ 16.0f, 0.25f }) == { 0.25f, 2.0f });
 }
 
+fn void test_mod_has_the_sign_of_the_divisor_on_host() @test {
+    assert(c3sl::mod(5.5f, 2.0f) == 1.5f);
+    assert(c3sl::mod(-0.5f, 2.0f) == 1.5f);
+    assert(c3sl::mod(0.5f, -2.0f) == -1.5f);
+    assert(c3sl::mod((Vec2f){ -1.0f, 7.0f }, 4.0f) == { 3.0f, 3.0f });
+}
+
 fn void test_push_is_aligned_checks_each_pushed_pointer() @test {
     EntryReflection reflection = {
         .push_size     = 20,
