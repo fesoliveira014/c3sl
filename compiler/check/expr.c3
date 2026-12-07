@@ -739,13 +739,19 @@ fn bool Checker.compatible(&self, TypeId from, TypeId target) {
 }
 
 <* `value`, which has the type `from`, as a value of the type `target`. A scalar becomes a list with the value in
-   each component of a vector. *>
+   each component of a vector. A vector converts each component. *>
 fn ConstValue Checker.convert_value(&self, ConstValue value, TypeId from, TypeId target) {
     TypeInfo vector = *self.types.get(self.types.flat(target));
-    if (vector.kind == VECTOR && value.kind != LIST && value.kind != NONE) {
-        ConstValue component = self.convert_value(value, from, vector.element);
+    TypeInfo source = *self.types.get(self.types.flat(from));
+    if (vector.kind == VECTOR && value.kind != NONE) {
+        bool list = value.kind == LIST;
+        if (list && (source.kind != VECTOR || source.element == vector.element)) return value;
+        TypeId element = list ? source.element : from;
         uint start = (uint)self.constants.len();
-        for (uint i = 0; i < vector.length; i++) self.constants.push(component);
+        for (uint i = 0; i < vector.length; i++) {
+            ConstValue component = list ? self.list_element(value, i) : value;
+            self.constants.push(self.convert_value(component, element, vector.element));
+        }
         return { .kind = LIST, .list_start = start, .list_count = vector.length };
     }
     TypeInfo* goal = self.types.get(self.types.flat(self.types.scalar_of(target)));
