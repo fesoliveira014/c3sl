@@ -110,7 +110,7 @@ fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compu
         assert(dump.contains("%14 = CONSTANT uint 20"), "%s", dump);
         assert(dump.contains("%15 = CONSTANT uint 30"), "%s", dump);
         assert(dump.contains("%16 = MERGE uint (%11, %15)"), "the continue block: continue, then body end: %s", dump);
-        assert(dump.contains("%19 = MERGE uint (%5, %14, -)"), "the exit: condition, break, no back edge: %s", dump);
+        assert(dump.contains("%18 = MERGE uint (%5, %14, -)"), "the exit: condition, break, no back edge: %s", dump);
     };
 }
 
@@ -135,14 +135,50 @@ fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compu
     };
 }
 
-fn void test_optimizer_keeps_slots_that_a_switch_stores() @test {
+fn void test_optimizer_merges_slots_that_a_switch_stores() @test {
+    @pool() {
+        String text = `
+fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {
+    uint n = 1;
+    switch (id.x) {
+        case 0:
+            n = 5;
+        case 1:
+            if (id.y > 2) {
+                n = 7;
+                break;
+            }
+            n = 8;
+        default:
+            break;
+    }
+    uint m = 4;
+    switch (id.y) {
+        case 3: m = 2;
+    }
+    push.root.load().output[id.x] = (float)(n + m);
+}`;
+        String dump = function_text(optimized_text(text), "compute");
+        assert(!dump.contains("slot "), "%s", dump);
+        assert(dump.count("MERGE uint (") == 2, "%s", dump);
+        assert(dump.contains("MERGE uint (-, "), "a switch with a default body has no edge from the switch: %s", dump);
+        assert(count_instructions(optimized_spirv(text), spirv::OP_PHI) == 2);
+    };
+}
+
+fn void test_optimizer_keeps_slots_that_a_switch_with_nextcase_stores() @test {
     @pool() {
         String dump = function_text(optimized_text(`
 fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {
     uint n = 1;
     switch (id.x) {
-        case 0: n = 5;
-        default: break;
+        case 0:
+            n = 5;
+            nextcase;
+        case 1:
+            n += 2;
+        default:
+            break;
     }
     push.root.load().output[id.x] = (float)n;
 }`), "compute");
@@ -163,6 +199,61 @@ fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compu
     };
 }
 
+fn void test_optimizer_loads_only_the_members_that_the_code_reads() @test {
+    @pool() {
+        const String TEXT = `
+fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {
+    DoublerRoot root = push.root.load();
+    push.root.load().output[id.x] = 1.0f;
+    push.root.load().output[id.y] = (float)root.count;
+}`;
+        String dump = function_text(optimized_text(TEXT), "compute");
+        assert(!dump.contains("GPU_LOAD DoublerRoot"), "%s", dump);
+        sz narrow = dump.index_of("GPU_LOAD uint")!!;
+        sz store = dump.index_of("GPU_STORE")!!;
+        assert(narrow < store, "the load of 'count' must stay at the place of 'root.load()': %s", dump);
+        assert(dump.contains("in DoublerRoot path ("), "%s", dump);
+        assert(count_instructions(optimized_spirv(TEXT), spirv::OP_ACCESS_CHAIN) >= 1);
+    };
+}
+
+fn void test_optimizer_keeps_whole_loads_when_the_code_reads_every_member() @test {
+    @pool() {
+        String dump = function_text(optimized_text(`
+fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {
+    DoublerRoot root = push.root.load();
+    if (id.x < root.count) root.output[id.x] = root.input[id.x] * 2.0f;
+}`), "compute");
+        assert(dump.contains("GPU_LOAD DoublerRoot"), "%s", dump);
+    };
+}
+
+fn void test_optimizer_removes_repeated_instructions() @test {
+    @pool() {
+        String dump = function_text(optimized_text(`
+fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {
+    uint a = id.x + id.y;
+    uint b = id.y + id.x;
+    push.root.load().output[id.x] = (float)(a * b);
+}`), "compute");
+        assert(dump.count("ADD uint") == 1, "%s", dump);
+        assert(dump.count("EXTRACT uint %2, 0") == 1, "%s", dump);
+    };
+}
+
+fn void test_optimizer_does_not_reuse_a_value_from_inside_an_if() @test {
+    @pool() {
+        String dump = function_text(optimized_text(`
+fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {
+    uint a = 0;
+    if (id.y > 2) a = id.x * id.y;
+    uint b = id.x * id.y;
+    push.root.load().output[id.x] = (float)(a + b);
+}`), "compute");
+        assert(dump.count("MUL uint") == 2, "%s", dump);
+    };
+}
+
 fn void test_optimizer_inlines_calls() @test {
     @pool() {
         const String TEXT = `
@@ -178,7 +269,7 @@ fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compu
     };
 }
 
-fn void test_optimizer_keeps_calls_with_an_early_return() @test {
+fn void test_optimizer_inlines_calls_with_an_early_return() @test {
     @pool() {
         String dump = function_text(optimized_text(`
 fn void bump(uint* value, uint by) {
@@ -190,9 +281,76 @@ fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compu
     bump(&count, id.x);
     push.root.load().output[id.x] = (float)count;
 }`), "compute");
-        assert(dump.contains("CALL bump ("), "%s", dump);
-        assert(dump.contains("slot 0 count: uint"), "%s", dump);
-        assert(dump.contains("LOAD uint slot 0"), "%s", dump);
+        assert(!dump.contains("CALL"), "%s", dump);
+        assert(!dump.contains("loop"), "%s", dump);
+        assert(!dump.contains("slot 0"), "%s", dump);
+        assert(dump.contains("= MERGE uint ("), "%s", dump);
+    };
+}
+
+fn void test_optimizer_inlines_returns_in_a_switch() @test {
+    @pool() {
+        String dump = function_text(optimized_text(`
+fn float scale(uint mode, float value) {
+    switch (mode) {
+        case 0: return value + 1.0f;
+        case 1: return value * 2.0f;
+    }
+    return 0.0f;
+}
+fn uint pick(uint value) {
+    if (value > 4) {
+        switch (value) {
+            case 5: return 1;
+        }
+        return 2;
+    }
+    return 3;
+}
+fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {
+    push.root.load().output[id.x] = scale(id.y, 3.0f) + (float)pick(id.x);
+}`), "compute");
+        assert(!dump.contains("CALL"), "%s", dump);
+        assert(dump.count("loop {") == 2, "a return before the end of the function needs a loop: %s", dump);
+        assert(dump.contains("continue"), "%s", dump);
+    };
+}
+
+fn void test_optimizer_inlines_a_return_in_an_else_block() @test {
+    @pool() {
+        String text = `
+fn uint late(uint x) {
+    if (x > 4) {
+        x += 1;
+    } else {
+        return 77;
+    }
+    return x * 77;
+}
+fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {
+    push.root.load().output[id.x] = (float)late(id.x);
+}`;
+        String dump = function_text(optimized_text(text), "compute");
+        assert(!dump.contains("CALL"), "%s", dump);
+        assert(!dump.contains("loop"), "%s", dump);
+        assert(!dump.contains("%0"), "each operand has a definition before it: %s", dump);
+        assert(count_instructions(optimized_spirv(text), spirv::OP_PHI) == 1);
+    };
+}
+
+fn void test_optimizer_keeps_calls_with_a_return_in_a_loop() @test {
+    @pool() {
+        String dump = function_text(optimized_text(`
+fn uint find(uint value) {
+    for (uint i = 0; i < 4; i++) {
+        if (i == value) return i;
+    }
+    return 9;
+}
+fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {
+    push.root.load().output[id.x] = (float)find(id.x);
+}`), "compute");
+        assert(dump.contains("CALL uint find ("), "%s", dump);
     };
 }
 

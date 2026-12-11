@@ -452,10 +452,16 @@ beside `store(value)`. The index operators do the indexed access.
   reads and writes one `float`. It does not write the other members of the
   element. For a single record, use index 0: `ptr[0].count = n`. C3 does not
   accept a store to `ptr.load().member`.
-- **A full load reads every member.** `FrameRoot frame = root.load();` is one
-  load of the whole record in the SPIR-V that `c3slc` writes. A graphics
-  driver or `spirv-opt` (`--reduce-load-size`) can remove the reads that the
-  code does not use. For a record with a large array inside, select the part
+- **A full load reads the members that the code uses.** After
+  `FrameRoot frame = root.load();`, the optimizer of `c3slc` (architecture,
+  section 5) reads only the members of `frame` that the code uses, when it
+  does not use them all. It reads them at the place of `root.load()`, so
+  `frame` is still a copy from that moment: a later store to GPU memory does
+  not change it. When the code uses `frame` as a whole, such as in a call or
+  a store, it is one load of the whole record. With `-O0` or `-g`, it is
+  always one load of the whole record. An index that is not a constant,
+  such as `frame.weights[i]`, also keeps the whole record: it stays in a
+  local variable. For a record with a large array inside, select the part
   directly.
 - **`&ptr[i]` gives a local pointer.** `&ptr[i]` and `&ptr[i].member` point
   into GPU memory. The result is a local pointer with the limits of section

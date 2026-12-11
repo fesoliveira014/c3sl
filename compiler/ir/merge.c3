@@ -3,7 +3,8 @@ import std::collections::list;
 import c3slc::check @public;
 
 <* A loop or a switch that the walk of merge_slots is in. A loop keeps the values of all slots at each `continue`
-   and each `break` of the loop, one slot after the other. *>
+   and each `break` of the loop, one slot after the other. A switch keeps them in `breaks` at each `break` and at
+   the end of each body, with NO_VALUE for a body that does not fall through. *>
 struct MergeFrame {
     bool is_switch;
     List{ValueId} continues;
@@ -41,11 +42,10 @@ fn void Merger.walk(&self, BlockId block, List{ValueId}* state) {
             case LOOP:
                 previous = self.walk_loop(block, id, state);
             case SWITCH:
-                self.walk_switch(item, state);
-                previous = id;
+                previous = self.walk_switch(block, id, state);
             case BREAK:
                 MergeFrame* frame = self.frames.get_ref((sz)self.frames.len() - 1);
-                if (!frame.is_switch) foreach (value : *state) frame.breaks.push(value);
+                foreach (value : *state) frame.breaks.push(value);
                 previous = id;
             case CONTINUE:
                 for (sz i = (sz)self.frames.len() - 1; i >= 0; i--) {
@@ -210,16 +210,47 @@ fn ItemId Merger.walk_loop(&self, BlockId block, ItemId id, List{ValueId}* state
     return after;
 }
 
-<* Walk the bodies of a switch. No promoted slot is stored in a switch, so `state` does not change. *>
-fn void Merger.walk_switch(&self, Item item, List{ValueId}* state) {
+<* Walk the bodies of the SWITCH `id`. A slot that leaves the switch with two values gets a MERGE after it. Return
+   the last item of the SWITCH and its merges. *>
+fn ItemId Merger.walk_switch(&self, BlockId block, ItemId id, List{ValueId}* state) {
+    Function* f = self.f;
+    Item item = *f.item(id);
+    SwitchInfo info = f.switches[(sz)item.index];
+    List{bool} stored;
+    stored.tinit();
+    foreach (slot : f.slots) stored.push(false);
     MergeFrame frame = { .is_switch = true };
+    frame.continues.tinit();
+    frame.breaks.tinit();
     self.frames.push(frame);
-    SwitchInfo info = self.f.switches[(sz)item.index];
     for (uint i = 0; i < info.bodies_count; i++) {
+        BlockId body = f.switch_bodies[(sz)(info.bodies_start + i)];
+        mark_stores(f, body, stored.array_view());
         List{ValueId} body_state = copy_state(state.array_view());
-        self.walk(self.f.switch_bodies[(sz)(info.bodies_start + i)], &body_state);
+        self.walk(body, &body_state);
+        bool ends = falls_through(f, body);
+        MergeFrame* top = self.frames.get_ref((sz)self.frames.len() - 1);
+        foreach (value : body_state) top.breaks.push(ends ? value : NO_VALUE);
     }
-    (void)self.frames.pop();
+    frame = self.frames.pop()!!;
+    sz count = stored.len();
+    ItemId after = id;
+    foreach (slot, is_stored : stored) {
+        if (!is_stored || !self.promoted[slot]) continue;
+        List{ValueId} args;
+        args.tinit();
+        args.push(info.default_body < 0 ? (*state)[slot] : NO_VALUE);
+        for (sz k = 0; k < frame.breaks.len() / count; k++) args.push(frame.breaks[k * count + (sz)slot]);
+        ValueId value = self.join(
+            slot:     (SlotId)slot,
+            args:     args.array_view(),
+            fallback: (*state)[slot],
+            block:    block,
+            after:    &after,
+        );
+        state.set(slot, value);
+    }
+    return after;
 }
 
 <* The value of `slot` where the edges with the values `args` join, NO_VALUE for an edge that the code does not have.
@@ -257,8 +288,8 @@ fn ValueId Merger.add_merge(&self, SlotId slot, ValueId[] args, BlockId block, I
 }
 
 <* Replace each slot that only whole stores set, and that loads read whole or in parts that can be extracted, with
-   values, and give it a MERGE where control flow joins (architecture, section 5). A slot that a switch stores, whose
-   address is taken, or whose type is not data, such as a texture, stays memory. *>
+   values, and give it a MERGE where control flow joins (architecture, section 5). A slot that a switch with a
+   `nextcase` stores, whose address is taken, or whose type is not data, such as a texture, stays memory. *>
 fn void merge_slots(Module* program, Function* f) {
     Merger merger = { .program = program, .f = f };
     merger.promoted.tinit();
@@ -272,7 +303,7 @@ fn void merge_slots(Module* program, Function* f) {
         program:   program,
         f:         f,
         block:     f.body,
-        in_switch: false,
+        in_fallthrough: false,
         promoted:  merger.promoted.array_view(),
         used:      used.array_view(),
     );
@@ -302,9 +333,9 @@ fn void merge_slots(Module* program, Function* f) {
     simplify_merges(f);
 }
 
-<* Clear the mark of each slot that must stay memory: a store of a part, a store in a switch, a SLOT_POINTER, or a
-   load of a part that cannot be extracted. Mark each slot that a load or a store uses. *>
-fn void find_mergeable(Module* program, Function* f, BlockId block, bool in_switch, bool[] promoted, bool[] used) {
+<* Clear the mark of each slot that must stay memory: a store of a part, a store in a switch with a `nextcase`, a
+   SLOT_POINTER, or a load of a part that cannot be extracted. Mark each slot that a load or a store uses. *>
+fn void find_mergeable(Module* program, Function* f, BlockId block, bool in_fallthrough, bool[] promoted, bool[] used) {
     ItemId id = f.block(block).first;
     while (id != NO_ITEM) {
         Item item = *f.item(id);
@@ -315,7 +346,7 @@ fn void find_mergeable(Module* program, Function* f, BlockId block, bool in_swit
                     program:   program,
                     f:         f,
                     block:     nested,
-                    in_switch: in_switch || item.kind == SWITCH,
+                    in_fallthrough: in_fallthrough || (item.kind == SWITCH && has_nextcase(f, item)),
                     promoted:  promoted,
                     used:      used,
                 );
@@ -328,7 +359,7 @@ fn void find_mergeable(Module* program, Function* f, BlockId block, bool in_swit
                 promoted[(sz)inst.a] = false;
             case STORE:
                 used[(sz)inst.a] = true;
-                if (inst.args_count > 0 || in_switch) promoted[(sz)inst.a] = false;
+                if (inst.args_count > 0 || in_fallthrough) promoted[(sz)inst.a] = false;
             case LOAD:
                 used[(sz)inst.a] = true;
                 TypeId type = f.slots[(sz)inst.a].type;
@@ -366,6 +397,29 @@ fn bool is_data(TypeTable* types, TypeId type) {
         default:
             return false;
     }
+}
+
+<* True when a body of the SWITCH `item`, or of a switch in it, has a `nextcase`. The start of the next body then
+   joins two edges, which get no MERGE. *>
+fn bool has_nextcase(Function* f, Item item) {
+    SwitchInfo info = f.switches[(sz)item.index];
+    for (uint i = 0; i < info.bodies_count; i++) {
+        if (block_has_nextcase(f, f.switch_bodies[(sz)(info.bodies_start + i)])) return true;
+    }
+    return false;
+}
+
+fn bool block_has_nextcase(Function* f, BlockId block) {
+    ItemId id = f.block(block).first;
+    while (id != NO_ITEM) {
+        Item item = *f.item(id);
+        id = item.next;
+        if (item.kind == NEXTCASE) return true;
+        @each_block(f, item; BlockId nested) {
+            if (block_has_nextcase(f, nested)) return true;
+        };
+    }
+    return false;
 }
 
 fn void mark_stores(Function* f, BlockId block, bool[] stored) {

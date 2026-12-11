@@ -262,7 +262,9 @@ fn void? write_inst(Module* program, Function* function, ValueId id, OutStream o
     uint[] args = function.args_of(inst);
     if (args.len > 0) {
         bool literal = inst.op == SHUFFLE;
-        bool path = inst.op == LOAD || inst.op == STORE || inst.op == GLOBAL_LOAD || inst.op == GLOBAL_STORE;
+        bool path = inst.op == LOAD || inst.op == STORE || inst.op == GLOBAL_LOAD || inst.op == GLOBAL_STORE
+            || inst.op == GPU_LOAD;
+        if (inst.op == GPU_LOAD) io::fprintf(out, " in %s", program.types.name(inst.record))!;
         io::fprint(out, path ? " path" : "")!;
         foreach (index, arg : args) {
             io::fprint(out, index == 0 ? " (" : ", ")!;

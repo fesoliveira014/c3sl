@@ -19,7 +19,9 @@ const uint IMAGE_ATOMIC_UNIFORM_INDEX = 0x20000;
    PARAM: a = parameter index. INPUT: a = parameter index of an entry point (the push block or a built-in).
    LOAD: a = slot; args = path. STORE: a = slot, b = value; args = path; the type is void.
    GLOBAL_LOAD and GLOBAL_STORE: the same, with a = module variable.
-   GPU_LOAD: a = address, b = alignment, c = 1 for a read through a `GpuConstPtr`. GPU_STORE: a = address, b = value, c = alignment.
+   GPU_LOAD: a = address, b = alignment, c = 1 for a read through a `GpuConstPtr`. The optimizer can add a path:
+   `record` is then the type at the address, and args are constant part numbers in it (architecture, section 5).
+   GPU_STORE: a = address, b = value, c = alignment.
    GPU_ATOMIC: a = address, b = AtomicKind; args = the values (for COMPARE_EXCHANGE: the compare value, then
    the new value). GLOBAL_ATOMIC: a = module variable, b = AtomicKind, c = path length; args = path, then the
    values. The type is the result, or void for STORE.
@@ -46,7 +48,9 @@ const uint IMAGE_ATOMIC_UNIFORM_INDEX = 0x20000;
    value on entry, then the value at the end of the continue block. First in the continue block: one value for
    each CONTINUE of the loop in the order of the code, then the end of the body. After a LOOP: the end of the
    condition block, one value for each BREAK of the loop in the order of the code, then the end of the continue
-   block. A BREAK or CONTINUE inside a SWITCH that is inside the loop counts; one inside a nested LOOP does not.
+   block. A CONTINUE inside a SWITCH that is inside the loop counts; one inside a nested LOOP does not. After a
+   SWITCH: the SWITCH itself when it has no default body, then for each body in order, one value for each BREAK
+   of the switch in the order of the code and the end of the body.
    `uniform_index` is set by `mark_uniform_indexes` on GLOBAL_LOAD, GLOBAL_STORE, GLOBAL_ATOMIC, and ARRAY_LENGTH
    when the first step of the path comes from `c3sl::uniform` calls and constants. *>
 enum Op {
@@ -128,6 +132,7 @@ struct Inst {
     uint args_start;
     uint args_count;
     bool uniform_index;
+    TypeId record;
 }
 
 <* One item of a block. INST: `value` is the instruction. IF: `value` is the condition, `first` the then

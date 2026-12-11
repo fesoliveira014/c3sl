@@ -51,6 +51,13 @@ struct LoopEdges {
     List{uint} breaks;
 }
 
+<* A pointer that the current block made from a GPU address, for the next load from the same record. *>
+struct CachedPointer {
+    uint type;
+    uint address;
+    uint pointer;
+}
+
 <* An OpPhi of a loop header: `position` is the place of its back value in `Writer.code`. *>
 struct HeaderPhi {
     sz position;
@@ -58,10 +65,11 @@ struct HeaderPhi {
 }
 
 <* The labels of the bodies of a switch that the writer is in, in `Writer.switch_labels`, and the body that it
-   writes. *>
+   writes. `exits` is where its edges to the code after it start in `Writer.switch_exits`. *>
 struct SwitchLabels {
     uint start;
     uint body;
+    uint exits;
 }
 
 <* One leaf member of the flat push block: its type, and its offset in the push struct. *>
@@ -116,8 +124,10 @@ struct Writer {
     List{LoopEdges} loop_edges;
     uint current_label;
     List{uint} incoming;
+    List{CachedPointer} record_pointers;
     List{SwitchLabels} switches;
     List{uint} switch_labels;
+    List{uint} switch_exits;
     bool terminated;
     SourceMap* sources;
     List{uint} debug;
@@ -178,7 +188,7 @@ fn void Writer.init_lists(&self) {
     self.explicit_types.tinit();
     self.read_only_types.tinit();
     self.wide_constants.tinit();
-    self.pointers.tinit();
+    self.record_pointers.tinit();
     self.constants.tinit();
     self.function_types.tinit();
     self.function_type_params.tinit();
@@ -207,8 +217,10 @@ fn void Writer.init_lists(&self) {
     self.loops.tinit();
     self.loop_edges.tinit();
     self.incoming.tinit();
+    self.record_pointers.tinit();
     self.switches.tinit();
     self.switch_labels.tinit();
+    self.switch_exits.tinit();
     foreach (f : self.program.functions) self.function_ids.push(0);
     self.debug.tinit();
     self.debug_sources.tinit();
@@ -697,6 +709,7 @@ fn void Writer.write_function(&self, uint index, bool entry) {
     }
     self.current_label = self.new_id();
     emit(&self.code, OP_LABEL, { self.current_label });
+    self.record_pointers.clear();
     self.line_file = 0;
     self.slot_variables.clear();
     foreach (&slot : f.slots) {
@@ -752,26 +765,34 @@ fn void Writer.write_switch(&self, Item* item) {
         if (wide) operands.push((uint)(target.literal >> 32));
         operands.push(self.switch_labels[(sz)(start + target.body)]);
     }
+    uint entry = info.default_body >= 0 ? 0 : self.edge_label();
     emit(&self.code, OP_SELECTION_MERGE, { merge, 0 });
     emit(&self.code, OP_SWITCH, operands.array_view());
     self.terminated = true;
     self.loops.push({ merge, self.loops.len() > 0 ? self.loops[^1].next : 0, true });
-    self.switches.push({ start, 0 });
+    uint exits = (uint)self.switch_exits.len();
+    self.switches.push({ start, 0, exits });
     for (uint body = 0; body < info.bodies_count; body++) {
         self.switches[^1].body = body;
         self.label(self.switch_labels[(sz)(start + body)]);
         self.write_block(f.switch_bodies[(sz)(info.bodies_start + body)]);
+        self.switch_exits.push(self.edge_label());
         self.branch(merge);
     }
     self.switches.pop()!!;
     self.loops.pop()!!;
     self.switch_labels.size = start;
     self.label(merge);
+    self.incoming.clear();
+    self.incoming.push(entry);
+    for (sz i = exits; i < self.switch_exits.len(); i++) self.incoming.push(self.switch_exits[i]);
+    self.switch_exits.size = exits;
 }
 
 fn void Writer.label(&self, uint id) {
     emit(&self.code, OP_LABEL, { id });
     self.current_label = id;
+    self.record_pointers.clear();
     self.terminated = false;
     self.line_file = 0;
     self.debug_scope_open = false;
@@ -870,7 +891,11 @@ fn void Writer.write_block(&self, BlockId block) {
                 SwitchLabels current = self.switches[^1];
                 self.branch(self.switch_labels[(sz)(current.start + current.body + 1)]);
             case BREAK:
-                if (!self.loops[^1].is_switch) self.loop_edges[^1].breaks.push(self.edge_label());
+                if (self.loops[^1].is_switch) {
+                    self.switch_exits.push(self.edge_label());
+                } else {
+                    self.loop_edges[^1].breaks.push(self.edge_label());
+                }
                 self.branch(self.loops[^1].merge);
             case CONTINUE:
                 self.loop_edges[^1].continues.push(self.edge_label());
@@ -890,6 +915,16 @@ fn void Writer.write_block(&self, BlockId block) {
 }
 
 fn uint Writer.value(&self, ValueId id) => self.values[(sz)id];
+
+<* A pointer of the type `type` to the GPU address `address`, made once in each block. *>
+fn uint Writer.record_pointer(&self, uint type, uint address) {
+    foreach (cached : self.record_pointers) {
+        if (cached.type == type && cached.address == address) return cached.pointer;
+    }
+    uint pointer = self.address_pointer(type, address);
+    self.record_pointers.push({ type, address, pointer });
+    return pointer;
+}
 
 <* The label of the block that a branch here leaves, or 0 when the block has ended and no branch follows. *>
 fn uint Writer.edge_label(&self) => self.terminated ? 0 : self.current_label;
@@ -1070,8 +1105,25 @@ fn void Writer.write_inst(&self, ValueId id) {
         case GPU_LOAD:
             self.note_storage(inst.type, STORAGE_CLASS_PHYSICAL_STORAGE_BUFFER);
             uint layout = inst.c == 1 ? self.read_only_type(inst.type) : self.type_id(inst.type, true);
-            uint pointer_type = self.pointer_id(STORAGE_CLASS_PHYSICAL_STORAGE_BUFFER, layout);
-            uint pointer = self.address_pointer(pointer_type, self.value((ValueId)inst.a));
+            uint pointer;
+            if (args.len > 0) {
+                self.note_storage(inst.record, STORAGE_CLASS_PHYSICAL_STORAGE_BUFFER);
+                uint record = inst.c == 1 ? self.read_only_type(inst.record) : self.type_id(inst.record, true);
+                uint base = self.record_pointer(
+                    self.pointer_id(STORAGE_CLASS_PHYSICAL_STORAGE_BUFFER, record),
+                    self.value((ValueId)inst.a),
+                );
+                layout = self.type_id(inst.type, true);
+                List{uint} operands;
+                operands.tinit();
+                operands.push(base);
+                foreach (step : args) operands.push(self.value((ValueId)step));
+                uint chain_type = self.pointer_id(STORAGE_CLASS_PHYSICAL_STORAGE_BUFFER, layout);
+                pointer = self.op(OP_ACCESS_CHAIN, chain_type, operands.array_view());
+            } else {
+                uint pointer_type = self.pointer_id(STORAGE_CLASS_PHYSICAL_STORAGE_BUFFER, layout);
+                pointer = self.address_pointer(pointer_type, self.value((ValueId)inst.a));
+            }
             result = self.op(OP_LOAD, layout, { pointer, MEMORY_ACCESS_ALIGNED, inst.b });
             if (self.is_composite(inst.type)) result = self.op(OP_COPY_LOGICAL, self.type_id(inst.type), { result });
         case GPU_STORE:

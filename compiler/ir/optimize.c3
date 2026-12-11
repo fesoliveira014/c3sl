@@ -25,7 +25,9 @@ struct SlotFacts {
 <* A copy of the items of `source` into `target`. `values` and `slots` map the ids of the source to the ids of the
    target. An inlined copy leaves out the last `return` of the source, and `result` receives its value. `merges`
    holds the MERGE values of the source that are copied: the value of a loop header comes later in the code, so
-   finish_merges maps their arguments after the copy. *>
+   finish_merges maps their arguments after the copy. A copy in a loop that runs once (`in_loop`) turns each other
+   `return` into a store to `result_slot`, when the function has a result, and a jump out of the loop: a `continue`
+   inside a switch, where a `break` leaves only the switch, and a `break` elsewhere. *>
 struct Copier {
     Function* source;
     Function* target;
@@ -33,6 +35,11 @@ struct Copier {
     List{SlotId} slots;
     List{ValueId} merges;
     bool inlined;
+    bool in_loop;
+    SlotId result_slot;
+    ItemId last_return;
+    ItemId current;
+    uint switch_depth;
     ValueId result;
 }
 
@@ -41,6 +48,7 @@ fn BlockId Copier.copy_block(&self, BlockId from) {
     ItemId id = self.source.block(from).first;
     while (id != NO_ITEM) {
         Item item = *self.source.item(id);
+        self.current = id;
         id = item.next;
         self.copy_item(item, to);
     }
@@ -55,6 +63,10 @@ fn void Copier.copy_item(&self, Item item, BlockId to) {
             append_item(self.target, to, { .kind = INST, .span = item.span, .value = value });
             return;
         case RETURN:
+            if (self.in_loop) {
+                self.copy_early_return(item, to);
+                return;
+            }
             if (self.inlined) {
                 self.result = self.value(item.value);
                 return;
@@ -81,6 +93,16 @@ fn void Copier.copy_item(&self, Item item, BlockId to) {
     append_item(self.target, to, item);
 }
 
+fn void Copier.copy_early_return(&self, Item item, BlockId to) {
+    if (item.value != NO_VALUE) {
+        Inst store = { .op = STORE, .type = check::VOID_TYPE, .a = (uint)self.result_slot };
+        store.b = (uint)self.value(item.value);
+        append_item(self.target, to, { .kind = INST, .span = item.span, .value = add_inst(self.target, store, {}) });
+    }
+    if (self.current == self.last_return) return;
+    append_item(self.target, to, { .kind = self.switch_depth > 0 ? CONTINUE : BREAK, .span = item.span });
+}
+
 fn uint Copier.copy_switch(&self, uint index) {
     SwitchInfo info = self.source.switches[(sz)index];
     SwitchInfo copy = info;
@@ -90,9 +112,11 @@ fn uint Copier.copy_switch(&self, uint index) {
     }
     List{BlockId} bodies;
     bodies.tinit();
+    self.switch_depth++;
     for (uint i = 0; i < info.bodies_count; i++) {
         bodies.push(self.copy_block(self.source.switch_bodies[(sz)(info.bodies_start + i)]));
     }
+    self.switch_depth--;
     copy.bodies_start = (uint)self.target.switch_bodies.len();
     foreach (body : bodies) self.target.switch_bodies.push(body);
     self.target.switches.push(copy);
@@ -150,7 +174,9 @@ fn void optimize_module(Module* program) {
             remove_dead_code(f);
             promote_slots(program, f);
             merge_slots(program, f);
+            narrow_loads(program, f);
             fold_constants(program, f);
+            remove_repeats(program, f);
             remove_dead_code(f);
             compact_function(program, f);
         }
@@ -191,6 +217,7 @@ fn ValueFields value_fields(Op op) {
         case MERGE:
             return { .args = true };
         case GPU_LOAD:
+            return { .a = true, .args = true };
         case DERIVATIVE:
         case UNIFORM:
         case NEG:
@@ -444,14 +471,33 @@ fn void inline_in_block(Module* program, Function* f, BlockId block, List{ValueI
     }
 }
 
-<* True when `callee` has no `return` but its last item, so its body can take the place of a call. *>
+<* True when the body of `callee` can take the place of a call: it has no `return` inside a loop. *>
 fn bool can_inline(Function* callee) {
-    if (callee.stage != NONE) return false;
+    return callee.stage == NONE && !has_return_in_loop(callee, callee.body, false);
+}
+
+<* True when `callee` has no `return` but its last item, so its body can take the place of a call without a loop
+   that runs once. *>
+fn bool is_single_exit(Function* callee) {
     uint returns = count_returns(callee, callee.body);
     ItemId last = callee.block(callee.body).last;
     bool ends_with_return = last != NO_ITEM && callee.item(last).kind == RETURN;
     if (callee.result == check::VOID_TYPE && returns == 0) return true;
     return returns == 1 && ends_with_return;
+}
+
+fn bool has_return_in_loop(Function* f, BlockId block, bool in_loop) {
+    ItemId id = f.block(block).first;
+    while (id != NO_ITEM) {
+        Item item = *f.item(id);
+        id = item.next;
+        if (item.kind == RETURN && in_loop) return true;
+        bool nested = in_loop || item.kind == LOOP;
+        @each_block(f, item; BlockId inner) {
+            if (has_return_in_loop(f, inner, nested)) return true;
+        };
+    }
+    return false;
 }
 
 fn uint count_returns(Function* f, BlockId block) {
@@ -482,7 +528,8 @@ fn uint count_returns(Function* f, BlockId block) {
 
 <* Put a copy of the body of the function that the item `call` calls in its place in `block`. The callee gets new
    slots, a `by_pointer` parameter becomes the slot that the call passes, and its PARAM values become the arguments.
-   `map` receives the value of the call. Return the last item of the copy, or `previous` when the copy is empty. *>
+   A callee with an early `return` goes in a loop that runs once (Copier). `map` receives the value of the call.
+   Return the last item of the copy, or `previous` when the copy is empty. *>
 fn ItemId inline_call(Module* program, Function* f, BlockId block, ItemId previous, ItemId call, List{ValueId}* map) {
     ValueId call_value = f.item(call).value;
     Inst inst = *f.inst(call_value);
@@ -504,7 +551,12 @@ fn ItemId inline_call(Module* program, Function* f, BlockId block, ItemId previo
             copier.slots.push(f.add_slot(slot.name, slot.type, slot.span));
         }
     }
-    BlockId copy = copier.copy_block(callee.body);
+    BlockId copy;
+    if (is_single_exit(callee)) {
+        copy = copier.copy_block(callee.body);
+    } else {
+        copy = inline_in_loop(program, f, callee, &copier, f.item(call).span);
+    }
     copier.finish_merges();
     foreach (use : callee.gpu_uses) add_gpu_use(f, use);
     f.inst(call_value).op = NONE;
@@ -528,6 +580,137 @@ fn ItemId inline_call(Module* program, Function* f, BlockId block, ItemId previo
     f.item(body.last).next = next;
     if (f.block(block).last == call) f.block(block).last = body.last;
     return body.last;
+}
+
+<* A block with a copy of the body of `callee` in a loop that runs once, `do { ... } while (false)`. The result of
+   the callee, when it has one, is a load of the result slot after the loop. *>
+fn BlockId inline_in_loop(Module* program, Function* f, Function* callee, Copier* copier, SourceSpan span) {
+    copier.in_loop = true;
+    bool has_result = callee.result != check::VOID_TYPE;
+    if (has_result) copier.result_slot = f.add_slot("result", callee.result, span);
+    ItemId last = callee.block(callee.body).last;
+    copier.last_return = last != NO_ITEM && callee.item(last).kind == RETURN ? last : NO_ITEM;
+    BlockId body = copier.copy_block(callee.body);
+    remove_exits(f, body, BREAK);
+    if (!has_exit(f, body, false)) {
+        if (has_result) {
+            Inst load = { .op = LOAD, .type = callee.result, .a = (uint)copier.result_slot };
+            copier.result = add_inst(f, load, {});
+            append_item(f, body, { .kind = INST, .span = span, .value = copier.result });
+        }
+        return body;
+    }
+    BlockId test = f.add_block();
+    BlockId step = f.add_block();
+    Inst never = { .op = CONSTANT, .type = check::BOOL_TYPE, .a = program.add_constant(check::bool_value(false)) };
+    ValueId back = add_inst(f, never, {});
+    append_item(f, step, { .kind = INST, .span = span, .value = back });
+    BlockId copy = f.add_block();
+    append_item(f, copy, {
+        .kind = LOOP,
+        .span = span,
+        .first = test,
+        .second = body,
+        .third = step,
+        .back = back,
+    });
+    if (has_result) {
+        Inst load = { .op = LOAD, .type = callee.result, .a = (uint)copier.result_slot };
+        copier.result = add_inst(f, load, {});
+        append_item(f, copy, { .kind = INST, .span = span, .value = copier.result });
+    }
+    return copy;
+}
+
+<* Remove the jumps out of a loop that runs once, `exit`, where the end of `block` does the same: `block` ends the
+   body of the loop. A jump at the end goes. After an `if` whose one branch ends with `exit` and whose other branch
+   falls through, the rest of the block moves into the other branch, so the `if` ends the block. In a switch at the
+   end, the exit of a body is a `continue`. *>
+fn void remove_exits(Function* f, BlockId block, ItemKind exit) {
+    ItemId id = f.block(block).first;
+    while (id != NO_ITEM) {
+        Item* item = f.item(id);
+        if (item.kind == IF && item.next != NO_ITEM && is_guard(f, *item, exit)) {
+            Item* after = f.item(item.next);
+            if (after.kind == INST && f.inst(after.value).op == MERGE) break;
+            ItemId rest = item.next;
+            ItemId rest_last = f.block(block).last;
+            item.next = NO_ITEM;
+            f.block(block).last = id;
+            if (item.second == NO_BLOCK) item.second = f.add_block();
+            BlockId target = ends_with(f, item.first, exit) ? item.second : item.first;
+            Block* branch = f.block(target);
+            if (branch.last == NO_ITEM) {
+                branch.first = rest;
+            } else {
+                f.item(branch.last).next = rest;
+            }
+            branch.last = rest_last;
+            break;
+        }
+        id = item.next;
+    }
+    ItemId last = f.block(block).last;
+    if (last == NO_ITEM) return;
+    Item item = *f.item(last);
+    switch (item.kind) {
+        case IF:
+            remove_exits(f, item.first, exit);
+            if (item.second != NO_BLOCK) remove_exits(f, item.second, exit);
+        case SWITCH:
+            SwitchInfo info = f.switches[(sz)item.index];
+            for (uint i = 0; i < info.bodies_count; i++) {
+                remove_exits(f, f.switch_bodies[(sz)(info.bodies_start + i)], CONTINUE);
+            }
+        default:
+            if (item.kind != exit) return;
+            ItemId before = NO_ITEM;
+            for (ItemId scan = f.block(block).first; scan != last; scan = f.item(scan).next) before = scan;
+            unlink_item(
+                f:        f,
+                block:    block,
+                previous: before,
+                id:       last,
+            );
+    }
+}
+
+<* True when one branch of the IF `item` ends with `exit` and the other is missing or falls through. *>
+fn bool is_guard(Function* f, Item item, ItemKind exit) {
+    bool second_falls = item.second == NO_BLOCK || falls_through(f, item.second);
+    if (ends_with(f, item.first, exit)) return second_falls;
+    return item.second != NO_BLOCK && ends_with(f, item.second, exit) && falls_through(f, item.first);
+}
+
+fn bool ends_with(Function* f, BlockId block, ItemKind kind) {
+    ItemId last = f.block(block).last;
+    return last != NO_ITEM && f.item(last).kind == kind;
+}
+
+<* True when `block` has a jump out of the loop that holds it: a `continue`, or a `break` outside a switch. *>
+fn bool has_exit(Function* f, BlockId block, bool in_switch) {
+    ItemId id = f.block(block).first;
+    while (id != NO_ITEM) {
+        Item item = *f.item(id);
+        id = item.next;
+        switch (item.kind) {
+            case BREAK:
+                if (!in_switch) return true;
+            case CONTINUE:
+                return true;
+            case IF:
+                if (has_exit(f, item.first, in_switch)) return true;
+                if (item.second != NO_BLOCK && has_exit(f, item.second, in_switch)) return true;
+            case SWITCH:
+                SwitchInfo info = f.switches[(sz)item.index];
+                for (uint i = 0; i < info.bodies_count; i++) {
+                    if (has_exit(f, f.switch_bodies[(sz)(info.bodies_start + i)], true)) return true;
+                }
+            default:
+                break;
+        }
+    }
+    return false;
 }
 
 fn void unlink_item(Function* f, BlockId block, ItemId previous, ItemId id) {

@@ -375,12 +375,19 @@ for three reasons:
 The optimizer runs these passes on each function. It visits a function
 after the functions that it calls.
 
-1. **Inline.** A call of a function whose only `return` is its last item is
-   replaced with a copy of the body of the function. The copy gets new
-   slots, and a `by_pointer` parameter becomes the slot of the caller. The
-   caller gets the GPU uses of the function, so the layout checks and the
-   layout hash do not change. A function that has an earlier `return` stays
-   a call.
+1. **Inline.** A call of a function is replaced with a copy of the body of
+   the function. The copy gets new slots, and a `by_pointer` parameter
+   becomes the slot of the caller. The caller gets the GPU uses of the
+   function, so the layout checks and the layout hash do not change. A
+   function with a `return` before its end goes in a loop that runs once,
+   `do { ... } while (false)`. Each `return` stores the result in a new
+   slot and leaves the loop: with `continue` in a switch, because there
+   `break` leaves only the switch, and with `break` elsewhere. Then the
+   jumps that the end of the loop body makes useless go. After an `if`
+   whose one branch leaves the loop, the code after the `if` moves into the
+   other branch. When no jump leaves the loop, the loop goes too. So
+   `if (c) return a; return b;` becomes an `if` with an `else`. A function
+   with a `return` inside a loop stays a call.
 2. **Promote slots.** A slot with one store of the whole value becomes that
    value, when each load of the slot comes after the store, in the block of
    the store or in a block nested in it. A load of a part of the slot
@@ -397,14 +404,28 @@ after the functions that it calls.
    stores gets a merge value in the loop header, with the value on entry
    and the value at the end of the continue block. The pass also records
    the value of each slot at each `break` and `continue`, for the merge
-   values of the continue block and of the exit. Before its first store, a
-   slot has the value zero, as in C3. Then a merge value whose edges bring
-   one value, apart from itself, becomes that value. A slot that a switch region
-   stores, a slot whose address is taken, the memory of a `by_pointer`
+   values of the continue block and of the exit. At a switch region, it
+   walks each body and records the value of each slot at each `break` of
+   the switch and at the end of each body. A slot that leaves the switch
+   with two values gets a merge value after the region. Before its first
+   store, a slot has the value zero, as in C3. Then a merge value whose
+   edges bring one value, apart from itself, becomes that value. A slot
+   that a switch region with a `nextcase` stores, because the start of
+   the next body joins two edges, a slot whose address is taken, the
+   memory of a `by_pointer`
    parameter, and a slot whose type is not data (a texture, a sampler, an
    acceleration structure, or a ray query) stay slots, and so does a slot
    with a store to a part or a load that pass 2 cannot extract.
-4. **Fold constants.** An integer or a `bool` operation on constants becomes
+4. **Narrow loads.** A load of a whole struct, array, or vector from GPU
+   memory or from a module variable becomes loads of its parts when the
+   code only extracts constant parts of it, and not all of them. A vector
+   is split only when the code reads one component. The new loads are at
+   the place of the old one, so the value is still a copy from that moment
+   (language, section 4.4). A load from GPU memory gets a path: the type of
+   the record at the address and the part numbers. The writer makes one
+   pointer to the record in each block and an `OpAccessChain` for each part.
+   A new load can become narrower in turn.
+5. **Fold constants.** An integer or a `bool` operation on constants becomes
    a constant. The result wraps to the width of its type, as on the GPU. A
    division or a remainder by zero, a signed division by -1, and a shift by
    the width of the type or more are not folded. Floating-point operations
@@ -417,14 +438,23 @@ after the functions that it calls.
    Inlining can make an index constant that the checker did not see as a
    constant, so an index out of range stays dynamic, as it is without the
    optimizer.
-5. **Remove dead instructions.** An instruction without an effect whose
+6. **Remove repeats.** An instruction without an effect that repeats an
+   earlier one, with the same operation, type, and operands, becomes the
+   earlier one. The earlier one must run on every path to the repeat: it is
+   before it in the same block or in a block that holds it, or in the
+   condition block of the loop that holds it. The operands of `+`, `*`,
+   `&`, `|`,
+   `^`, `==`, and `!=` can change places, but not for a matrix. A load, an
+   atomic operation, a derivative, and a subgroup operation are never
+   repeats.
+7. **Remove dead instructions.** An instruction without an effect whose
    value is not used is removed. The list of such instructions is fixed.
    An instruction that names a module variable, such as `RESOURCE`, and a
    subgroup operation always stay, so the reflection data does not change.
    Instructions that only use each other also go, such as a merge value in
    a loop header and the update at the end of the loop, for a variable that
    nothing reads.
-6. **Compact.** The function is copied without the removed instructions
+8. **Compact.** The function is copied without the removed instructions
    and slots, so each analysis that reads the list of instructions sees
    only the code that the writer writes.
 
@@ -442,9 +472,8 @@ because the debug information describes the local variables, which the
 optimizer removes. `CompileOptions.no_optimize` is the same choice for the
 run-time compile. `c3slc --check` does not run the optimizer.
 
-The optimizer does not narrow a load of a whole record to the members that
-the code reads (language, section 4.4). `scripts/compare_optimizer.py` compares the output with
-`spirv-opt -O` and shows what remains.
+`scripts/compare_optimizer.py` compares the output with `spirv-opt -O` and
+shows what remains.
 
 These are the results on 2026-12-11, for the 58 entry points of the test
 shaders and the 64 entry points of the c3sl shaders of `gpu.c3l-samples`
@@ -458,35 +487,49 @@ each output.
 | Shaders | Output | Bytes | Code | `OpLoad` | `OpStore` | Variables | `OpFunctionCall` |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Test shaders | `-O0` | 173568 | 5204 | 1377 | 667 | 448 | 50 |
-| Test shaders | Optimizer | 128656 | 3257 | 428 | 168 | 23 | 3 |
+| Test shaders | Optimizer | 123412 | 3014 | 413 | 148 | 19 | 0 |
 | Test shaders | `-O0`, then `spirv-opt` | 109720 | 2594 | 372 | 120 | 25 | 0 |
-| Test shaders | Optimizer, then `spirv-opt` | 108636 | 2559 | 368 | 105 | 11 | 0 |
+| Test shaders | Optimizer, then `spirv-opt` | 108420 | 2550 | 368 | 105 | 11 | 0 |
 | Samples | `-O0` | 218416 | 6037 | 1623 | 828 | 650 | 99 |
-| Samples | Optimizer | 154432 | 3313 | 347 | 129 | 18 | 4 |
+| Samples | Optimizer | 148324 | 3153 | 392 | 129 | 18 | 0 |
 | Samples | `-O0`, then `spirv-opt` | 133800 | 2898 | 414 | 122 | 15 | 0 |
-| Samples | Optimizer, then `spirv-opt` | 133872 | 2901 | 417 | 122 | 15 | 0 |
+| Samples | Optimizer, then `spirv-opt` | 133700 | 2890 | 415 | 122 | 15 | 0 |
 
-On the samples, the optimizer removes 45% of the code that `-O0` writes,
-and `spirv-opt` removes 52%. In bytes, the optimizer removes 29% and
-`spirv-opt` removes 39%. Most of the remaining difference has three causes:
+On the samples, the optimizer removes 48% of the code that `-O0` writes,
+and `spirv-opt` removes 52%. In bytes, the optimizer removes 32% and
+`spirv-opt` removes 39%. Most of the remaining difference has these causes:
 
-- `spirv-opt` loads only the members of a record that the code reads. The
-  c3sl optimizer loads the whole record and extracts the members (language,
-  section 4.4). This gives more `OpCompositeExtract` and `OpCopyLogical`
-  instructions and fewer `OpAccessChain` instructions.
-- A slot that a switch region stores stays a variable. `spirv-opt` gives
-  it `OpPhi` values.
-- The writer itself extracts the members of the push block and of the
-  return value of an entry point.
+- A record that the code reads whole from GPU memory, with every member
+  used, stays one load. The writer copies it with `OpCopyLogical` and
+  extracts each member. `spirv-opt` loads each member through an
+  `OpAccessChain`.
+- The writer builds the push block and the return value of an entry point
+  from their members, and then extracts the members again.
+- In the samples, these give 204 more `OpCompositeExtract`, 69 more
+  `OpCompositeConstruct`, and 39 more `OpCopyLogical` instructions, and 52
+  fewer `OpAccessChain` and 22 fewer `OpLoad` instructions, than
+  `spirv-opt` gives.
+
+`spirv-opt` gives a function with an early `return` one exit, through a
+switch region on a constant with only a default target (seen in the
+disassembly of the samples). So its output has 19 `OpSwitch` and 20 fewer
+`OpReturn` instructions in the samples. This is a different form, not a
+saving.
 
 `spirv-opt` after the c3sl optimizer gives about the same result as
 `spirv-opt` alone. So the c3sl optimizer does not block a later `spirv-opt`
 step. The GPU tests of `gpu.c3l` pass with shaders from the optimizer.
 A GPU benchmark outside this repository (an NVIDIA RTX 4090, on
-2026-12-11) found the same speed with and without merge values. A kernel
-with integer control flow (`if`, `break`, `continue`, `continue` in a
-switch, nested loops, and `do`-`while`) gave the same bits as the same C3
-function on the CPU, with each form of the optimizer.
+2026-12-11) found no kernel slower with the optimizer than with `-O0` or
+with `spirv-opt`. A kernel with integer control flow (`if`, `break`,
+`continue`, `continue` in a switch, nested loops, nested switches, a
+64-bit switch selector, `do`-`while`, and inlined functions with early
+returns) gave the same bits as the same C3 functions on the CPU, with each
+form of the optimizer. In a float kernel, the output of the optimizer
+differs from the output of `-O0` in the last bit of some values, as the
+output of `spirv-opt` does. The SPIR-V of that kernel has the same float
+operations with and without the step that removes repeats, so the
+difference comes from how the driver compiles them.
 
 ### SPIR-V types for GPU memory
 
@@ -1085,11 +1128,16 @@ when it has code.
   section 9.1).
 - **Optimizer.** `test/unit/test_optimize.c3` checks the IR after each pass,
   and also the cases that a pass must not change: a slot that a switch
-  stores, a store to a part of a slot, a call with an earlier `return`, a
-  division by zero, a shift by the width of the type, and a constant index
-  out of range. The merge tests cover an `if`, a loop counter with `break`
-  and `continue`, a `return` in an `if`, and a `do`-`while`, and count the
-  `OpPhi` instructions.
+  with a `nextcase` stores, a store to a part of a slot, a call with a
+  `return` inside a loop, a load of a record whose members the code all
+  reads, a value from inside an `if` that the code after the `if` repeats,
+  a division by zero, a shift by the width of the type, and a constant
+  index out of range. The merge tests cover an `if`, a loop counter with
+  `break` and `continue`, a `return` in an `if`, a `do`-`while`, and a
+  switch with `break`, with and without a default body, and count the
+  `OpPhi` instructions. The inlining tests cover a guard `return`, a
+  `return` in a switch at the end of the function, and one before its end,
+  which keeps the loop that runs once.
   The other checks run with the optimizer on, because it is the default.
   `scripts/compare_optimizer.py` compares the size of the SPIR-V with
   `spirv-opt -O` and runs `spirv-val` on each output. It needs `spirv-opt`,
@@ -1111,7 +1159,7 @@ when it has code.
 | 4. Mesh and ray tracing | Task and mesh stages, the task payload that a task workgroup shares, ray queries, the six ray tracing stages. | Done |
 | 5. Run-time compile | The compiler as a library in a host program, shader reload, reflection data in the binding, and the layout hash (sections 8 and 9). | Done |
 | 6. Shokado backend | Only when Shokado has physical pointers and push constants. | Deferred |
-| 7. Optimizer | Inlining, slot promotion, merge values (`OpPhi`), constant folding, and removal of dead code on the c3sl IR (section 5). | Done |
+| 7. Optimizer | Inlining, slot promotion, merge values (`OpPhi`), narrow loads, constant folding, removal of repeats, and removal of dead code on the c3sl IR (section 5). | Done |
 
 Phases 1 to 5 are in c3sl v0.1.0 (2026-12-05). Each phase was done when the
 shaders of its stages ran from c3sl in the GPU tests of `gpu.c3l`. The steps
