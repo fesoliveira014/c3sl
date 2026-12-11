@@ -154,6 +154,7 @@ fn void Copier.finish_merges(&self) {
    it calls, so an inlined copy of a body is already optimized.
    @param [&inout] program : "The IR, after the checks and `mark_uniform_indexes`." *>
 fn void optimize_module(Module* program) {
+    program.optimized = true;
     @pool() {
         List{uint} order;
         order.tinit();

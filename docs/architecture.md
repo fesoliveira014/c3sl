@@ -458,6 +458,15 @@ after the functions that it calls.
    and slots, so each analysis that reads the list of instructions sees
    only the code that the writer writes.
 
+When the optimizer ran, the writer also writes less. It does not build a
+composite that the code only takes apart with constant extracts, such as
+the push block, a struct input of an entry point, or the struct that an
+entry point returns. Each extract then uses the part. It does not copy a
+record that it loads from GPU memory with `OpCopyLogical` when the code
+only extracts scalars, vectors, and matrices from it, because these types
+are the same with and without the explicit layout. With `-O0` or `-g`, the
+writer builds and copies each value.
+
 No pass moves an instruction. A derivative, a subgroup operation, a barrier,
 and a read of GPU memory depend on their place in the code.
 
@@ -487,28 +496,22 @@ each output.
 | Shaders | Output | Bytes | Code | `OpLoad` | `OpStore` | Variables | `OpFunctionCall` |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Test shaders | `-O0` | 173568 | 5204 | 1377 | 667 | 448 | 50 |
-| Test shaders | Optimizer | 123412 | 3014 | 413 | 148 | 19 | 0 |
+| Test shaders | Optimizer | 116304 | 2893 | 413 | 148 | 19 | 0 |
 | Test shaders | `-O0`, then `spirv-opt` | 109720 | 2594 | 372 | 120 | 25 | 0 |
-| Test shaders | Optimizer, then `spirv-opt` | 108420 | 2550 | 368 | 105 | 11 | 0 |
+| Test shaders | Optimizer, then `spirv-opt` | 108236 | 2548 | 368 | 105 | 11 | 0 |
 | Samples | `-O0` | 218416 | 6037 | 1623 | 828 | 650 | 99 |
-| Samples | Optimizer | 148324 | 3153 | 392 | 129 | 18 | 0 |
+| Samples | Optimizer | 133772 | 2947 | 392 | 129 | 18 | 0 |
 | Samples | `-O0`, then `spirv-opt` | 133800 | 2898 | 414 | 122 | 15 | 0 |
 | Samples | Optimizer, then `spirv-opt` | 133700 | 2890 | 415 | 122 | 15 | 0 |
 
-On the samples, the optimizer removes 48% of the code that `-O0` writes,
-and `spirv-opt` removes 52%. In bytes, the optimizer removes 32% and
-`spirv-opt` removes 39%. Most of the remaining difference has these causes:
-
-- A record that the code reads whole from GPU memory, with every member
-  used, stays one load. The writer copies it with `OpCopyLogical` and
-  extracts each member. `spirv-opt` loads each member through an
-  `OpAccessChain`.
-- The writer builds the push block and the return value of an entry point
-  from their members, and then extracts the members again.
-- In the samples, these give 204 more `OpCompositeExtract`, 69 more
-  `OpCompositeConstruct`, and 39 more `OpCopyLogical` instructions, and 52
-  fewer `OpAccessChain` and 22 fewer `OpLoad` instructions, than
-  `spirv-opt` gives.
+On the samples, the optimizer removes 51% of the code that `-O0` writes,
+and `spirv-opt` removes 52%. In bytes, both remove 39%. The largest
+remaining difference is a choice of form: for a record that the code reads
+whole from GPU memory, with every member used, the writer loads the record
+one time and extracts each member. `spirv-opt` loads each member through an
+`OpAccessChain`. In the samples, this gives 104 more `OpCompositeExtract`
+instructions, and 52 fewer `OpAccessChain` and 22 fewer `OpLoad`
+instructions, than `spirv-opt` gives.
 
 `spirv-opt` gives a function with an early `return` one exit, through a
 switch region on a constant with only a default target (seen in the
@@ -1135,9 +1138,11 @@ when it has code.
   index out of range. The merge tests cover an `if`, a loop counter with
   `break` and `continue`, a `return` in an `if`, a `do`-`while`, and a
   switch with `break`, with and without a default body, and count the
-  `OpPhi` instructions. The inlining tests cover a guard `return`, a
-  `return` in a switch at the end of the function, and one before its end,
-  which keeps the loop that runs once.
+  `OpPhi` instructions. The writer tests check that the push block is not
+  built and a record is not copied when the code only takes them apart,
+  and that a record that the code stores whole is copied. The inlining
+  tests cover a guard `return`, a `return` in a switch at the end of the
+  function, and one before its end, which keeps the loop that runs once.
   The other checks run with the optimizer on, because it is the default.
   `scripts/compare_optimizer.py` compares the size of the SPIR-V with
   `spirv-opt -O` and runs `spirv-val` on each output. It needs `spirv-opt`,

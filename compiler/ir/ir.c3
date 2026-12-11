@@ -253,7 +253,8 @@ struct Function {
 
 <* The IR of a compilation. It uses the type table of the checker. Destroy it with destroy_module.
    `narrow_addresses` asks the writer for the 32-bit form of a build without shaderInt64 (language, section
-   17.6). *>
+   17.6). `optimized` is set by optimize_module; the writer then uses the parts of a composite that the code only
+   takes apart (architecture, section 5). *>
 struct Module {
     Allocator allocator;
     TypeTable* types;
@@ -262,6 +263,7 @@ struct Module {
     List{IoVar} mesh_parts;
     List{Function} functions;
     bool narrow_addresses;
+    bool optimized;
 }
 
 fn Module create_module(Allocator allocator, TypeTable* types) {

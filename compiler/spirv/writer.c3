@@ -125,6 +125,10 @@ struct Writer {
     uint current_label;
     List{uint} incoming;
     List{CachedPointer} record_pointers;
+    List{bool} whole_uses;
+    List{bool} composite_extracts;
+    List{uint} parts_start;
+    List{uint} parts;
     List{SwitchLabels} switches;
     List{uint} switch_labels;
     List{uint} switch_exits;
@@ -217,7 +221,10 @@ fn void Writer.init_lists(&self) {
     self.loops.tinit();
     self.loop_edges.tinit();
     self.incoming.tinit();
-    self.record_pointers.tinit();
+    self.whole_uses.tinit();
+    self.composite_extracts.tinit();
+    self.parts_start.tinit();
+    self.parts.tinit();
     self.switches.tinit();
     self.switch_labels.tinit();
     self.switch_exits.tinit();
@@ -731,6 +738,7 @@ fn void Writer.write_function(&self, uint index, bool entry) {
     if (self.sources) self.define_debug_function(id);
     self.values.clear();
     foreach (i : f.insts) self.values.push(0);
+    self.find_uses(f, entry);
     self.terminated = false;
     self.write_block(f.body);
     if (!self.terminated) {
@@ -902,7 +910,7 @@ fn void Writer.write_block(&self, BlockId block) {
                 self.branch(self.loops[^1].next);
             case RETURN:
                 if (self.function == self.program.functions.get_ref((sz)self.entry)) {
-                    if (item.value != ir::NO_VALUE) self.write_outputs(self.value(item.value));
+                    if (item.value != ir::NO_VALUE) self.write_outputs(item.value);
                     emit(&self.code, OP_RETURN, {});
                 } else if (item.value != ir::NO_VALUE) {
                     emit(&self.code, OP_RETURN_VALUE, { self.value(item.value) });
@@ -978,7 +986,7 @@ fn void Writer.write_inst(&self, ValueId id) {
         case PARAM:
             result = self.param_ids[(sz)inst.a];
         case INPUT:
-            result = self.input(inst.a);
+            result = self.input(id, inst.a);
         case LOAD:
             uint pointer = self.slot_pointer(inst.a, inst.type, args);
             result = self.op(OP_LOAD, self.type_id(inst.type), { pointer });
@@ -1125,7 +1133,10 @@ fn void Writer.write_inst(&self, ValueId id) {
                 pointer = self.address_pointer(pointer_type, self.value((ValueId)inst.a));
             }
             result = self.op(OP_LOAD, layout, { pointer, MEMORY_ACCESS_ALIGNED, inst.b });
-            if (self.is_composite(inst.type)) result = self.op(OP_COPY_LOGICAL, self.type_id(inst.type), { result });
+            bool copy = !self.program.optimized || self.whole_uses[(sz)id] || self.composite_extracts[(sz)id];
+            if (self.is_composite(inst.type) && copy) {
+                result = self.op(OP_COPY_LOGICAL, self.type_id(inst.type), { result });
+            }
         case GPU_STORE:
             TypeId type = f.type_of((ValueId)inst.b);
             self.note_storage(type, STORAGE_CLASS_PHYSICAL_STORAGE_BUFFER);
@@ -1195,6 +1206,11 @@ fn void Writer.write_inst(&self, ValueId id) {
             uint[4] parts = { scalar, scalar, scalar, scalar };
             result = self.op(OP_COMPOSITE_CONSTRUCT, self.type_id(inst.type), parts[:length]);
         case EXTRACT:
+            uint start = self.parts_start[(sz)inst.a];
+            if (start != 0) {
+                result = self.parts[(sz)(start - 1 + inst.b)];
+                break;
+            }
             result = self.op(OP_COMPOSITE_EXTRACT, self.type_id(inst.type), { self.value((ValueId)inst.a), inst.b });
         case EXTRACT_DYNAMIC:
             result = self.op(OP_VECTOR_EXTRACT_DYNAMIC, self.type_id(inst.type),
@@ -1214,6 +1230,10 @@ fn void Writer.write_inst(&self, ValueId id) {
             List{uint} operands;
             operands.tinit();
             foreach (arg : args) operands.push(self.value((ValueId)arg));
+            if (args.len == self.part_count(inst.type)) {
+                result = self.build(id, inst.type, operands.array_view());
+                break;
+            }
             result = self.op(OP_COMPOSITE_CONSTRUCT, self.type_id(inst.type), operands.array_view());
         case CALL:
             List{uint} operands;
@@ -1829,9 +1849,9 @@ fn void Writer.decorate_interpolation(&self, uint variable, uint interpolation) 
     }
 }
 
-<* The value of parameter `index` of the entry point: the push block, or its interface inputs. A struct
-   parameter with an input for each member is built from them. *>
-fn uint Writer.input(&self, uint index) {
+<* The value of parameter `index` of the entry point, the INPUT `id`: the push block, or its interface inputs. A
+   struct parameter with an input for each member is built from them. *>
+fn uint Writer.input(&self, ValueId id, uint index) {
     ir::Param param = self.function.params[(sz)index];
     if (param.role == INTERFACE) {
         List{uint} parts;
@@ -1843,22 +1863,95 @@ fn uint Writer.input(&self, uint index) {
             if (io.member < 0) return value;
             parts.push(value);
         }
-        return self.op(OP_COMPOSITE_CONSTRUCT, self.type_id(param.type), parts.array_view());
+        return self.build(id, param.type, parts.array_view());
     }
     if (self.push_variable == 0) self.declare_push_block(param.type, param.name);
     uint leaf = 0;
-    return self.push_value(param.type, &leaf);
+    return self.push_value(param.type, &leaf, id);
 }
 
 <* Store the result `value` of the entry point in its outputs. *>
-fn void Writer.write_outputs(&self, uint value) {
+fn void Writer.write_outputs(&self, ValueId value) {
+    uint start = self.parts_start[(sz)value];
     foreach (i, &io : self.function.io) {
         if (!io.output) continue;
-        uint part = value;
-        if (io.member >= 0) {
-            part = self.op(OP_COMPOSITE_EXTRACT, self.type_id(io.type), { value, (uint)io.member });
+        uint part;
+        if (io.member < 0) {
+            part = self.value(value);
+        } else if (start != 0) {
+            part = self.parts[(sz)start - 1 + (sz)io.member];
+        } else {
+            part = self.op(OP_COMPOSITE_EXTRACT, self.type_id(io.type), { self.value(value), (uint)io.member });
         }
         emit(&self.code, OP_STORE, { self.io_variables[i], part });
+    }
+}
+
+<* The composite `type` with the parts `parts`, for the value `id`. When the optimizer ran and the code only takes
+   the value apart, the writer keeps the parts for EXTRACT and emits nothing: the result is 0. *>
+fn uint Writer.build(&self, ValueId id, TypeId type, uint[] parts) {
+    if (!self.program.optimized || self.whole_uses[(sz)id]) {
+        return self.op(OP_COMPOSITE_CONSTRUCT, self.type_id(type), parts);
+    }
+    self.parts_start.set((sz)id, (uint)self.parts.len() + 1);
+    foreach (part : parts) self.parts.push(part);
+    return 0;
+}
+
+<* The number of parts of a struct, an array, or a vector, or 0 for another type. *>
+fn usz Writer.part_count(&self, TypeId type) {
+    TypeId flat = self.flat(type);
+    TypeInfo* info = self.types.get(flat);
+    switch (info.kind) {
+        case STRUCT: return self.types.members_of(flat).len;
+        case ARRAY:
+        case VECTOR: return info.length;
+        default: return 0;
+    }
+}
+
+<* Mark each value of `f` that a use needs whole, and each value that an EXTRACT takes a struct or an array
+   from. A constant EXTRACT needs only one part, and so does the RETURN of the entry point when each output is
+   one member of the result. *>
+fn void Writer.find_uses(&self, ir::Function* f, bool entry) {
+    self.whole_uses.clear();
+    self.composite_extracts.clear();
+    self.parts_start.clear();
+    self.parts.clear();
+    foreach (i : f.insts) {
+        self.whole_uses.push(false);
+        self.composite_extracts.push(false);
+        self.parts_start.push(0);
+    }
+    foreach (&inst : f.insts) {
+        if (inst.op == NONE) continue;
+        ir::ValueFields fields = ir::value_fields(inst.op);
+        if (inst.op == EXTRACT) {
+            if (self.is_composite(inst.type)) self.composite_extracts.set((sz)inst.a, true);
+        } else if (fields.a) {
+            self.whole_uses.set((sz)inst.a, true);
+        }
+        if (fields.b) self.whole_uses.set((sz)inst.b, true);
+        if (fields.c) self.whole_uses.set((sz)inst.c, true);
+        if (fields.args) foreach (arg : f.args_of(inst)) self.whole_uses.set((sz)arg, true);
+    }
+    bool split_outputs = entry;
+    foreach (&io : f.io) {
+        if (io.output && io.member < 0) split_outputs = false;
+    }
+    foreach (&item : f.items) {
+        switch (item.kind) {
+            case IF:
+            case SWITCH:
+                self.whole_uses.set((sz)item.value, true);
+            case LOOP:
+                if (item.value != ir::NO_VALUE) self.whole_uses.set((sz)item.value, true);
+                if (item.back != ir::NO_VALUE) self.whole_uses.set((sz)item.back, true);
+            case RETURN:
+                if (item.value != ir::NO_VALUE && !split_outputs) self.whole_uses.set((sz)item.value, true);
+            default:
+                break;
+        }
     }
 }
 
@@ -1897,13 +1990,15 @@ fn void Writer.declare_push_block(&self, TypeId type, String name) {
     self.push_variable = variable;
 }
 
-<* The value of a push struct, made from the leaf members of the push block from `*leaf` on. *>
-fn uint Writer.push_value(&self, TypeId type, uint* leaf) {
+<* The value of a push struct, made from the leaf members of the push block from `*leaf` on. `id` is the INPUT of
+   the whole push struct, or NO_VALUE for a struct inside it. *>
+fn uint Writer.push_value(&self, TypeId type, uint* leaf, ValueId id = ir::NO_VALUE) {
     TypeId flat = self.flat(type);
     if (self.types.kind(flat) == STRUCT) {
         List{uint} parts;
         parts.tinit();
         foreach (member : self.types.members_of(flat)) parts.push(self.push_value(member.type, leaf));
+        if (id != ir::NO_VALUE) return self.build(id, flat, parts.array_view());
         return self.op(OP_COMPOSITE_CONSTRUCT, self.type_id(flat), parts.array_view());
     }
     uint index = (*leaf)++;

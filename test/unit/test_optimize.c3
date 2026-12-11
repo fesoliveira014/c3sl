@@ -254,6 +254,31 @@ fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compu
     };
 }
 
+fn void test_optimizer_writes_the_parts_of_values_that_the_code_takes_apart() @test {
+    @pool() {
+        uint[] words = optimized_spirv(`
+fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {
+    DoublerRoot root = push.root.load();
+    if (id.x >= root.count) return;
+    root.output[id.x] = root.input[id.x] * 2.0f;
+}`);
+        assert(count_instructions(words, spirv::OP_COMPOSITE_CONSTRUCT) == 0, "the push struct is not built");
+        assert(count_instructions(words, spirv::OP_COPY_LOGICAL) == 0, "the members come from the loaded record");
+    };
+}
+
+fn void test_optimizer_copies_a_record_that_the_code_uses_whole() @test {
+    @pool() {
+        uint[] words = optimized_spirv(`
+fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {
+    DoublerRoot root = push.root.load();
+    root.count += id.x;
+    push.root.store(root);
+}`);
+        assert(count_instructions(words, spirv::OP_COPY_LOGICAL) >= 1);
+    };
+}
+
 fn void test_optimizer_inlines_calls() @test {
     @pool() {
         const String TEXT = `
