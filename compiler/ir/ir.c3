@@ -38,7 +38,17 @@ const uint IMAGE_ATOMIC_UNIFORM_INDEX = 0x20000;
    Binary operations: a, b. Comparisons: a, b; the type is bool. NEG, BIT_NOT, NOT, CONVERT, SPLAT: a.
    EXTRACT: a = composite, b = constant index. EXTRACT_DYNAMIC: a = vector, b = index value.
    SHUFFLE: a, b = vectors; args = component numbers, as in OpVectorShuffle. CONSTRUCT: args = parts.
-   CALL: a = function index; args = arguments. *>
+   CALL: a = function index; args = arguments.
+   MERGE: the value of a variable where control flow joins; it becomes OpPhi. Only the optimizer makes it
+   (architecture, section 5). args = one value for each edge into the join, by position, or NO_VALUE for an
+   edge that the code does not have. After an IF: the end of the then block, then the end of the else block, or
+   the IF itself when it has no else block. First in the condition block of a LOOP, for the loop header: the
+   value on entry, then the value at the end of the continue block. First in the continue block: one value for
+   each CONTINUE of the loop in the order of the code, then the end of the body. After a LOOP: the end of the
+   condition block, one value for each BREAK of the loop in the order of the code, then the end of the continue
+   block. A BREAK or CONTINUE inside a SWITCH that is inside the loop counts; one inside a nested LOOP does not.
+   `uniform_index` is set by `mark_uniform_indexes` on GLOBAL_LOAD, GLOBAL_STORE, GLOBAL_ATOMIC, and ARRAY_LENGTH
+   when the first step of the path comes from `c3sl::uniform` calls and constants. *>
 enum Op {
     NONE,
     CONSTANT,
@@ -95,6 +105,7 @@ enum Op {
     SHUFFLE,
     CONSTRUCT,
     CALL,
+    MERGE,
 }
 
 enum ItemKind {
@@ -116,6 +127,7 @@ struct Inst {
     uint c;
     uint args_start;
     uint args_count;
+    bool uniform_index;
 }
 
 <* One item of a block. INST: `value` is the instruction. IF: `value` is the condition, `first` the then
@@ -224,7 +236,6 @@ struct Function {
     List{Param} params;
     List{Slot} slots;
     List{Inst} insts;
-    List{bool} marked;
     List{uint} args;
     List{Item} items;
     List{Block} blocks;
@@ -264,7 +275,6 @@ fn void destroy_module(Module* program) {
         function.params.free();
         function.slots.free();
         function.insts.free();
-        function.marked.free();
         function.args.free();
         function.items.free();
         function.blocks.free();
@@ -285,7 +295,6 @@ fn uint Module.add_function(&self, String name, String module_name, TypeId resul
     function.params.init(self.allocator);
     function.slots.init(self.allocator);
     function.insts.init(self.allocator);
-    function.marked.init(self.allocator);
     function.args.init(self.allocator);
     function.items.init(self.allocator);
     function.blocks.init(self.allocator);
@@ -306,9 +315,6 @@ fn uint Module.add_constant(&self, ConstValue value) {
 }
 
 fn Inst* Function.inst(&self, ValueId id) => self.insts.get_ref((sz)id);
-
-<* True when `mark_uniform_indexes` found that the value comes from `c3sl::uniform` calls and constants. *>
-fn bool Function.is_marked(&self, ValueId id) => (sz)id < self.marked.len() && self.marked[(sz)id];
 
 fn Item* Function.item(&self, ItemId id) => self.items.get_ref((sz)id);
 

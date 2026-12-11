@@ -14,7 +14,9 @@ Options:
   -o <dir>         Write the output files to <dir>. The default is the current directory.
   -I <dir>         Search <dir> and its subdirectories for imported modules.
   -D <name>        Define the feature flag <name> for '@feat' and '$feat', as 'c3c -D' does.
-  -g               Put debug information (NonSemantic.Shader.DebugInfo.100) in the SPIR-V.
+  -g               Put debug information (NonSemantic.Shader.DebugInfo.100) in the SPIR-V. It turns the
+                   optimizer off.
+  -O0              Do not optimize the c3sl IR.
   --profile <name> The layout validation profile: 'scalar' (the default) or 'std430'.
   --without <name> Write shaders that run without the device feature <name>. Only 'shaderInt64' is
                    supported.
@@ -23,7 +25,7 @@ Options:
   --list-modules   List the files that the input files import, directly or not.
   --dump-tokens    Write the tokens of each input file.
   --dump-tree      Write the syntax tree of each input file.
-  --dump-ir        Check the input files and write the c3sl IR of their functions.
+  --dump-ir        Check the input files and write the c3sl IR of their functions, after the optimizer.
   --version        Write the version and stop.
   -h, --help       Write this text and stop.`;
 
@@ -48,6 +50,7 @@ struct Arguments {
     c3slc::LayoutProfile profile;
     bool debug_lines;
     bool without_int64;
+    bool no_optimize;
 }
 
 faultdef INVALID_ARGUMENTS;
@@ -139,6 +142,8 @@ fn void? parse_arguments(String[] args, Arguments* arguments) {
                 }
             case arg == "-g":
                 arguments.debug_lines = true;
+            case arg == "-O0":
+                arguments.no_optimize = true;
             case arg == "--check":
                 arguments.mode = CHECK;
             case arg == "--list-modules":
@@ -183,6 +188,7 @@ fn int run(Arguments* arguments) {
             .profile       = arguments.profile,
             .debug_lines   = arguments.debug_lines,
             .without_int64 = arguments.without_int64,
+            .no_optimize   = arguments.no_optimize,
         };
         failure = @catch(c3slc::find_modules(&compilation, &options));
         if (!failure) {
@@ -192,11 +198,15 @@ fn int run(Arguments* arguments) {
                 failure = @catch(c3slc::parse_modules(&compilation));
                 if (!failure) failure = @catch(c3slc::check_modules(&compilation));
                 if (!failure) failure = @catch(c3slc::lower_modules(&compilation));
-                if (!failure && arguments.mode == DUMP_IR) {
-                    failure = @catch(ir::write_module(&compilation.program, io::stdout()));
-                }
                 if (!failure && arguments.mode != DUMP_IR && options.profile == STD430) {
                     failure = @catch(c3slc::check_std430_profile(&compilation));
+                }
+                bool writes = arguments.mode == COMPILE || arguments.mode == DUMP_IR;
+                if (!failure && writes && !options.no_optimize && !options.debug_lines) {
+                    c3slc::optimize_modules(&compilation);
+                }
+                if (!failure && arguments.mode == DUMP_IR) {
+                    failure = @catch(ir::write_module(&compilation.program, io::stdout()));
                 }
                 if (!failure && arguments.mode == COMPILE) {
                     failure = @catch(c3slc::write_spirv(&compilation, arguments.output_dir, options.debug_lines));

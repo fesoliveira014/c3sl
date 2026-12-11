@@ -84,6 +84,7 @@ fn void? compile_program(Compilation* compilation, CompileOptions* options) {
     check_modules(compilation)!;
     lower_modules(compilation)!;
     if (options.profile == STD430) check_std430_profile(compilation)!;
+    if (!options.no_optimize && !options.debug_lines) optimize_modules(compilation);
 }
 
 <* Write the text that explains `failure`. SOURCE_ERRORS has no text: the diagnostics explain it.

@@ -7,9 +7,10 @@ const String VERSION = "0.5.1";
 
 faultdef SEARCH_DIR_NOT_FOUND, SOURCE_ERRORS;
 
-<* The inputs of a compilation. `profile` and `debug_lines` are used by compile_shaders; the command line
-   passes them to its own steps. `without_int64` asks for shaders that run without the device feature
-   shaderInt64 (language, section 17.6). *>
+<* The inputs of a compilation. `profile`, `debug_lines`, and `no_optimize` are used by compile_shaders; the
+   command line passes them to its own steps. `without_int64` asks for shaders that run without the device
+   feature shaderInt64 (language, section 17.6). `no_optimize` turns the optimizer off, and so does
+   `debug_lines` (architecture, section 5). *>
 struct CompileOptions {
     String[] inputs;
     String[] search_dirs;
@@ -17,6 +18,7 @@ struct CompileOptions {
     LayoutProfile profile;
     bool debug_lines;
     bool without_int64;
+    bool no_optimize;
 }
 
 struct Compilation {
@@ -157,6 +159,14 @@ fn void? lower_modules(Compilation* compilation) {
     if (compilation.diagnostics.error_count > 0) return SOURCE_ERRORS~;
     ir::check_barriers(&compilation.program, &compilation.diagnostics);
     ir::mark_uniform_indexes(&compilation.program);
+}
+
+<* Optimize the c3sl IR (architecture, section 5). Run it after every check, so the diagnostics, the resource
+   bindings, and the layout checks describe the program as it is written. The device features come from the SPIR-V,
+   so an optimized build can need fewer of them.
+   @param [&inout] compilation : "A compilation after lower_modules and the profile check." *>
+fn void optimize_modules(Compilation* compilation) {
+    ir::optimize_module(&compilation.program);
 }
 
 <* Write one SPIR-V file for each entry point: `<module>.<entry>.spv` in `output_dir`, where `<module>` is the

@@ -109,6 +109,9 @@ python3 scripts/check_conformance.py  # c3slc and c3c agree on each case; spirv-
                                       # also without shaderInt64 (build c3slc first; spirv-val on PATH)
 python3 scripts/check_layouts.py    # the layout features of uniform and storage buffers agree with spirv-val
                                     # (build c3slc first; spirv-val on PATH)
+python3 scripts/compare_optimizer.py  # the size of the SPIR-V with and without the optimizer and spirv-opt
+                                      # (build c3slc first; spirv-opt, spirv-val, spirv-dis on PATH;
+                                      # --samples <gpu.c3l-samples> adds its c3sl shaders)
 ```
 
 `c3c` reads only files that end in `.c3` or `.c3i`. So
@@ -122,6 +125,7 @@ The program writes one SPIR-V file for each entry point, as
 ```sh
 build/c3slc -o build -I lib/c3sl.c3l -I test/shaders test/shaders/doubler.c3sl
 build/c3slc -g -o build -I lib/c3sl.c3l -I test/shaders test/shaders/doubler.c3sl   # with debug information
+build/c3slc -O0 -o build -I lib/c3sl.c3l -I test/shaders test/shaders/doubler.c3sl  # without the optimizer
 build/c3slc -o build --depfile build/doubler.d -I lib/c3sl.c3l -I test/shaders test/shaders/doubler.c3sl
 build/c3slc --check -I lib/c3sl.c3l -I test/shaders test/shaders/doubler.c3sl
 build/c3slc --check --profile std430 -I lib/c3sl.c3l -I test/shaders test/shaders/histogram.c3sl

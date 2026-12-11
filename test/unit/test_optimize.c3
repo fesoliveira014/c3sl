@@ -1,0 +1,273 @@
+module c3slc_test;
+import std::io, std::collections::list;
+import c3slc, c3slc::check @public, c3slc::ir @public, c3slc::spirv @public;
+
+<* Check `text` after CHECK_PREFIX, lower and optimize it, and return the IR as text. The SPIR-V writer also runs
+   on each entry point, so an IR that the writer cannot take fails the test. *>
+fn String optimized_text(String text) {
+    Compilation compilation = check_text(string::tformat("%s%s", CHECK_PREFIX, text));
+    defer c3slc::destroy_compilation(&compilation);
+    assert_no_check_errors(&compilation);
+    c3slc::lower_modules(&compilation)!!;
+    c3slc::optimize_modules(&compilation);
+    foreach (index, &function : compilation.program.functions) {
+        if (function.stage != NONE) spirv::write_entry_point(&compilation.program, (uint)index);
+    }
+    DString dump;
+    dump.tinit();
+    ir::write_module(&compilation.program, &dump)!!;
+    return dump.str_view();
+}
+
+<* The IR of the function `name` in `dump`. *>
+fn String function_text(String dump, String name) {
+    sz start = dump.index_of(string::tformat("::%s:", name))!!;
+    String rest = dump[start..];
+    sz end = rest.index_of("\n}")!!;
+    return rest[:end];
+}
+
+<* Like optimized_text, and return the SPIR-V of the entry point `entry`, in the temporary allocator. *>
+fn uint[] optimized_spirv(String text, String entry = "compute") {
+    Compilation compilation = check_text(string::tformat("%s%s", CHECK_PREFIX, text));
+    defer c3slc::destroy_compilation(&compilation);
+    assert_no_check_errors(&compilation);
+    c3slc::lower_modules(&compilation)!!;
+    c3slc::optimize_modules(&compilation);
+    foreach (index, &function : compilation.program.functions) {
+        if (function.name == entry) return spirv::write_entry_point(&compilation.program, (uint)index);
+    }
+    unreachable("no entry point");
+}
+
+fn void test_optimizer_promotes_slots_with_one_store() @test {
+    @pool() {
+        String dump = function_text(optimized_text(`
+fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {
+    DoublerRoot root = push.root.load();
+    if (id.x < root.count) root.output[id.x] = root.input[id.x] * 2.0f;
+}`), "compute");
+        assert(!dump.contains("slot "), "%s", dump);
+        assert(!dump.contains("= LOAD ") && !dump.contains("STORE slot"), "%s", dump);
+    };
+}
+
+fn void test_optimizer_merges_slots_that_an_if_stores() @test {
+    @pool() {
+        const String TEXT = `
+fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {
+    float x = 1.0f;
+    if (id.x > 2) x = 2.0f;
+    push.root.load().output[id.x] = x;
+}`;
+        String dump = function_text(optimized_text(TEXT), "compute");
+        assert(!dump.contains("slot "), "%s", dump);
+        assert(dump.contains("MERGE float (%"), "%s", dump);
+        assert(count_instructions(optimized_spirv(TEXT), spirv::OP_PHI) == 1);
+    };
+}
+
+fn void test_optimizer_merges_loop_counters() @test {
+    @pool() {
+        const String TEXT = `
+fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {
+    float sum = 0.0f;
+    for (uint i = 0; i < id.y; i++) {
+        if (i == 7) break;
+        if (i == 3) continue;
+        sum += (float)i;
+    }
+    push.root.load().output[id.x] = sum;
+}`;
+        String dump = function_text(optimized_text(TEXT), "compute");
+        assert(!dump.contains("slot "), "%s", dump);
+        assert(dump.contains("MERGE uint"), "%s", dump);
+        assert(dump.contains("MERGE float"), "%s", dump);
+        assert(count_instructions(optimized_spirv(TEXT), spirv::OP_PHI) >= 2);
+    };
+}
+
+fn void test_optimizer_orders_merge_values_by_edge() @test {
+    @pool() {
+        String dump = function_text(optimized_text(`
+fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {
+    uint v = 1;
+    for (uint i = 0; i < id.y; i++) {
+        if (i == 3) {
+            v = 10;
+            continue;
+        }
+        if (i == 7) {
+            v = 20;
+            break;
+        }
+        v = 30;
+    }
+    push.root.load().output[id.x] = (float)v;
+}`), "compute");
+        assert(dump.contains("%5 = MERGE uint (%3, %16)"), "the loop header: entry, then back edge: %s", dump);
+        assert(dump.contains("%11 = CONSTANT uint 10"), "%s", dump);
+        assert(dump.contains("%14 = CONSTANT uint 20"), "%s", dump);
+        assert(dump.contains("%15 = CONSTANT uint 30"), "%s", dump);
+        assert(dump.contains("%16 = MERGE uint (%11, %15)"), "the continue block: continue, then body end: %s", dump);
+        assert(dump.contains("%19 = MERGE uint (%5, %14, -)"), "the exit: condition, break, no back edge: %s", dump);
+    };
+}
+
+fn void test_optimizer_merges_slots_after_a_return() @test {
+    @pool() {
+        String dump = function_text(optimized_text(`
+fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {
+    uint n = id.x;
+    if (n > 4) {
+        n = 9;
+        if (id.y == 0) return;
+    } else {
+        do {
+            n += 2;
+            if (n > 100) break;
+        } while (n < id.y);
+    }
+    push.root.load().output[id.x] = (float)n;
+}`), "compute");
+        assert(!dump.contains("slot "), "%s", dump);
+        assert(dump.contains("MERGE uint"), "%s", dump);
+    };
+}
+
+fn void test_optimizer_keeps_slots_that_a_switch_stores() @test {
+    @pool() {
+        String dump = function_text(optimized_text(`
+fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {
+    uint n = 1;
+    switch (id.x) {
+        case 0: n = 5;
+        default: break;
+    }
+    push.root.load().output[id.x] = (float)n;
+}`), "compute");
+        assert(dump.contains("slot 0 n: uint"), "%s", dump);
+        assert(!dump.contains("MERGE"), "%s", dump);
+    };
+}
+
+fn void test_optimizer_keeps_slots_with_a_path_store() @test {
+    @pool() {
+        String dump = function_text(optimized_text(`
+fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {
+    float[<2>] v = { 1.0f, 2.0f };
+    v.x = (float)id.x;
+    push.root.load().output[id.x] = v.x + v.y;
+}`), "compute");
+        assert(dump.contains("STORE slot 0, %7 path"), "%s", dump);
+    };
+}
+
+fn void test_optimizer_inlines_calls() @test {
+    @pool() {
+        const String TEXT = `
+fn float twice(float x) => x * 2.0f;
+fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {
+    float total = twice((float)id.x);
+    for (uint i = 0; i < id.y; i++) total += twice(total);
+    push.root.load().output[id.x] = total;
+}`;
+        String dump = function_text(optimized_text(TEXT), "compute");
+        assert(!dump.contains("CALL"), "%s", dump);
+        assert(count_instructions(optimized_spirv(TEXT), spirv::OP_FUNCTION_CALL) == 0);
+    };
+}
+
+fn void test_optimizer_keeps_calls_with_an_early_return() @test {
+    @pool() {
+        String dump = function_text(optimized_text(`
+fn void bump(uint* value, uint by) {
+    if (by == 0) return;
+    *value += by;
+}
+fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {
+    uint count = 1;
+    bump(&count, id.x);
+    push.root.load().output[id.x] = (float)count;
+}`), "compute");
+        assert(dump.contains("CALL bump ("), "%s", dump);
+        assert(dump.contains("slot 0 count: uint"), "%s", dump);
+        assert(dump.contains("LOAD uint slot 0"), "%s", dump);
+    };
+}
+
+fn void test_optimizer_folds_integer_constants() @test {
+    @pool() {
+        String dump = function_text(optimized_text(`
+fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {
+    uint a = 3;
+    uint b = a * 4 + 1;
+    uint c = 0xFFFFFFFF;
+    uint d = c + 2;
+    push.root.load().output[b + d] = 1.0f;
+}`), "compute");
+        assert(dump.contains("CONSTANT ulong 56"), "the index b + d is not 14:\n%s", dump);
+        assert(!dump.contains("= MUL uint") && !dump.contains("= ADD uint"), "%s", dump);
+    };
+}
+
+fn void test_optimizer_keeps_undefined_integer_operations() @test {
+    @pool() {
+        String dump = function_text(optimized_text(`
+fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {
+    uint a = 7;
+    uint zero = 0;
+    uint wide = 40;
+    push.root.load().output[id.x] = (float)(a / zero + a % zero + (a << wide));
+}`), "compute");
+        assert(dump.contains("= DIV uint"), "%s", dump);
+        assert(dump.contains("= REM uint"), "%s", dump);
+        assert(dump.contains("= SHL uint"), "%s", dump);
+    };
+}
+
+fn void test_optimizer_keeps_constant_indexes_out_of_range_dynamic() @test {
+    @pool() {
+        String dump = function_text(optimized_text(`
+fn float pick(float[<4>] v, uint i) => v[i];
+fn float at(float[4] a, uint i) => a[i];
+fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {
+    float[<4>] v = { 1.0f, 2.0f, 3.0f, (float)id.x };
+    float[4] a = { 1.0f, 2.0f, 3.0f, (float)id.y };
+    push.root.load().output[id.x] = pick(v, 7) + at(a, 9);
+}`), "compute");
+        assert(dump.contains("EXTRACT_DYNAMIC float"), "%s", dump);
+        assert(dump.contains("LOAD float slot"), "%s", dump);
+    };
+}
+
+fn void test_optimizer_inlines_calls_with_a_pointer_parameter() @test {
+    @pool() {
+        String dump = function_text(optimized_text(`
+fn void bump(uint* value, uint by) {
+    *value += by;
+}
+fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {
+    uint count = 1;
+    bump(&count, id.x);
+    push.root.load().output[id.x] = (float)count;
+}`), "compute");
+        assert(!dump.contains("CALL"), "%s", dump);
+        assert(!dump.contains("slot "), "%s", dump);
+        assert(dump.contains("ADD uint %3, %4"), "the store of 'bump' does not reach 'count':\n%s", dump);
+    };
+}
+
+fn void test_optimizer_folds_composites() @test {
+    @pool() {
+        String dump = function_text(optimized_text(`
+fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {
+    float[<4>] v = { 1.0f, 2.0f, 3.0f, (float)id.x };
+    float[<2>] w = v.yw;
+    push.root.load().output[id.x] = v.z + w.y;
+}`), "compute");
+        assert(!dump.contains("EXTRACT float"), "%s", dump);
+        assert(!dump.contains("SHUFFLE"), "%s", dump);
+        assert(dump.contains("CONSTANT float 3.0"), "%s", dump);
+    };
+}

@@ -36,9 +36,25 @@ struct FunctionType {
     uint id;
 }
 
+<* The targets of `break` and `continue`. A switch has an entry too, for `break`; its `next` is the one of the
+   enclosing loop. *>
 struct LoopLabels {
     uint merge;
     uint next;
+    bool is_switch;
+}
+
+<* The labels of the blocks that end with a `continue` or a `break` of a loop, one for each such item in the order of
+   the code, or 0 when the item emits no branch. They give the parents of the MERGE values (ir.c3, Op). *>
+struct LoopEdges {
+    List{uint} continues;
+    List{uint} breaks;
+}
+
+<* An OpPhi of a loop header: `position` is the place of its back value in `Writer.code`. *>
+struct HeaderPhi {
+    sz position;
+    ValueId merge;
 }
 
 <* The labels of the bodies of a switch that the writer is in, in `Writer.switch_labels`, and the body that it
@@ -97,6 +113,9 @@ struct Writer {
     List{uint} slot_variables;
     List{uint} param_ids;
     List{LoopLabels} loops;
+    List{LoopEdges} loop_edges;
+    uint current_label;
+    List{uint} incoming;
     List{SwitchLabels} switches;
     List{uint} switch_labels;
     bool terminated;
@@ -186,6 +205,8 @@ fn void Writer.init_lists(&self) {
     }
     self.param_ids.tinit();
     self.loops.tinit();
+    self.loop_edges.tinit();
+    self.incoming.tinit();
     self.switches.tinit();
     self.switch_labels.tinit();
     foreach (f : self.program.functions) self.function_ids.push(0);
@@ -674,7 +695,8 @@ fn void Writer.write_function(&self, uint index, bool entry) {
         self.name(param, f.params[index2].name);
         self.param_ids.push(param);
     }
-    emit(&self.code, OP_LABEL, { self.new_id() });
+    self.current_label = self.new_id();
+    emit(&self.code, OP_LABEL, { self.current_label });
     self.line_file = 0;
     self.slot_variables.clear();
     foreach (&slot : f.slots) {
@@ -733,7 +755,7 @@ fn void Writer.write_switch(&self, Item* item) {
     emit(&self.code, OP_SELECTION_MERGE, { merge, 0 });
     emit(&self.code, OP_SWITCH, operands.array_view());
     self.terminated = true;
-    self.loops.push({ merge, self.loops.len() > 0 ? self.loops[^1].next : 0 });
+    self.loops.push({ merge, self.loops.len() > 0 ? self.loops[^1].next : 0, true });
     self.switches.push({ start, 0 });
     for (uint body = 0; body < info.bodies_count; body++) {
         self.switches[^1].body = body;
@@ -749,6 +771,7 @@ fn void Writer.write_switch(&self, Item* item) {
 
 fn void Writer.label(&self, uint id) {
     emit(&self.code, OP_LABEL, { id });
+    self.current_label = id;
     self.terminated = false;
     self.line_file = 0;
     self.debug_scope_open = false;
@@ -776,40 +799,60 @@ fn void Writer.write_block(&self, BlockId block) {
                 uint else_label = item.second != ir::NO_BLOCK ? self.new_id() : merge;
                 emit(&self.code, OP_SELECTION_MERGE, { merge, 0 });
                 emit(&self.code, OP_BRANCH_CONDITIONAL, { self.value(item.value), then_label, else_label });
+                uint else_end = self.current_label;
                 self.label(then_label);
                 self.write_block(item.first);
+                uint then_end = self.edge_label();
                 self.branch(merge);
                 if (item.second != ir::NO_BLOCK) {
                     self.label(else_label);
                     self.write_block(item.second);
+                    else_end = self.edge_label();
                     self.branch(merge);
                 }
                 self.label(merge);
+                self.incoming.clear();
+                self.incoming.push(then_end);
+                self.incoming.push(else_end);
             case LOOP:
                 uint header = self.new_id();
                 uint test = self.new_id();
                 uint body = self.new_id();
                 uint next = self.new_id();
                 uint merge = self.new_id();
+                uint entry = self.edge_label();
                 self.branch(header);
                 self.label(header);
+                List{HeaderPhi} header_phis = self.header_phis(item.first, entry);
                 emit(&self.code, OP_LOOP_MERGE, { merge, next, 0 });
                 self.branch(test);
                 self.label(test);
                 self.write_block(item.first);
+                uint test_end = 0;
                 if (item.value != ir::NO_VALUE) {
+                    test_end = self.current_label;
                     emit(&self.code, OP_BRANCH_CONDITIONAL, { self.value(item.value), body, merge });
                     self.terminated = true;
                 } else {
                     self.branch(body);
                 }
-                self.loops.push({ merge, next });
+                self.loops.push({ merge, next, false });
+                LoopEdges edges;
+                edges.continues.tinit();
+                edges.breaks.tinit();
+                self.loop_edges.push(edges);
                 self.label(body);
                 self.write_block(item.second);
+                edges = self.loop_edges.pop()!!;
+                self.incoming.clear();
+                foreach (label : edges.continues) self.incoming.push(label);
+                self.incoming.push(self.edge_label());
                 self.branch(next);
                 self.label(next);
                 self.write_block(item.third);
                 self.loops.pop()!!;
+                uint back = self.edge_label();
+                self.finish_header_phis(header_phis.array_view(), back);
                 if (item.back != ir::NO_VALUE) {
                     emit(&self.code, OP_BRANCH_CONDITIONAL, { self.value(item.back), header, merge });
                     self.terminated = true;
@@ -817,14 +860,20 @@ fn void Writer.write_block(&self, BlockId block) {
                     self.branch(header);
                 }
                 self.label(merge);
+                self.incoming.clear();
+                self.incoming.push(test_end);
+                foreach (label : edges.breaks) self.incoming.push(label);
+                self.incoming.push(item.back != ir::NO_VALUE ? back : 0);
             case SWITCH:
                 self.write_switch(&item);
             case NEXTCASE:
                 SwitchLabels current = self.switches[^1];
                 self.branch(self.switch_labels[(sz)(current.start + current.body + 1)]);
             case BREAK:
+                if (!self.loops[^1].is_switch) self.loop_edges[^1].breaks.push(self.edge_label());
                 self.branch(self.loops[^1].merge);
             case CONTINUE:
+                self.loop_edges[^1].continues.push(self.edge_label());
                 self.branch(self.loops[^1].next);
             case RETURN:
                 if (self.function == self.program.functions.get_ref((sz)self.entry)) {
@@ -841,6 +890,42 @@ fn void Writer.write_block(&self, BlockId block) {
 }
 
 fn uint Writer.value(&self, ValueId id) => self.values[(sz)id];
+
+<* The label of the block that a branch here leaves, or 0 when the block has ended and no branch follows. *>
+fn uint Writer.edge_label(&self) => self.terminated ? 0 : self.current_label;
+
+<* Write the OpPhi of each MERGE at the start of `test`, the condition block of a loop, in the loop header. The second
+   parent is the end of the continue block, which is not written yet: finish_header_phis fills it. *>
+fn List{HeaderPhi} Writer.header_phis(&self, BlockId test, uint entry) {
+    ir::Function* f = self.function;
+    List{HeaderPhi} phis;
+    phis.tinit();
+    ItemId id = f.block(test).first;
+    while (id != ir::NO_ITEM && f.item(id).kind == INST && f.inst(f.item(id).value).op == MERGE) {
+        ValueId merge = f.item(id).value;
+        uint[] args = f.args_of(f.inst(merge));
+        if (entry == 0 || args[0] == (uint)ir::NO_VALUE) unreachable("a loop header without an entry value");
+        uint result = self.new_id();
+        self.values.set((sz)merge, result);
+        emit(&self.code, OP_PHI, { self.value_type(merge), result, self.value((ValueId)args[0]), entry, 0, 0 });
+        phis.push({ (sz)self.code.len() - 2, merge });
+        id = f.item(id).next;
+    }
+    return phis;
+}
+
+<* Fill the second parent of each phi of header_phis: the value at the end of the continue block, which ends in the
+   block `back`. *>
+fn void Writer.finish_header_phis(&self, HeaderPhi[] phis, uint back) {
+    if (phis.len == 0) return;
+    if (back == 0) unreachable("a loop header without a back edge");
+    foreach (phi : phis) {
+        uint[] args = self.function.args_of(self.function.inst(phi.merge));
+        if (args[1] == (uint)ir::NO_VALUE) unreachable("a loop header without a back value");
+        self.code.set(phi.position, self.value((ValueId)args[1]));
+        self.code.set(phi.position + 1, back);
+    }
+}
 
 fn uint Writer.value_type(&self, ValueId id) => self.type_id(self.function.type_of(id));
 
@@ -871,7 +956,12 @@ fn void Writer.write_inst(&self, ValueId id) {
                 break;
             }
             if (is_buffer(self.program.globals[(sz)inst.a].kind)) {
-                result = self.buffer_load(inst.a, inst.type, args);
+                result = self.buffer_load(
+                    global:        inst.a,
+                    type:          inst.type,
+                    path:          args,
+                    uniform_index: inst.uniform_index,
+                );
                 break;
             }
             uint pointer = self.global_pointer(inst.a, inst.type, args);
@@ -882,7 +972,13 @@ fn void Writer.write_inst(&self, ValueId id) {
                 break;
             }
             if (is_buffer(self.program.globals[(sz)inst.a].kind)) {
-                self.buffer_store(inst.a, f.type_of((ValueId)inst.b), args, self.value((ValueId)inst.b));
+                self.buffer_store(
+                    global:        inst.a,
+                    type:          f.type_of((ValueId)inst.b),
+                    path:          args,
+                    value:         self.value((ValueId)inst.b),
+                    uniform_index: inst.uniform_index,
+                );
                 break;
             }
             uint pointer = self.global_pointer(inst.a, f.type_of((ValueId)inst.b), args);
@@ -903,7 +999,12 @@ fn void Writer.write_inst(&self, ValueId id) {
             TypeId type = self.atomic_type(&inst, values);
             bool buffer = self.program.globals[(sz)inst.a].kind == STORAGE_BUFFER;
             uint pointer = buffer
-                ? self.buffer_pointer(inst.a, type, args[:inst.c])
+                ? self.buffer_pointer(
+                    global:        inst.a,
+                    type:          type,
+                    path:          args[:inst.c],
+                    uniform_index: inst.uniform_index,
+                )
                 : self.global_pointer(inst.a, type, args[:inst.c]);
             result = self.atomic(
                 kind:    AtomicKind::from_ordinal(inst.b),
@@ -913,7 +1014,7 @@ fn void Writer.write_inst(&self, ValueId id) {
                 values:  values,
             );
         case ARRAY_LENGTH:
-            result = self.array_length(inst.a, args);
+            result = self.array_length(inst.a, args, inst.uniform_index);
         case SLOT_POINTER:
             result = self.slot_variables[(sz)inst.a];
         case RESOURCE:
@@ -1068,6 +1169,22 @@ fn void Writer.write_inst(&self, ValueId id) {
             operands.push(self.function_ids[(sz)inst.a]);
             foreach (arg : args) operands.push(self.value((ValueId)arg));
             result = self.op(OP_FUNCTION_CALL, self.type_id(inst.type), operands.array_view());
+        case MERGE:
+            if (self.values[(sz)id] != 0) return;
+            List{uint} operands;
+            operands.tinit();
+            foreach (index, arg : args) {
+                uint parent = index < self.incoming.len() ? self.incoming[index] : 0;
+                if (parent == 0) continue;
+                if (arg == (uint)ir::NO_VALUE) unreachable("a merge value without a value for an edge");
+                operands.push(self.value((ValueId)arg));
+                operands.push(parent);
+            }
+            if (operands.len() == 0) {
+                result = self.op(OP_UNDEF, self.value_type(id), {});
+            } else {
+                result = self.op(OP_PHI, self.value_type(id), operands.array_view());
+            }
         case NONE:
             unreachable("an empty instruction");
     }

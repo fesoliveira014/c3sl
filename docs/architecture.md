@@ -197,7 +197,8 @@ flowchart TD
     A["1. Find modules"] --> B["2. Parse"]
     B --> C["3. Check"]
     C --> D["4. Lower to c3sl IR"]
-    D --> E["5. Write SPIR-V"]
+    D --> O["5. Optimize"]
+    O --> E["6. Write SPIR-V"]
     C --> F["Layout check lines"]
     E --> G["Binding file, reflection, dependency file"]
     F --> G
@@ -244,9 +245,16 @@ flowchart TD
    `workgroup_barrier` call that a varying condition controls (language,
    section 17.4). `c3slc --check` runs the stages up to this one and writes
    no file.
-5. **Write SPIR-V.** The writer turns the c3sl IR into a SPIR-V 1.6 binary. A
+5. **Optimize.** The optimizer changes the IR of each function into a
+   smaller IR with the same behavior. It runs after every check, so the
+   diagnostics, the warnings, the resource bindings, and the layout checks
+   describe the program as it is written. The device features come from the
+   SPIR-V, so an optimized build can need fewer features than a build with
+   `-O0` or `-g`. The section "The optimizer" below has the passes.
+6. **Write SPIR-V.** The writer turns the c3sl IR into a SPIR-V 1.6 binary. A
    region of the IR maps to one SPIR-V selection or loop construct. A local
-   variable maps to an `OpVariable` with the `Function` storage class. The
+   variable maps to an `OpVariable` with the `Function` storage class, and a
+   merge value maps to `OpPhi`. The
    writer adds an `Aligned` operand to each load and store through a physical
    pointer. The writer runs one time for each entry point. Each output holds
    only the functions, the types, and the global variables that the entry
@@ -256,9 +264,9 @@ The c3sl IR is the boundary between the front end and code generation. Its
 shape is close to the Shokado IR, which also has structured control flow.
 That keeps a later Shokado backend a direct translation.
 
-`c3slc` does not optimize in the first version. Graphics drivers optimize
-SPIR-V when they build a pipeline. A build can also run `spirv-opt` on the
-output as a separate step.
+`c3slc` optimizes the IR itself (decision 18), so a build needs no
+`spirv-opt` step. Graphics drivers also optimize SPIR-V when they build a
+pipeline.
 
 ### The c3sl IR
 
@@ -268,9 +276,20 @@ A function of the IR has *slots*, *values*, and *blocks*:
   memory: a load reads it, and a store writes it. A path of member and
   element indexes selects a part of a slot.
 - A **value** is the result of one instruction, such as an addition, a load,
-  or a call. Each value has a type and is written one time. A value is used
-  only in its own block or in a block nested in it. A value that two paths of
-  control flow make goes through a slot.
+  or a call. Each value has a type and is written one time. The lowering
+  stage uses a value only in its own block or in a block nested in it, and a
+  value that two paths of control flow make goes through a slot. The
+  optimizer can use a value after the region that makes it, where the
+  instruction still comes first on each path, and it makes a *merge value*
+  (`MERGE`) where two paths join: it becomes `OpPhi`.
+- A **merge value** stands where control flow joins: after an `if` region,
+  at the start of the condition block of a loop (the loop header), at the
+  start of the continue block, and after a loop region. It has one argument
+  for each edge into the join, in a fixed order that `ir.c3` documents at
+  `Op`. An edge that the code does not have, such as the end of a block that
+  ends with `break`, gets no value. The writer finds the label of each edge
+  as it writes the branches, and pairs the labels with the arguments by
+  position.
 - A **block** is a list of items. An item is an instruction, an `if` region,
   a loop region, a switch region, `break`, `continue`, `nextcase`, or
   `return`. An `if` region has a condition and one or two blocks. A loop
@@ -278,7 +297,9 @@ A function of the IR has *slots*, *values*, and *blocks*:
   optional condition at the end of the continue block for `do`-`while`. A
   switch region has an integer selector, a table of selector values and
   bodies, and one block for each body, in source order. `nextcase` ends a
-  body and goes on to the next body. The lowering stage expands `foreach`
+  body and goes on to the next body. A `break`, `continue`, `nextcase`, or
+  `return` is the last item of its block: the lowering stage drops the code
+  after it. The lowering stage expands `foreach`
   into a loop region and copies each `defer` statement to each exit of its
   scope, so the IR has neither.
 
@@ -334,7 +355,138 @@ decisions, so the SPIR-V writer does not see them:
   `EXTRACT` and `CONSTRUCT`, or with a temporary variable when the index is
   not a constant.
 
-`c3slc --dump-ir` writes the IR of each function.
+`c3slc --dump-ir` writes the IR of each function, after the optimizer.
+`c3slc -O0 --dump-ir` writes the IR that the lowering stage makes.
+
+### The optimizer
+
+The lowering stage makes simple IR: every parameter and every local
+variable is a slot, and every read of a variable is a `LOAD`. The SPIR-V
+writer turns each slot into an `OpVariable`. The optimizer removes most of
+that work before the writer runs. It works on the c3sl IR and not on SPIR-V,
+for three reasons:
+
+- The IR has structured control flow, so an analysis is a walk of a tree.
+  It needs no control-flow graph and no dominator tree.
+- The IR keeps the source position of each statement, so the passes keep
+  the line information.
+- A later Shokado backend gets the same optimized IR.
+
+The optimizer runs these passes on each function. It visits a function
+after the functions that it calls.
+
+1. **Inline.** A call of a function whose only `return` is its last item is
+   replaced with a copy of the body of the function. The copy gets new
+   slots, and a `by_pointer` parameter becomes the slot of the caller. The
+   caller gets the GPU uses of the function, so the layout checks and the
+   layout hash do not change. A function that has an earlier `return` stays
+   a call.
+2. **Promote slots.** A slot with one store of the whole value becomes that
+   value, when each load of the slot comes after the store, in the block of
+   the store or in a block nested in it. A load of a part of the slot
+   becomes `EXTRACT`, or `EXTRACT_DYNAMIC` for a vector component with an
+   index that is not a constant. A slot whose address is taken
+   (`SLOT_POINTER`), the memory of a `by_pointer` parameter, a slot with an
+   index into an array that is not a constant, and a slot with a constant
+   index out of range stay slots.
+3. **Merge slots.** A slot whose stores all write the whole value becomes
+   values, with a merge value where two values of the slot meet. The pass
+   walks the blocks in order and keeps the current value of each slot. At
+   an `if` region, it walks both blocks, and a slot that ends them with two
+   values gets a merge value after the region. Each slot that a loop region
+   stores gets a merge value in the loop header, with the value on entry
+   and the value at the end of the continue block. The pass also records
+   the value of each slot at each `break` and `continue`, for the merge
+   values of the continue block and of the exit. Before its first store, a
+   slot has the value zero, as in C3. Then a merge value whose edges bring
+   one value, apart from itself, becomes that value. A slot that a switch region
+   stores, a slot whose address is taken, the memory of a `by_pointer`
+   parameter, and a slot whose type is not data (a texture, a sampler, an
+   acceleration structure, or a ray query) stay slots, and so does a slot
+   with a store to a part or a load that pass 2 cannot extract.
+4. **Fold constants.** An integer or a `bool` operation on constants becomes
+   a constant. The result wraps to the width of its type, as on the GPU. A
+   division or a remainder by zero, a signed division by -1, and a shift by
+   the width of the type or more are not folded. Floating-point operations
+   are not folded. An integer operation with a neutral operand (`x + 0`,
+   `x * 1`, `x << 0`) becomes its other operand, and a `CONVERT` to the
+   same SPIR-V type becomes its operand. A `SPLAT` or a `CONSTRUCT` of
+   constants becomes a constant. An `EXTRACT` from a constant, a `SPLAT`, a
+   `CONSTRUCT`, or a `SHUFFLE` becomes the part that it selects. An
+   `EXTRACT_DYNAMIC` with a constant index in range becomes an `EXTRACT`.
+   Inlining can make an index constant that the checker did not see as a
+   constant, so an index out of range stays dynamic, as it is without the
+   optimizer.
+5. **Remove dead instructions.** An instruction without an effect whose
+   value is not used is removed. The list of such instructions is fixed.
+   An instruction that names a module variable, such as `RESOURCE`, and a
+   subgroup operation always stay, so the reflection data does not change.
+   Instructions that only use each other also go, such as a merge value in
+   a loop header and the update at the end of the loop, for a variable that
+   nothing reads.
+6. **Compact.** The function is copied without the removed instructions
+   and slots, so each analysis that reads the list of instructions sees
+   only the code that the writer writes.
+
+No pass moves an instruction. A derivative, a subgroup operation, a barrier,
+and a read of GPU memory depend on their place in the code.
+
+`c3sl::uniform` keeps its meaning (language, section 9). Before the
+optimizer runs, `mark_uniform_indexes` records its result in each
+instruction that uses an index: `RESOURCE`, `RESOURCE_METHOD`, and the
+instructions that select one buffer of an array of buffers. So an inlined
+parameter does not carry a mark into a function that did not have it.
+
+The optimizer is on by default. `-O0` turns it off, and so does `-g`,
+because the debug information describes the local variables, which the
+optimizer removes. `CompileOptions.no_optimize` is the same choice for the
+run-time compile. `c3slc --check` does not run the optimizer.
+
+The optimizer does not narrow a load of a whole record to the members that
+the code reads (language, section 4.4). `scripts/compare_optimizer.py` compares the output with
+`spirv-opt -O` and shows what remains.
+
+These are the results on 2026-12-11, for the 58 entry points of the test
+shaders and the 64 entry points of the c3sl shaders of `gpu.c3l-samples`
+(branch `feat/c3sl-shaders` at 46eab9b, with the `gpu.c3l` shader modules
+at b3e1bde).
+"Code" counts the instructions in the bodies of the functions. "Variables"
+counts `OpVariable` in the `Function` storage class. `spirv-opt` ran with
+`-O --target-env=vulkan1.3 --scalar-block-layout`, and `spirv-val` accepted
+each output.
+
+| Shaders | Output | Bytes | Code | `OpLoad` | `OpStore` | Variables | `OpFunctionCall` |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Test shaders | `-O0` | 173568 | 5204 | 1377 | 667 | 448 | 50 |
+| Test shaders | Optimizer | 128656 | 3257 | 428 | 168 | 23 | 3 |
+| Test shaders | `-O0`, then `spirv-opt` | 109720 | 2594 | 372 | 120 | 25 | 0 |
+| Test shaders | Optimizer, then `spirv-opt` | 108636 | 2559 | 368 | 105 | 11 | 0 |
+| Samples | `-O0` | 218416 | 6037 | 1623 | 828 | 650 | 99 |
+| Samples | Optimizer | 154432 | 3313 | 347 | 129 | 18 | 4 |
+| Samples | `-O0`, then `spirv-opt` | 133800 | 2898 | 414 | 122 | 15 | 0 |
+| Samples | Optimizer, then `spirv-opt` | 133872 | 2901 | 417 | 122 | 15 | 0 |
+
+On the samples, the optimizer removes 45% of the code that `-O0` writes,
+and `spirv-opt` removes 52%. In bytes, the optimizer removes 29% and
+`spirv-opt` removes 39%. Most of the remaining difference has three causes:
+
+- `spirv-opt` loads only the members of a record that the code reads. The
+  c3sl optimizer loads the whole record and extracts the members (language,
+  section 4.4). This gives more `OpCompositeExtract` and `OpCopyLogical`
+  instructions and fewer `OpAccessChain` instructions.
+- A slot that a switch region stores stays a variable. `spirv-opt` gives
+  it `OpPhi` values.
+- The writer itself extracts the members of the push block and of the
+  return value of an entry point.
+
+`spirv-opt` after the c3sl optimizer gives about the same result as
+`spirv-opt` alone. So the c3sl optimizer does not block a later `spirv-opt`
+step. The GPU tests of `gpu.c3l` pass with shaders from the optimizer.
+A GPU benchmark outside this repository (an NVIDIA RTX 4090, on
+2026-12-11) found the same speed with and without merge values. A kernel
+with integer control flow (`if`, `break`, `continue`, `continue` in a
+switch, nested loops, and `do`-`while`) gave the same bits as the same C3
+function on the CPU, with each form of the optimizer.
 
 ### SPIR-V types for GPU memory
 
@@ -451,7 +603,7 @@ stage is a new row plus its built-in functions.
 | Mesh and ray tracing stages | Yes, one table row each | Yes | No |
 | No external compiler; can be embedded | Yes | No, needs glslang | Yes |
 | Targets other than Vulkan | No | OpenGL | Direct3D 12, Metal, OpenGL |
-| Optimizer | No (driver or `spirv-opt`) | No | Yes |
+| Optimizer | Yes, on the c3sl IR (decision 18) | No | Yes |
 | Risk | The SPIR-V specification is stable and `spirv-val` checks every output | Low | Alpha release, changing fast |
 | Work | Medium | Small | Small after the gaps close |
 
@@ -615,8 +767,9 @@ separates the features that share one capability: one
 **Debug information.** With `-g`, as with `c3c -g`, each SPIR-V file holds
 the instructions of the extended instruction set
 `NonSemantic.Shader.DebugInfo.100`, so a graphics debugger can show the
-source of each instruction and step through it. The file has the form that
-`glslang -gVS` gives for a GLSL shader:
+source of each instruction and step through it. `-g` also turns the
+optimizer off (section 5). The file has the form that `glslang -gVS` gives
+for a GLSL shader:
 
 - the extension `SPV_KHR_non_semantic_info` and the import of the set;
 - one `DebugSource` for each source file that has code in the entry point:
@@ -930,6 +1083,17 @@ when it has code.
   `uniformBufferStandardLayout`, or `scalarBlockLayout`) must be the first
   option with which `spirv-val` accepts the SPIR-V (language definition,
   section 9.1).
+- **Optimizer.** `test/unit/test_optimize.c3` checks the IR after each pass,
+  and also the cases that a pass must not change: a slot that a switch
+  stores, a store to a part of a slot, a call with an earlier `return`, a
+  division by zero, a shift by the width of the type, and a constant index
+  out of range. The merge tests cover an `if`, a loop counter with `break`
+  and `continue`, a `return` in an `if`, and a `do`-`while`, and count the
+  `OpPhi` instructions.
+  The other checks run with the optimizer on, because it is the default.
+  `scripts/compare_optimizer.py` compares the size of the SPIR-V with
+  `spirv-opt -O` and runs `spirv-val` on each output. It needs `spirv-opt`,
+  so the continuous integration does not run it.
 - **Continuous integration.** `.github/workflows/ci.yml` runs on Linux for
   each push to `main`, each tag, and each pull request. It installs `c3c`
   0.8.6 and the Vulkan SDK 1.4.357.0, for `spirv-val`. Then it builds
@@ -947,6 +1111,7 @@ when it has code.
 | 4. Mesh and ray tracing | Task and mesh stages, the task payload that a task workgroup shares, ray queries, the six ray tracing stages. | Done |
 | 5. Run-time compile | The compiler as a library in a host program, shader reload, reflection data in the binding, and the layout hash (sections 8 and 9). | Done |
 | 6. Shokado backend | Only when Shokado has physical pointers and push constants. | Deferred |
+| 7. Optimizer | Inlining, slot promotion, merge values (`OpPhi`), constant folding, and removal of dead code on the c3sl IR (section 5). | Done |
 
 Phases 1 to 5 are in c3sl v0.1.0 (2026-12-05). Each phase was done when the
 shaders of its stages ran from c3sl in the GPU tests of `gpu.c3l`. The steps
@@ -974,6 +1139,7 @@ deferred until Shokado has physical pointers and push constants.
 | 15 | How a host library gets c3sl | The c3sl repository is public, under the MIT license. A host library pins it as a git submodule. Git tags mark the releases of c3sl. A host needs the support library `c3sl.c3l` for its shared files, and `c3slc` for its shaders. | Confirmed on 2026-12-04. The first tag, `v0.1.0`, is from 2026-12-05. |
 | 16 | Buffer bindings | `@Binding(set, binding)` with `@Uniform` or `@Storage` on a module variable of data makes a uniform or a storage buffer binding, and `@Dynamic` gives it a dynamic offset. A storage buffer can hold an array without a length, and `@BufferArray` makes an array of buffers (language definition, section 9.1). A module that does not read or write through a `GpuPtr` uses the `Logical` addressing model, so it needs no `bufferDeviceAddress`. The reflection data lists that feature, the store features of the vertex and fragment stages, and `uniformBufferStandardLayout`. | Confirmed on 2026-12-05 at the owner's request, so that a project can use c3sl without buffer device addresses. The details were chosen in the owner's absence and are in the notes below. |
 | 17 | Rules in the source | Proposed: `@Std430` and `@Without(features)` on an entry point state the layout and feature rules in the source. The build options stay as rules for every entry point, and the two add up (language definition, section 5.2). | Open. Proposed on 2026-12-06 at the owner's request. The owner agreed the same day that `@Std430` names both uses, on a struct and on an entry point. The rest waits for the owner's agreement, and `c3slc` does not implement it. |
+| 18 | Optimizer | `c3slc` optimizes the c3sl IR between the lowering stage and the SPIR-V writer, with the passes of section 5. It does not depend on SPIRV-Tools. It is on by default; `-O0` and `-g` turn it off. | Confirmed on 2026-12-10 at the owner's request: an optimizer on the IR, not on SPIR-V and not with SPIRV-Tools linked in. The details (the passes, the default, `-O0`, and `-g`) were chosen in the same change and wait for the owner's review. |
 
 The confirmations of decisions 1 to 12 are from 2026-12-02. On 2026-12-05,
 with the owner's agreement, decisions 1, 6, 7, 8, 13, 14, and 15 were

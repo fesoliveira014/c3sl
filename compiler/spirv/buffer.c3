@@ -100,8 +100,8 @@ fn void Writer.decorate_writes(&self, uint global, uint variable) {
 
 <* A pointer to the part `path` of the buffer `global`, which has the type `type` in the C3 layout. In an array
    of buffers, the first step selects the buffer. The next step selects the one member of the `Block` struct.
-   The pointer is `NonUniform` when the buffer index is not a constant. *>
-fn uint Writer.buffer_pointer(&self, uint global, TypeId type, uint[] path) {
+   The pointer is `NonUniform` when the buffer index is not a constant and not `uniform_index`. *>
+fn uint Writer.buffer_pointer(&self, uint global, TypeId type, uint[] path, bool uniform_index) {
     ir::Global info = self.program.globals[(sz)global];
     List{uint} operands;
     operands.tinit();
@@ -112,17 +112,23 @@ fn uint Writer.buffer_pointer(&self, uint global, TypeId type, uint[] path) {
     foreach (step : path[(array ? 1 : 0)..]) operands.push(self.value((ValueId)step));
     uint pointer_type = self.pointer_id(buffer_storage(info.kind), self.type_id(type, true));
     uint pointer = self.op(OP_ACCESS_CHAIN, pointer_type, operands.array_view());
-    if (array) self.index_buffers(global, path[0], pointer);
+    if (array) {
+        self.index_buffers(
+            global:  global,
+            index:   path[0],
+            pointer: pointer,
+            marked:  uniform_index,
+        );
+    }
     return pointer;
 }
 
 <* Mark `pointer`, which selects one buffer of the array of buffers `global` by the index `index`,
-   `NonUniform` when the index is not a constant and does not come from `c3sl::uniform` (see
+   `NonUniform` when the index is not a constant and does not come from `c3sl::uniform` (`marked`, see
    `ir::mark_uniform_indexes`), and declare the capabilities of the index. *>
-fn void Writer.index_buffers(&self, uint global, uint index, uint pointer) {
+fn void Writer.index_buffers(&self, uint global, uint index, uint pointer, bool marked) {
     Op op = self.function.inst((ValueId)index).op;
     if (op == CONSTANT || op == ZERO) return;
-    bool marked = self.function.is_marked((ValueId)index);
     if (!marked) self.non_uniform(pointer);
     bool uniform = self.program.globals[(sz)global].kind == UNIFORM_BUFFER;
     self.index_descriptors(
@@ -147,27 +153,43 @@ fn void Writer.index_descriptors(&self, uint dynamic, uint non_uniform, bool uni
 
 <* Load the part `path` of a buffer. A struct or an array is loaded in the C3 layout and converted to the type
    without decorations with `OpCopyLogical`, as a load from GPU memory is. *>
-fn uint Writer.buffer_load(&self, uint global, TypeId type, uint[] path) {
-    uint pointer = self.buffer_pointer(global, type, path);
+fn uint Writer.buffer_load(&self, uint global, TypeId type, uint[] path, bool uniform_index) {
+    uint pointer = self.buffer_pointer(
+        global:        global,
+        type:          type,
+        path:          path,
+        uniform_index: uniform_index,
+    );
     uint value = self.op(OP_LOAD, self.type_id(type, true), { pointer });
     if (self.is_composite(type)) value = self.op(OP_COPY_LOGICAL, self.type_id(type), { value });
     return value;
 }
 
-fn void Writer.buffer_store(&self, uint global, TypeId type, uint[] path, uint value) {
+fn void Writer.buffer_store(&self, uint global, TypeId type, uint[] path, uint value, bool uniform_index) {
     if (self.is_composite(type)) value = self.op(OP_COPY_LOGICAL, self.type_id(type, true), { value });
-    emit(&self.code, OP_STORE, { self.buffer_pointer(global, type, path), value });
+    uint pointer = self.buffer_pointer(
+        global:        global,
+        type:          type,
+        path:          path,
+        uniform_index: uniform_index,
+    );
+    emit(&self.code, OP_STORE, { pointer, value });
 }
 
 <* The length of the array without a length of the storage buffer `global`: `OpArrayLength` on the member of
    the `Block` struct. In an array of buffers, `path` holds the index of the buffer. *>
-fn uint Writer.array_length(&self, uint global, uint[] path) {
+fn uint Writer.array_length(&self, uint global, uint[] path, bool uniform_index) {
     uint block = self.global_variable(global);
     if (path.len > 0) {
         uint storage = buffer_storage(self.program.globals[(sz)global].kind);
         uint pointer_type = self.pointer_id(storage, self.buffer_blocks[(sz)global]);
         block = self.op(OP_ACCESS_CHAIN, pointer_type, { block, self.value((ValueId)path[0]) });
-        self.index_buffers(global, path[0], block);
+        self.index_buffers(
+            global:  global,
+            index:   path[0],
+            pointer: block,
+            marked:  uniform_index,
+        );
     }
     return self.op(OP_ARRAY_LENGTH, self.type_id(check::UINT_TYPE), { block, 0 });
 }

@@ -247,6 +247,7 @@ fn void? write_inst(Module* program, Function* function, ValueId id, OutStream o
             io::fprintf(out, " %s", program.functions[(sz)inst.a].name)!;
         case ZERO:
         case CONSTRUCT:
+        case MERGE:
             break;
         case NEG:
         case BIT_NOT:
@@ -265,7 +266,13 @@ fn void? write_inst(Module* program, Function* function, ValueId id, OutStream o
         io::fprint(out, path ? " path" : "")!;
         foreach (index, arg : args) {
             io::fprint(out, index == 0 ? " (" : ", ")!;
-            io::fprintf(out, literal ? "%d" : "%%%d", arg)!;
+            if (literal) {
+                io::fprintf(out, "%d", arg)!;
+            } else if (arg == (uint)NO_VALUE) {
+                io::fprint(out, "-")!;
+            } else {
+                io::fprintf(out, "%%%d", arg)!;
+            }
         }
         io::fprint(out, ")")!;
     }
