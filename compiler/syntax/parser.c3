@@ -4,6 +4,10 @@ import c3slc;
 
 faultdef SYNTAX_ERROR;
 
+<* The deepest nesting of statements, expressions, and types that the parser accepts. Each link of a chain of
+   operators, member accesses, indexes, or calls counts as one level (language, section 12). *>
+const uint MAX_NESTING = 4096;
+
 struct Parser {
     SyntaxTree* tree;
     Token[] tokens;
@@ -13,6 +17,7 @@ struct Parser {
     bool parse_bodies;
     bool defer_body_errors;
     uint module_index;
+    uint depth;
 }
 
 <* Lex and parse one source file.
@@ -79,6 +84,17 @@ fn bool Parser.accept(&self, TokenKind kind) {
 fn String Parser.current_text(&self) {
     if (self.at(EOF)) return "the end of the file";
     return self.tree.text((TokenIndex)self.pos);
+}
+
+<* Go one level deeper into the nesting of statements, expressions, and types. Leave it with `self.depth--`.
+   @return "Nothing, or SYNTAX_ERROR past MAX_NESTING levels." *>
+fn void? Parser.enter(&self) {
+    if (self.depth >= MAX_NESTING) {
+        SourceSpan span = self.tree.span((TokenIndex)self.pos);
+        c3slc::report_error(self.diagnostics, span, "the code nests deeper than %d levels", MAX_NESTING);
+        return SYNTAX_ERROR~;
+    }
+    self.depth++;
 }
 
 <* Report a syntax error at the current token. *>
@@ -352,6 +368,8 @@ fn Name? Parser.parse_path_name(&self) {
 
 <* A type. `generic_args` is false where a `{` after the type starts a body. *>
 fn TypeRefId? Parser.parse_type(&self, bool generic_args = true) {
+    self.enter()!;
+    defer self.depth--;
     TypeRefId type;
     TokenIndex token = (TokenIndex)self.pos;
     TokenKind kind = self.kind();
@@ -388,8 +406,20 @@ fn TypeRefId? Parser.parse_type(&self, bool generic_args = true) {
 }
 
 fn TypeRefId? Parser.parse_type_suffixes(&self, TypeRefId type) {
+    uint links = 0;
+    defer self.depth -= links;
     while (true) {
         TokenIndex token = (TokenIndex)self.pos;
+        switch (self.kind()) {
+            case STAR:
+            case QUESTION:
+            case LBRACKET:
+            case LVEC:
+                self.enter()!;
+                links++;
+            default:
+                return type;
+        }
         switch (self.kind()) {
             case STAR:
                 self.advance();
@@ -525,6 +555,8 @@ fn ExprId? Parser.parse_expr(&self) {
     TokenKind kind = self.kind();
     if (!is_assignment(kind)) return left;
     TokenIndex token = self.advance();
+    self.enter()!;
+    defer self.depth--;
     ExprId right = self.parse_expr()!;
     return self.add_expr({ .kind = ASSIGN, .op = kind, .token = token, .a = left, .b = right });
 }
@@ -533,6 +565,8 @@ fn ExprId? Parser.parse_ternary(&self) {
     ExprId condition = self.parse_binary(4)!;
     if (!self.at(QUESTION)) return condition;
     TokenIndex token = self.advance();
+    self.enter()!;
+    defer self.depth--;
     ExprId then_value = self.parse_expr()!;
     self.expect(COLON, "':' in the conditional expression")!;
     ExprId else_value = self.parse_ternary()!;
@@ -548,11 +582,15 @@ fn ExprId? Parser.parse_ternary(&self) {
 
 fn ExprId? Parser.parse_binary(&self, int min_power) {
     ExprId left = self.parse_unary()!;
+    uint links = 0;
+    defer self.depth -= links;
     while (true) {
         TokenKind kind = self.kind();
         int power = binary_power(kind);
         if (power == 0 || power < min_power) return left;
         TokenIndex token = self.advance();
+        self.enter()!;
+        links++;
         ExprId right = self.parse_binary(power + 1)!;
         self.check_operator_mix(token, kind, left);
         self.check_operator_mix(token, kind, right);
@@ -599,6 +637,8 @@ fn void Parser.check_operator_mix(&self, TokenIndex token, TokenKind kind, ExprI
 }
 
 fn ExprId? Parser.parse_unary(&self) {
+    self.enter()!;
+    defer self.depth--;
     TokenKind kind = self.kind();
     switch (kind) {
         case MINUS:
@@ -684,9 +724,16 @@ fn ExprId? Parser.parse_primary(&self) {
 }
 
 fn ExprId? Parser.parse_postfix(&self, ExprId operand) {
+    uint links = 0;
+    defer self.depth -= links;
     while (true) {
         TokenIndex token = (TokenIndex)self.pos;
         TokenKind kind = self.kind();
+        if (kind == LPAREN || kind == LBRACKET || kind == DOT || kind == SCOPE || kind == PLUS_PLUS
+            || kind == MINUS_MINUS || kind == BANG || kind == BANG_BANG || kind == TILDE) {
+            self.enter()!;
+            links++;
+        }
         switch (kind) {
             case LPAREN:
                 IdRange args = self.parse_call_args()!;
@@ -893,6 +940,8 @@ fn TokenIndex Parser.parse_label(&self) {
 }
 
 fn StmtId? Parser.parse_statement(&self) {
+    self.enter()!;
+    defer self.depth--;
     TokenIndex token = (TokenIndex)self.pos;
     switch (self.kind()) {
         case LBRACE:

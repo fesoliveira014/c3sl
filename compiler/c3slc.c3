@@ -5,15 +5,27 @@ import c3slc::spirv;
 
 const String VERSION = "0.5.1";
 
-faultdef SEARCH_DIR_NOT_FOUND, SOURCE_ERRORS;
+faultdef SEARCH_DIR_NOT_FOUND, SOURCE_ERRORS, UNKNOWN_SOURCE_KIND, DUPLICATE_SOURCE;
 
-<* The inputs of a compilation. `profile`, `debug_lines`, and `no_optimize` are used by compile_shaders; the
-   command line passes them to its own steps. `without_int64` asks for shaders that run without the device
-   feature shaderInt64 (language, section 17.6). `no_optimize` turns the optimizer off, and so does
-   `debug_lines` (architecture, section 5). *>
+<* A source file in memory. `path` names it in the diagnostics, and its end gives its kind: `.c3sl`, `.c3i`, or
+   `.c3`. The compiler copies the path and the text. *>
+struct SourceText {
+    String path;
+    String text;
+}
+
+<* The inputs of a compilation. `inputs` are files on disk, and `texts` are input files in memory. An import finds
+   the files of `search_dirs` and of `library`, which holds `.c3sl` and `.c3i` files in memory. A file in memory
+   replaces a file of a search directory with the same path, and an input replaces a library file with the same
+   path (architecture, section 9). Two inputs, or two library files, with the same path are an error. `profile`,
+   `debug_lines`, and `no_optimize` are used by compile_shaders; the command line passes them to its own steps.
+   `without_int64` asks for shaders that run without the device feature shaderInt64 (language, section 17.6).
+   `no_optimize` turns the optimizer off, and so does `debug_lines` (architecture, section 5). *>
 struct CompileOptions {
     String[] inputs;
+    SourceText[] texts;
     String[] search_dirs;
+    SourceText[] library;
     String[] features;
     LayoutProfile profile;
     bool debug_lines;
@@ -62,18 +74,24 @@ fn void destroy_compilation(Compilation* compilation) {
     destroy_source_map(&compilation.sources);
 }
 
-<* Load the input files and every .c3sl or .c3i file that they import, directly or not.
+<* Load the input files, on disk and in memory, and every .c3sl or .c3i file that they import, directly or not.
    On return, `compilation.files` holds the inputs first, then the imported files.
-   When an input or a search directory is missing, `compilation.failed_path` names it.
+   When an input or a search directory is missing, or a path has no known kind, `compilation.failed_path` names it.
    The faults: SOURCE_NOT_FOUND for a missing input, SEARCH_DIR_NOT_FOUND for a missing search directory,
+   UNKNOWN_SOURCE_KIND for an input that does not end in `.c3sl`, `.c3i`, or `.c3`, or a library file that does
+   not end in `.c3sl` or `.c3i`, DUPLICATE_SOURCE for two inputs or two library files with the same path,
    SOURCE_ERRORS when a file has errors, or the fault of a file read.
    @param [&inout] compilation : "The compilation that receives the files and the diagnostics."
-   @param [&in] options : "The input files and the search directories."
+   @param [&in] options : "The inputs, the search directories, and the library files."
    @return "Nothing, or one of the faults above." *>
 fn void? find_modules(Compilation* compilation, CompileOptions* options) {
     compilation.features = options.features;
     compilation.without_int64 = options.without_int64;
     foreach (input : options.inputs) {
+        if (!is_input_kind(input)) {
+            compilation.failed_path = input;
+            return UNKNOWN_SOURCE_KIND~;
+        }
         SourceId? source = load_source(&compilation.sources, input);
         if (catch err = source) {
             compilation.failed_path = input;
@@ -81,30 +99,62 @@ fn void? find_modules(Compilation* compilation, CompileOptions* options) {
         }
         compilation.files.push(source);
     }
-    return find_imports(compilation, options.search_dirs);
+    foreach (&text : options.texts) {
+        if (!is_input_kind(text.path)) {
+            compilation.failed_path = text.path;
+            return UNKNOWN_SOURCE_KIND~;
+        }
+        compilation.files.push(add_source(&compilation.sources, text.path, text.text, TEXT));
+    }
+    String? duplicate = driver::duplicate_path(&compilation.sources, compilation.files.array_view());
+    if (try duplicate) {
+        compilation.failed_path = duplicate;
+        return DUPLICATE_SOURCE~;
+    }
+    return find_imports(compilation, options.search_dirs, options.library);
 }
 
 <* Load every .c3sl or .c3i file that the files of the compilation import, directly or not.
-   When a search directory is missing, `compilation.failed_path` names it.
+   When a search directory is missing, or a library file has no known kind, `compilation.failed_path` names it.
    @param [&inout] compilation : "A compilation that holds its input files."
    @param search_dirs : "The directories to search."
-   @return "Nothing; SEARCH_DIR_NOT_FOUND, SOURCE_ERRORS, or the fault of a file read." *>
-fn void? find_imports(Compilation* compilation, String[] search_dirs) {
+   @param library : "The .c3sl and .c3i files in memory to search."
+   @return "Nothing, or a fault of find_modules other than SOURCE_NOT_FOUND." *>
+fn void? find_imports(Compilation* compilation, String[] search_dirs, SourceText[] library = {}) {
     foreach (dir : search_dirs) {
         if (!file::is_dir(dir)) {
             compilation.failed_path = dir;
             return SEARCH_DIR_NOT_FOUND~;
         }
     }
+    List{SourceId} library_files;
+    library_files.init(compilation.allocator);
+    defer library_files.free();
+    foreach (&text : library) {
+        if (!text.path.ends_with(".c3sl") && !text.path.ends_with(".c3i")) {
+            compilation.failed_path = text.path;
+            return UNKNOWN_SOURCE_KIND~;
+        }
+        library_files.push(add_source(&compilation.sources, text.path, text.text, LIBRARY));
+    }
+    String? duplicate = driver::duplicate_path(&compilation.sources, library_files.array_view());
+    if (try duplicate) {
+        compilation.failed_path = duplicate;
+        return DUPLICATE_SOURCE~;
+    }
     driver::collect_imports(
         allocator:   compilation.allocator,
         sources:     &compilation.sources,
         diagnostics: &compilation.diagnostics,
         search_dirs: search_dirs,
+        library:     library_files.array_view(),
         files:       &compilation.files,
     )!;
     if (compilation.diagnostics.error_count > 0) return SOURCE_ERRORS~;
 }
+
+<* True for the path of an input: a `.c3sl` shader file, a `.c3i` interface file, or a shared `.c3` file. *>
+fn bool is_input_kind(String path) => path.ends_with(".c3sl") || path.ends_with(".c3i") || path.ends_with(".c3");
 
 <* Parse every file of the compilation. `compilation.trees` gets one tree for each file, in the same order.
    The parser reads function bodies in `.c3sl` files and in shared `.c3` files. A syntax error in a body of a
@@ -148,14 +198,16 @@ fn void? check_modules(Compilation* compilation) {
 }
 
 <* Lower the checked functions to the c3sl IR. `compilation.program` holds the result. The lowering reports
-   the errors that only show in the copy of a function for each pointer target, such as a read of a mesh output.
-   Then the barrier check adds its warnings (language, section 17.4).
+   the errors that only show in the copy of a function for each pointer target, such as a read of a mesh output,
+   and control flow that nests deeper than SPIR-V allows. Then the barrier check adds its warnings (language,
+   section 17.4).
    @param [&inout] compilation : "A compilation after check_modules, without errors."
    @return "Nothing; SOURCE_ERRORS when the lowering reports an error." *>
 fn void? lower_modules(Compilation* compilation) {
     compilation.program = ir::lower_program(&compilation.checker, compilation.allocator);
     compilation.program.narrow_addresses = compilation.without_int64;
     compilation.has_program = true;
+    ir::check_control_depth(&compilation.program, &compilation.diagnostics);
     if (compilation.diagnostics.error_count > 0) return SOURCE_ERRORS~;
     ir::check_barriers(&compilation.program, &compilation.diagnostics);
     ir::mark_uniform_indexes(&compilation.program);

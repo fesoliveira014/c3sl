@@ -5,6 +5,14 @@ typedef SourceId = uint;
 
 faultdef SOURCE_NOT_FOUND;
 
+<* Where the text of a source file came from: a file on disk, an input text in memory, or a library text in
+   memory (architecture, section 9). *>
+enum SourceOrigin {
+    DISK,
+    TEXT,
+    LIBRARY,
+}
+
 struct SourceSpan {
     SourceId source;
     uint offset;
@@ -19,6 +27,7 @@ struct SourcePosition {
 struct SourceFile {
     String path;
     String text;
+    SourceOrigin origin;
     List{uint} line_starts;
 }
 
@@ -51,9 +60,10 @@ fn void destroy_source_map(SourceMap* map) {
    @param [&inout] map : "The map that owns the new file."
    @param path : "The path that diagnostics show."
    @param text : "The source text."
+   @param origin : "Where the text came from."
    @return "The id of the new file." *>
-fn SourceId add_source(SourceMap* map, String path, String text) {
-    return adopt_source(map, path.copy(map.allocator), text.copy(map.allocator));
+fn SourceId add_source(SourceMap* map, String path, String text, SourceOrigin origin = TEXT) {
+    return adopt_source(map, path.copy(map.allocator), text.copy(map.allocator), origin);
 }
 
 <* Read a source file from disk.
@@ -63,7 +73,7 @@ fn SourceId add_source(SourceMap* map, String path, String text) {
 fn SourceId? load_source(SourceMap* map, String path) {
     if (!file::is_file(path)) return SOURCE_NOT_FOUND~;
     char[] text = file::load(map.allocator, path)!;
-    return adopt_source(map, path.copy(map.allocator), (String)text);
+    return adopt_source(map, path.copy(map.allocator), (String)text, DISK);
 }
 
 <* The file with the id `id`. The pointer is valid until the next file is added.
@@ -91,8 +101,8 @@ fn SourcePosition position_of(SourceMap* map, SourceId id, uint offset) {
     return { .line = (uint)low + 1, .column = offset - file.line_starts[low] + 1 };
 }
 
-fn SourceId adopt_source(SourceMap* map, String path, String text) @private {
-    SourceFile file = { .path = path, .text = text };
+fn SourceId adopt_source(SourceMap* map, String path, String text, SourceOrigin origin) @private {
+    SourceFile file = { .path = path, .text = text, .origin = origin };
     file.line_starts.init(map.allocator);
     file.line_starts.push(0);
     foreach (uint index, c : text) {

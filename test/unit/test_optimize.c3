@@ -379,6 +379,59 @@ fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compu
     };
 }
 
+const String BIG_ENTRY =
+    "fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {\n";
+
+<* A function `big` with more instructions than SHARED_INLINE_LIMIT, and an entry point that calls it `calls`
+   times. *>
+fn String big_callee_text(uint calls) {
+    DString text;
+    text.tinit();
+    text.append("fn uint big(uint x) {\n    uint a = x;\n");
+    for (uint i = 0; i < 100; i++) text.appendf("    a = a * %d + x;\n", i + 3);
+    text.append("    return a;\n}\n");
+    text.append(BIG_ENTRY);
+    text.append("    uint total = 0;\n");
+    for (uint i = 0; i < calls; i++) text.appendf("    total += big(id.x + %d);\n", i);
+    text.append("    push.root.load().output[id.x] = (float)total;\n}\n");
+    return text.str_view();
+}
+
+fn void test_optimizer_inlines_a_big_function_with_one_call_site() @test {
+    @pool() {
+        String dump = function_text(optimized_text(big_callee_text(1)), "compute");
+        assert(!dump.contains("CALL"), "%s", dump);
+    };
+}
+
+fn void test_optimizer_keeps_calls_of_a_big_function_with_many_call_sites() @test {
+    @pool() {
+        String dump = function_text(optimized_text(big_callee_text(2)), "compute");
+        assert(dump.contains("CALL uint big ("), "%s", dump);
+    };
+}
+
+fn void test_optimizer_does_not_grow_a_chain_of_calls_exponentially() @test {
+    @pool() {
+        DString text;
+        text.tinit();
+        text.append("fn uint c0(uint x) { if (x > 9) return 1; return x; }\n");
+        for (uint i = 1; i < 40; i++) {
+            text.appendf(
+                "fn uint c%d(uint x) { if (x > %d) return c%d(x + 1); return c%d(x); }\n",
+                i,
+                i % 7,
+                i - 1,
+                i - 1,
+            );
+        }
+        text.append(BIG_ENTRY);
+        text.append("    push.root.load().output[id.x] = (float)c39(id.x);\n}\n");
+        uint[] words = optimized_spirv(text.str_view());
+        assert(words.len < 40 * 2 * ir::SHARED_INLINE_LIMIT * 8, "%d words", words.len);
+    };
+}
+
 fn void test_optimizer_folds_integer_constants() @test {
     @pool() {
         String dump = function_text(optimized_text(`

@@ -2021,6 +2021,11 @@ fn void Lowerer.lower_foreach(&self, StmtId id, Stmt stmt) {
    with more, or with a case that is not an integer constant, selects its body with comparisons first. *>
 const uint MAX_SWITCH_LITERALS = 256;
 
+<* The most tests of switch cases that the lowering nests, each in the `else` of the test before it
+   (select_body). Nested tests stop at the first match, so they run faster than tests that follow one another,
+   but SPIR-V limits the depth of nested control flow. *>
+const uint MAX_NESTED_CASES = 64;
+
 <* A switch. Each case with statements, and the last case, starts a body; an empty case shares the next
    body. When each case is an integer constant, the value is the selector of `OpSwitch`. Otherwise the cases
    are tested in source order, as in C3, and the number of the first body that matches is the selector. *>
@@ -2136,28 +2141,23 @@ fn bool Lowerer.case_constant(&self, ExprId id, TypeId type, long* result) {
     return true;
 }
 
-<* The number of the first body whose case matches, tested in source order with a chain of `if`s; `default`,
-   or `bodies` when there is no `default`, when none matches. A switch without a value tests each case as a
-   condition. *>
+<* The number of the first body whose case matches, tested in source order; `default`, or `bodies` when there is
+   no `default`, when none matches. A switch without a value tests each case as a condition. Each test is in the
+   `else` of the test before it, in groups of MAX_NESTED_CASES. With more cases, each group comes after the one
+   before it, and it runs only while no case matched yet: so a switch with many cases does not nest deeply. *>
 fn ValueId Lowerer.select_body(&self, ValueId value, uint[] cases, uint[] body_of, int default_body, uint bodies) {
     SyntaxTree* tree = self.tree();
     SlotId slot = self.temporary(check::UINT_TYPE);
     uint none = default_body >= 0 ? (uint)default_body : bodies;
-    self.store_slot(slot, self.uint_constant(none));
+    bool grouped = cases.len > MAX_NESTED_CASES;
+    self.store_slot(slot, self.uint_constant(grouped ? uint::max : none));
     BlockId saved = self.block;
+    uint in_group = 0;
     foreach (index, case_id : cases) {
         Stmt item = *tree.stmt((StmtId)case_id);
         if (item.kind == DEFAULT) continue;
-        ValueId test;
-        if (value == NO_VALUE) {
-            test = self.condition(item.a);
-        } else if (item.b != syntax::NO_EXPR) {
-            ValueId low = self.binary(GE, check::BOOL_TYPE, value, self.lower_expr(item.a));
-            ValueId high = self.binary(LE, check::BOOL_TYPE, value, self.lower_expr(item.b));
-            test = self.binary(BIT_AND, check::BOOL_TYPE, low, high);
-        } else {
-            test = self.binary(EQ, check::BOOL_TYPE, value, self.lower_expr(item.a));
-        }
+        if (grouped && in_group == 0) self.block = self.unmatched(slot);
+        ValueId test = self.case_test(value, item);
         Function* ir = self.current();
         BlockId then_block = ir.add_block();
         BlockId else_block = ir.add_block();
@@ -2165,9 +2165,36 @@ fn ValueId Lowerer.select_body(&self, ValueId value, uint[] cases, uint[] body_o
         self.block = then_block;
         self.store_slot(slot, self.uint_constant(body_of[index]));
         self.block = else_block;
+        in_group++;
+        if (grouped && in_group == MAX_NESTED_CASES) {
+            in_group = 0;
+            self.block = saved;
+        }
+    }
+    if (grouped) {
+        self.block = saved;
+        self.block = self.unmatched(slot);
+        self.store_slot(slot, self.uint_constant(none));
     }
     self.block = saved;
     return self.load_slot(slot);
+}
+
+<* The test of the case `item` of a switch on `value`, or of a switch without a value when `value` is NO_VALUE. *>
+fn ValueId Lowerer.case_test(&self, ValueId value, Stmt item) {
+    if (value == NO_VALUE) return self.condition(item.a);
+    if (item.b == syntax::NO_EXPR) return self.binary(EQ, check::BOOL_TYPE, value, self.lower_expr(item.a));
+    ValueId low = self.binary(GE, check::BOOL_TYPE, value, self.lower_expr(item.a));
+    ValueId high = self.binary(LE, check::BOOL_TYPE, value, self.lower_expr(item.b));
+    return self.binary(BIT_AND, check::BOOL_TYPE, low, high);
+}
+
+<* Add `if (slot == uint::max) { }` to the current block, and return the block of its body. *>
+fn BlockId Lowerer.unmatched(&self, SlotId slot) {
+    ValueId none = self.binary(EQ, check::BOOL_TYPE, self.load_slot(slot), self.uint_constant(uint::max));
+    BlockId body = self.current().add_block();
+    self.add_item({ .kind = IF, .value = none, .first = body, .second = NO_BLOCK });
+    return body;
 }
 
 // --- Exits ---

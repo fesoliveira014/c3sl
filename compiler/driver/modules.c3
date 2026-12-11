@@ -1,6 +1,9 @@
 module c3slc::driver @private;
-import std::collections::list, std::io::path;
+import std::collections::list, std::collections::map, std::io::path;
 import c3slc, c3slc::syntax @public;
+
+<* A set of paths in their absolute form (normal_path). *>
+alias PathSet = HashMap{String, bool};
 
 struct ModuleImport {
     String name;
@@ -18,12 +21,15 @@ struct IndexedFile {
     List{String} modules;
 }
 
-<* Index the search directories, then add to `files` every file that the files already in it import.
-   An import that no file declares is an error. An import of the standard library is not looked up.
+<* Index the library files and the search directories, then add to `files` every file that the files already in it
+   import. An input replaces a library file or a file of a search directory with the same path, and a library file
+   replaces a file of a search directory. An import that no file declares is an error. An import of the standard
+   library is not looked up.
    @param allocator : "Allocator for the scratch data of the search."
    @param [&inout] sources : "The map that receives every indexed file."
    @param [&inout] diagnostics : "The list that receives the errors of the files in `files`."
    @param search_dirs : "The directories to search, recursively, for .c3sl and .c3i files."
+   @param library : "Files of the map, such as files in memory, to search like the files of a directory."
    @param [&inout] files : "The input files on entry; the files of the compilation on return."
    @return "Nothing, or the fault of a directory listing or a file read." *>
 fn void? collect_imports(
@@ -31,20 +37,31 @@ fn void? collect_imports(
     SourceMap* sources,
     DiagnosticList* diagnostics,
     String[] search_dirs,
+    SourceId[] library,
     List{SourceId}* files,
 ) {
     List{IndexedFile} index;
     index.init(allocator);
     defer destroy_index(&index);
-    foreach (dir : search_dirs) {
-        index_directory(
-            allocator: allocator,
-            sources:   sources,
-            index:     &index,
-            dir:       dir,
-            inputs:    files,
-        )!;
-    }
+    @pool() {
+        PathSet replaced;
+        replaced.tinit();
+        add_paths(&replaced, sources, files.array_view());
+        foreach (source : library) {
+            if (replaced.has_key(normal_path(c3slc::source_file(sources, source).path))) continue;
+            index.push({ .source = source, .modules = read_module_names(allocator, sources, source) });
+        }
+        add_paths(&replaced, sources, library);
+        foreach (dir : search_dirs) {
+            index_directory(
+                allocator: allocator,
+                sources:   sources,
+                index:     &index,
+                dir:       dir,
+                replaced:  &replaced,
+            )!;
+        }
+    };
     @pool() {
         List{String} declared;
         declared.tinit();
@@ -202,7 +219,7 @@ fn void? index_directory(
     SourceMap* sources,
     List{IndexedFile}* index,
     String dir,
-    List{SourceId}* inputs,
+    PathSet* replaced,
 ) {
     @pool() {
         path::PathList entries = path::ls(tmem, path::tnew(dir)!, no_dirs: true, recursive: true)!;
@@ -210,7 +227,7 @@ fn void? index_directory(
             String relative = ((String)entry).treplace("\\", "/");
             if (!relative.ends_with(".c3sl") && !relative.ends_with(".c3i")) continue;
             String full = string::tformat("%s/%s", dir, relative);
-            if (is_input(sources, inputs, full)) continue;
+            if (replaced.has_key(normal_path(full))) continue;
             SourceId source = c3slc::load_source(sources, full)!;
             index.push({ .source = source, .modules = read_module_names(allocator, sources, source) });
         }
@@ -234,19 +251,32 @@ fn List{String} read_module_names(Allocator allocator, SourceMap* sources, Sourc
     return modules;
 }
 
-fn bool is_input(SourceMap* sources, List{SourceId}* inputs, String candidate) {
-    @pool() {
-        Path? candidate_path = absolute_path(candidate);
-        if (catch candidate_path) return false;
-        foreach (input : *inputs) {
-            Path? input_path = absolute_path(c3slc::source_file(sources, input).path);
-            if (try input_path && (String)input_path == (String)candidate_path) return true;
-        }
-    };
-    return false;
+<* The absolute form of the path `text` in the temporary allocator, or `text` when it has none. *>
+fn String normal_path(String text) {
+    Path? full = path::tnew(text).absolute(tmem);
+    if (try full) return (String)full;
+    return text;
 }
 
-fn Path? absolute_path(String text) => path::tnew(text)!.absolute(tmem);
+fn void add_paths(PathSet* set, SourceMap* sources, SourceId[] files) {
+    foreach (file : files) set.set(normal_path(c3slc::source_file(sources, file).path), true);
+}
+
+<* The path of a file of `files` whose path an earlier file of `files` also has, or NOT_FOUND. The path belongs to
+   the map. *>
+fn String? duplicate_path(SourceMap* sources, SourceId[] files) {
+    @pool() {
+        PathSet seen;
+        seen.tinit();
+        foreach (file : files) {
+            String path = c3slc::source_file(sources, file).path;
+            String key = normal_path(path);
+            if (seen.has_key(key)) return path;
+            seen.set(key, true);
+        }
+    };
+    return NOT_FOUND~;
+}
 
 fn bool add_module_files(List{IndexedFile}* index, String name, bool with_submodules, List{SourceId}* files) {
     bool found = false;

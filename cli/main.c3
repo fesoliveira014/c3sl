@@ -53,6 +53,11 @@ struct Arguments {
     bool no_optimize;
 }
 
+struct CliJob {
+    Arguments* arguments;
+    int exit_code;
+}
+
 faultdef INVALID_ARGUMENTS;
 
 fn int main(String[] args) {
@@ -88,7 +93,17 @@ fn int main(String[] args) {
         io::eprintfn("c3slc: '--depfile' is only for a run that writes the output files");
         return EXIT_USAGE;
     }
-    return run(&arguments);
+    CliJob job = { .arguments = &arguments };
+    if (catch c3slc::run_on_compile_thread(&run_job, &job)) {
+        io::eprintfn("c3slc: the system could not start the thread that compiles");
+        return EXIT_FAILURE;
+    }
+    return job.exit_code;
+}
+
+fn void run_job(void* data) {
+    CliJob* job = data;
+    job.exit_code = run(job.arguments);
 }
 
 fn void? parse_arguments(String[] args, Arguments* arguments) {

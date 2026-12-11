@@ -387,7 +387,16 @@ after the functions that it calls.
    whose one branch leaves the loop, the code after the `if` moves into the
    other branch. When no jump leaves the loop, the loop goes too. So
    `if (c) return a; return b;` becomes an `if` with an `else`. A function
-   with a `return` inside a loop stays a call.
+   with a `return` inside a loop stays a call. A function that the program
+   calls at more than one place stays a call when it has more than 256
+   instructions after its own inlining (`SHARED_INLINE_LIMIT`). Without
+   this limit, a chain of functions that each call the next two times
+   doubles the code at each step. With it, the code grows in proportion to
+   the source. A call also stays when the copy would make the control flow
+   nest deeper than 1023 levels (language, section 12), and the code after
+   an `if` moves into the other branch only while the copy stays within
+   that depth. The test and sample shaders keep no call, so their output
+   does not change.
 2. **Promote slots.** A slot with one store of the whole value becomes that
    value, when each load of the slot comes after the store, in the block of
    the store or in a block nested in it. A load of a part of the slot
@@ -1010,19 +1019,66 @@ of each entry point, such as `scene_pass::VERTEX_REFLECTION`, to check the
 SPIR-V against it, or to find the device features that the entry point needs
 (section 10).
 
-**At run time.** This path is for shader reload during development. The
-program compiles `.c3sl` source while it runs, so it also needs the shader
-files and the shared `.c3i` files at run time.
+**At run time.** This path is for shader reload during development, and for
+shader source that the program holds in memory. The program compiles c3sl
+source while it runs. The source can come from files or from memory.
 
 - The c3sl repository has the library `lib/c3slc.c3l`. Its manifest
   provides the module `c3slc` from the folder `compiler`, and it depends on
   the support library. A program that uses it lists both `c3slc` and
   `c3sl`.
-- `c3slc::compile_shaders` compiles the files of a `CompileOptions` in
-  memory. It returns a `CompiledShaders` with one `CompiledEntry` for each
-  entry point: the name, the SPIR-V bytes, and the reflection data, the same
-  values that the binding has. On an error it returns a fault, and it
-  writes the diagnostics as text, in the form of the command line.
+- `c3slc::compile_shaders` compiles the sources of a `CompileOptions`. It
+  returns a `CompiledShaders` with one `CompiledEntry` for each entry point:
+  the name, the SPIR-V bytes, and the reflection data, the same values that
+  the binding has. On an error it returns a fault, and it writes the
+  diagnostics as text, in the form of the command line.
+- The inputs are files on disk (`inputs`) and texts in memory (`texts`).
+  Each `SourceText` has a path and a text. The path names the text in the
+  diagnostics, and its end gives the kind: `.c3sl`, `.c3i`, or `.c3`. An
+  import finds the files of the search directories (`search_dirs`) and the
+  `.c3sl` and `.c3i` texts of `library`. So a program can compile with no
+  file on disk, when `library` holds the files of the support library and
+  the shared files. The compiler copies each text.
+- A text replaces a file of a search directory with the same path, and an
+  input replaces a library text with the same path. So a reload can give
+  the edited text of a shader under the path of its file. A path that does
+  not end in a known kind is an error (`UNKNOWN_SOURCE_KIND`), also for the
+  command line. Two inputs, or two library texts, with the same path are an
+  error (`DUPLICATE_SOURCE`).
+- `compile_shaders` can also return the files that the compile used, in a
+  `UsedSources`: each path, and where its text came from (`DISK`, `TEXT`,
+  or `LIBRARY`). It fills the list also when the compile fails, so a host
+  knows which files to watch for a reload. The used files are the inputs
+  and every file that declares a module that the compile imported. A C3
+  module can have more than one file, so a new file that declares an
+  imported module changes the result, but no used file changed. A cache
+  key from the used files must so also include the set of library paths
+  and the files of the search directories.
+- `c3slc::VERSION` is the version of the compiler. A cache key can include
+  it. It changes only at a release, so a build between two releases has the
+  version of the last release.
+- `compile_shaders` compiles on a new thread with a stack of 128 MB, and the
+  call waits for it. The compiler recurses on the nesting of the source, and
+  the large stack lets it accept 4096 levels of nesting (language, section
+  12) on any thread of the caller. The system reserves the stack and commits
+  only the pages that the compile uses. The new thread has its own
+  temporary allocator, so a caller needs no `@pool_init`. The allocator and
+  the `messages` of the caller are used on the new thread while the caller
+  waits. The command line compiles on the same kind of thread. The step
+  functions, such as `find_modules` and `check_modules`, run on the thread
+  of their caller. A caller of them runs them in `run_on_compile_thread`,
+  or code with deep nesting can overflow its stack.
+- The compiler has no global or thread-local state of its own, so threads
+  can call `compile_shaders` at the same time, each with its own options.
+  The working memory is freed before the call returns: only the
+  `CompiledShaders` and the `UsedSources` stay, until their destroy call.
+- The compile lexes the header of each library text to find its modules, and
+  it parses and checks only the files of the modules that the inputs
+  import, directly or not. A library text that declares a module of an
+  input is part of that module. Two files with the same module name are one
+  module, as in C3, so two declarations of one name in them are an error.
+  In a debug build, the compile takes about 0.4 ms more for each library
+  text of 3 KB, and in an `-O2` build about 0.13 ms more.
 - A host library can keep the run-time compile in a part of a module that
   `c3c` compiles only with a feature flag. A program without the flag then
   does not need the compiler library. I checked with `c3c` 0.8.6 that
@@ -1144,6 +1200,26 @@ when it has code.
   tests cover a guard `return`, a `return` in a switch at the end of the
   function, and one before its end, which keeps the loop that runs once.
   The other checks run with the optimizer on, because it is the default.
+- **Run-time compile.** `test/unit/test_reflection.c3` compiles a shader
+  from a file and from the same text in memory, and checks that the SPIR-V
+  and the layout hash are equal. It also compiles with no file on disk,
+  with a library text that replaces a file, and with an edited text. It
+  checks the errors in a text, a path of an unknown kind, two sources with
+  one path, and that the result frees its memory. It checks the list of
+  used files and their origins, also after an error, and that each file of
+  an imported module with two files is in the list.
+- **Limits.** `test/unit/test_limits.c3` checks the error for code that
+  nests too deep and for a type with 300000 suffixes, a compile of a chain of 4000 operators, of 4000 nested
+  blocks, and of 1023 nested `if` statements, the error for 1024 nested `if`
+  statements, the depth after the inlining of a function with many early
+  returns, a compile from a new thread without `@pool_init` and
+  from four threads at once, the
+  tests of a switch with 1100 cases, in groups that follow one another, and the error
+  for a switch with 16384 cases with statements.
+  `test/data/conformance/limit_bodies.txt` has a case at the nesting limit
+  and one past it. `test/unit/test_optimize.c3` checks that the optimizer
+  keeps the calls of a big function with two call sites, and that a chain
+  of 40 functions that each call the next two times stays small.
   `scripts/compare_optimizer.py` compares the size of the SPIR-V with
   `spirv-opt -O` and runs `spirv-val` on each output. It needs `spirv-opt`,
   so the continuous integration does not run it.

@@ -1911,7 +1911,13 @@ calls it.
   selection ... not via a structured exit").
 - When each case is an integer constant, and the ranges give 256 values or
   fewer, the switch is one `OpSwitch`. Otherwise `c3slc` tests the cases in
-  source order, as C3 does, and then selects the body with `OpSwitch`.
+  source order, as C3 does, and then selects the body with `OpSwitch`. A
+  test after the first match does not run. The tests nest in groups of 64,
+  and the groups follow one another, so a large switch does not make deeply
+  nested control flow.
+- A switch has at most 16383 cases with statements. Each one is a target of
+  `OpSwitch`, and `spirv-val` reports 16383 targets as the limit of
+  `OpSwitch`.
 - The index of `foreach` is a `uint`, unless the loop gives it another
   integer type, because c3sl has no `usz` (section 12). The value can have
   its own type when each element converts to it implicitly. With `&`, the
@@ -2051,6 +2057,9 @@ Expressions follow C3:
 | Signed integer overflow | Wraps | Wraps (the same) |
 | Local variables | Zero by default | Zero by default (the same) |
 | Structs and arrays as arguments | Copied | Copied (the same) |
+| Nesting depth | No fixed limit | At most 4096 levels of statements, expressions, and types. Each block, statement, and parenthesis is a level, and so is each link of a chain of operators, member accesses, indexes, or calls, and each suffix of a type, such as `*` or `[4]`. An `else if` is a statement in the `else`, so a chain of them nests too. Deeper code is an error. |
+| Nesting of control flow | No fixed limit | At most 1023 levels in a function. Each `if`, loop, `switch`, `&&`, `\|\|`, and `?:` is a level. The tests of the cases of a `switch` add up to 64 more levels where the `switch` is (section 11). Deeper control flow is an error. spirv-val rejects SPIR-V with 1024 levels: this was checked with an `if`, a `while`, a `switch`, and a `&&`. |
+| Cases of a `switch` | No fixed limit | At most 16383 cases with statements (section 11) |
 
 ## 13. Library
 

@@ -3,6 +3,9 @@ import std::collections::list;
 import c3slc::check @public;
 
 const SlotId NO_SLOT = (SlotId)uint::max;
+<* The most instructions of a function that the optimizer inlines at more than one call site (architecture,
+   section 5). *>
+const sz SHARED_INLINE_LIMIT = 256;
 
 <* The fields of an instruction that hold values. Such a field that holds NO_VALUE has no value. *>
 struct ValueFields {
@@ -160,7 +163,12 @@ fn void optimize_module(Module* program) {
         order.tinit();
         List{bool} seen;
         seen.tinit();
-        foreach (f : program.functions) seen.push(false);
+        foreach (&f : program.functions) {
+            seen.push(false);
+            foreach (&inst : f.insts) {
+                if (inst.op == CALL) program.functions.get_ref((sz)inst.a).call_sites++;
+            }
+        }
         for (uint i = 0; i < program.functions.len(); i++) {
             add_after_callees(
                 program: program,
@@ -396,84 +404,61 @@ fn void inline_calls(Module* program, Function* f) {
         f:       f,
         block:   f.body,
         map:     &map,
+        depth:   0,
     );
     replace_values(f, map.array_view());
 }
 
-fn void inline_in_block(Module* program, Function* f, BlockId block, List{ValueId}* map) {
+<* Inline the calls in `block`, which is `depth` levels of control flow deep. A call stays when its copy would make
+   the control flow nest deeper than MAX_CONTROL_DEPTH levels. *>
+fn void inline_in_block(Module* program, Function* f, BlockId block, List{ValueId}* map, uint depth) {
     ItemId previous = NO_ITEM;
     ItemId id = f.block(block).first;
     while (id != NO_ITEM) {
         Item item = *f.item(id);
-        switch (item.kind) {
-            case INST:
-                Inst inst = *f.inst(item.value);
-                if (inst.op == CALL && can_inline(program.functions.get_ref((sz)inst.a))) {
-                    previous = inline_call(
-                        program:  program,
-                        f:        f,
-                        block:    block,
-                        previous: previous,
-                        call:     id,
-                        map:      map,
-                    );
-                    id = item.next;
-                    continue;
-                }
-            case IF:
-                inline_in_block(
-                    program: program,
-                    f:       f,
-                    block:   item.first,
-                    map:     map,
+        if (item.kind == INST) {
+            Inst inst = *f.inst(item.value);
+            Function* callee = inst.op == CALL ? program.functions.get_ref((sz)inst.a) : null;
+            if (callee && can_inline(callee) && depth + inlined_depth(callee) <= MAX_CONTROL_DEPTH) {
+                previous = inline_call(
+                    program:  program,
+                    f:        f,
+                    block:    block,
+                    previous: previous,
+                    call:     id,
+                    map:      map,
+                    depth:    depth,
                 );
-                if (item.second != NO_BLOCK) {
-                    inline_in_block(
-                        program: program,
-                        f:       f,
-                        block:   item.second,
-                        map:     map,
-                    );
-                }
-            case LOOP:
-                inline_in_block(
-                    program: program,
-                    f:       f,
-                    block:   item.first,
-                    map:     map,
-                );
-                inline_in_block(
-                    program: program,
-                    f:       f,
-                    block:   item.second,
-                    map:     map,
-                );
-                inline_in_block(
-                    program: program,
-                    f:       f,
-                    block:   item.third,
-                    map:     map,
-                );
-            case SWITCH:
-                SwitchInfo info = f.switches[(sz)item.index];
-                for (uint i = 0; i < info.bodies_count; i++) {
-                    inline_in_block(
-                        program: program,
-                        f:       f,
-                        block:   f.switch_bodies[(sz)(info.bodies_start + i)],
-                        map:     map,
-                    );
-                }
-            default:
-                break;
+                id = item.next;
+                continue;
+            }
         }
+        uint inner = depth + control_levels(item.kind);
+        @each_block(f, item; BlockId nested) {
+            inline_in_block(
+                program: program,
+                f:       f,
+                block:   nested,
+                map:     map,
+                depth:   inner,
+            );
+        };
         previous = id;
         id = item.next;
     }
 }
 
-<* True when the body of `callee` can take the place of a call: it has no `return` inside a loop. *>
+<* The levels of control flow that a copy of the body of `callee` adds, before remove_exits. *>
+fn uint inlined_depth(Function* callee) {
+    uint body = control_depth(callee, callee.body);
+    return is_single_exit(callee) ? body : body + control_levels(LOOP);
+}
+
+<* True when the body of `callee` can take the place of a call: it has no `return` inside a loop, and it has one
+   call site or at most SHARED_INLINE_LIMIT instructions. The limit keeps a chain of functions that each call the
+   next more than once from growing exponentially. *>
 fn bool can_inline(Function* callee) {
+    if (callee.call_sites > 1 && callee.insts.len() > SHARED_INLINE_LIMIT) return false;
     return callee.stage == NONE && !has_return_in_loop(callee, callee.body, false);
 }
 
@@ -531,7 +516,15 @@ fn uint count_returns(Function* f, BlockId block) {
    slots, a `by_pointer` parameter becomes the slot that the call passes, and its PARAM values become the arguments.
    A callee with an early `return` goes in a loop that runs once (Copier). `map` receives the value of the call.
    Return the last item of the copy, or `previous` when the copy is empty. *>
-fn ItemId inline_call(Module* program, Function* f, BlockId block, ItemId previous, ItemId call, List{ValueId}* map) {
+fn ItemId inline_call(
+    Module* program,
+    Function* f,
+    BlockId block,
+    ItemId previous,
+    ItemId call,
+    List{ValueId}* map,
+    uint depth,
+) {
     ValueId call_value = f.item(call).value;
     Inst inst = *f.inst(call_value);
     Function* callee = program.functions.get_ref((sz)inst.a);
@@ -556,7 +549,15 @@ fn ItemId inline_call(Module* program, Function* f, BlockId block, ItemId previo
     if (is_single_exit(callee)) {
         copy = copier.copy_block(callee.body);
     } else {
-        copy = inline_in_loop(program, f, callee, &copier, f.item(call).span);
+        uint spare = MAX_CONTROL_DEPTH - depth - inlined_depth(callee);
+        copy = inline_in_loop(
+            program: program,
+            f:       f,
+            callee:  callee,
+            copier:  &copier,
+            span:    f.item(call).span,
+            spare:   spare,
+        );
     }
     copier.finish_merges();
     foreach (use : callee.gpu_uses) add_gpu_use(f, use);
@@ -584,15 +585,23 @@ fn ItemId inline_call(Module* program, Function* f, BlockId block, ItemId previo
 }
 
 <* A block with a copy of the body of `callee` in a loop that runs once, `do { ... } while (false)`. The result of
-   the callee, when it has one, is a load of the result slot after the loop. *>
-fn BlockId inline_in_loop(Module* program, Function* f, Function* callee, Copier* copier, SourceSpan span) {
+   the callee, when it has one, is a load of the result slot after the loop. remove_exits can nest the copy `spare`
+   levels deeper. *>
+fn BlockId inline_in_loop(
+    Module* program,
+    Function* f,
+    Function* callee,
+    Copier* copier,
+    SourceSpan span,
+    uint spare,
+) {
     copier.in_loop = true;
     bool has_result = callee.result != check::VOID_TYPE;
     if (has_result) copier.result_slot = f.add_slot("result", callee.result, span);
     ItemId last = callee.block(callee.body).last;
     copier.last_return = last != NO_ITEM && callee.item(last).kind == RETURN ? last : NO_ITEM;
     BlockId body = copier.copy_block(callee.body);
-    remove_exits(f, body, BREAK);
+    remove_exits(f, body, BREAK, spare);
     if (!has_exit(f, body, false)) {
         if (has_result) {
             Inst load = { .op = LOAD, .type = callee.result, .a = (uint)copier.result_slot };
@@ -626,12 +635,14 @@ fn BlockId inline_in_loop(Module* program, Function* f, Function* callee, Copier
 <* Remove the jumps out of a loop that runs once, `exit`, where the end of `block` does the same: `block` ends the
    body of the loop. A jump at the end goes. After an `if` whose one branch ends with `exit` and whose other branch
    falls through, the rest of the block moves into the other branch, so the `if` ends the block. In a switch at the
-   end, the exit of a body is a `continue`. *>
-fn void remove_exits(Function* f, BlockId block, ItemKind exit) {
+   end, the exit of a body is a `continue`. Each move nests the rest one level deeper, so it happens only while
+   `spare` levels are left. *>
+fn void remove_exits(Function* f, BlockId block, ItemKind exit, uint spare) {
     ItemId id = f.block(block).first;
+    uint inner = spare;
     while (id != NO_ITEM) {
         Item* item = f.item(id);
-        if (item.kind == IF && item.next != NO_ITEM && is_guard(f, *item, exit)) {
+        if (spare > 0 && item.kind == IF && item.next != NO_ITEM && is_guard(f, *item, exit)) {
             Item* after = f.item(item.next);
             if (after.kind == INST && f.inst(after.value).op == MERGE) break;
             ItemId rest = item.next;
@@ -647,6 +658,7 @@ fn void remove_exits(Function* f, BlockId block, ItemKind exit) {
                 f.item(branch.last).next = rest;
             }
             branch.last = rest_last;
+            inner = spare - 1;
             break;
         }
         id = item.next;
@@ -656,12 +668,12 @@ fn void remove_exits(Function* f, BlockId block, ItemKind exit) {
     Item item = *f.item(last);
     switch (item.kind) {
         case IF:
-            remove_exits(f, item.first, exit);
-            if (item.second != NO_BLOCK) remove_exits(f, item.second, exit);
+            remove_exits(f, item.first, exit, inner);
+            if (item.second != NO_BLOCK) remove_exits(f, item.second, exit, inner);
         case SWITCH:
             SwitchInfo info = f.switches[(sz)item.index];
             for (uint i = 0; i < info.bodies_count; i++) {
-                remove_exits(f, f.switch_bodies[(sz)(info.bodies_start + i)], CONTINUE);
+                remove_exits(f, f.switch_bodies[(sz)(info.bodies_start + i)], CONTINUE, inner);
             }
         default:
             if (item.kind != exit) return;

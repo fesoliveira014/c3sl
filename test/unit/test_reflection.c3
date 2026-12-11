@@ -1,5 +1,5 @@
 module c3slc_test;
-import std::io, std::io::file;
+import std::io, std::io::file, std::io::path, std::collections::list;
 import c3sl, c3slc, c3slc::check @public;
 
 const String SHARED_RECORD = "module case_shared;\nimport c3sl;\nstruct Record { uint a; float b; }\n"
@@ -262,6 +262,221 @@ fn void test_compile_shaders_reports_errors() @test {
     } else {
         unreachable("a file with an error compiled");
     }
+}
+
+<* The .c3sl and .c3i files of `dir`, read into memory, with paths under `prefix`. *>
+fn SourceText[] load_texts(String dir, String prefix) {
+    List{SourceText} texts;
+    texts.tinit();
+    path::PathList entries = path::ls(tmem, path::tnew(dir)!!, no_dirs: true, recursive: true)!!;
+    foreach (entry : entries) {
+        String relative = ((String)entry).treplace("\\", "/");
+        if (!relative.ends_with(".c3sl") && !relative.ends_with(".c3i")) continue;
+        String text = (String)file::load(tmem, string::tformat("%s/%s", dir, relative))!!;
+        texts.push({ .path = string::tformat("%s/%s", prefix, relative), .text = text });
+    }
+    return texts.array_view();
+}
+
+fn void test_compile_shaders_from_a_text_that_replaces_its_file() @test {
+    @pool() {
+        DString messages;
+        messages.tinit();
+        String[1] inputs = { "test/shaders/doubler.c3sl" };
+        String[2] dirs = { "lib/c3sl.c3l", "test/shaders" };
+        CompileOptions options = { .inputs = inputs[..], .search_dirs = dirs[..] };
+        CompiledShaders from_file = c3slc::compile_shaders(mem, &options, &messages)!!;
+        defer c3slc::destroy_compiled_shaders(&from_file);
+
+        String text = (String)file::load(tmem, "test/shaders/doubler.c3sl")!!;
+        SourceText[1] texts = { { .path = "test/shaders/doubler.c3sl", .text = text } };
+        options.inputs = {};
+        options.texts = texts[..];
+        CompiledShaders same = c3slc::compile_shaders(mem, &options, &messages)!!;
+        defer c3slc::destroy_compiled_shaders(&same);
+        assert(messages.len() == 0, "the text replaces the file of the search directory: %s", messages);
+        CompiledEntry* expected = from_file.entry("compute");
+        CompiledEntry* got = same.entry("compute");
+        assert(got.spirv == expected.spirv, "the same text gives the same SPIR-V");
+        assert(got.reflection.layout_hash == expected.reflection.layout_hash);
+
+        texts[0].text = text.treplace("* 2.0f", "* 3.0f");
+        CompiledShaders edited = c3slc::compile_shaders(mem, &options, &messages)!!;
+        defer c3slc::destroy_compiled_shaders(&edited);
+        assert(edited.entry("compute").spirv != expected.spirv, "the edited text gives other SPIR-V");
+        assert(edited.entry("compute").reflection.layout_hash == expected.reflection.layout_hash);
+    };
+}
+
+fn void test_compile_shaders_without_files() @test {
+    @pool() {
+        DString messages;
+        messages.tinit();
+        List{SourceText} library;
+        library.tinit();
+        foreach (text : load_texts("lib/c3sl.c3l", "memory/c3sl.c3l")) library.push(text);
+        String shared = (String)file::load(tmem, "test/shaders/doubler.c3i")!!;
+        library.push({ .path = "memory/doubler.c3i", .text = shared });
+        String text = (String)file::load(tmem, "test/shaders/doubler.c3sl")!!;
+        SourceText[1] texts = { { .path = "memory/doubler.c3sl", .text = text } };
+        CompileOptions options = { .texts = texts[..], .library = library.array_view() };
+        CompiledShaders shaders = c3slc::compile_shaders(mem, &options, &messages)!!;
+        defer c3slc::destroy_compiled_shaders(&shaders);
+        assert(messages.len() == 0, "%s", messages);
+        CompiledEntry* entry = shaders.entry("compute");
+        assert(entry != null && entry.module_name == "shader_test::doubler_pass");
+    };
+}
+
+fn void test_compile_shaders_reports_errors_in_texts() @test {
+    @pool() {
+        DString messages;
+        messages.tinit();
+        String[1] dirs = { "lib/c3sl.c3l" };
+        String bad = "module bad;\nimport c3sl;\nfn void f() { x = 1; }\n";
+        SourceText[1] texts = { { .path = "memory/bad.c3sl", .text = bad } };
+        CompileOptions options = { .texts = texts[..], .search_dirs = dirs[..] };
+        if (catch err = c3slc::compile_shaders(mem, &options, &messages)) {
+            assert(err == c3slc::SOURCE_ERRORS);
+            assert(messages.str_view().contains("memory/bad.c3sl:3:"), "%s", messages);
+        } else {
+            unreachable("a text with an error compiled");
+        }
+        messages.clear();
+        texts[0].path = "memory/bad.txt";
+        assert(@catch(c3slc::compile_shaders(mem, &options, &messages)) == c3slc::UNKNOWN_SOURCE_KIND);
+        assert(messages.str_view().contains("c3slc: 'memory/bad.txt' is not a source file"), "%s", messages);
+        messages.clear();
+        SourceText[1] library = { { .path = "memory/shared.c3", .text = "module shared;\n" } };
+        texts[0].path = "memory/bad.c3sl";
+        options.library = library[..];
+        assert(@catch(c3slc::compile_shaders(mem, &options, &messages)) == c3slc::UNKNOWN_SOURCE_KIND);
+    };
+}
+
+fn void test_compile_shaders_with_a_library_text_that_replaces_its_file() @test {
+    @pool() {
+        DString messages;
+        messages.tinit();
+        String[1] inputs = { "test/shaders/doubler.c3sl" };
+        String[2] dirs = { "lib/c3sl.c3l", "test/shaders" };
+        String shared = (String)file::load(tmem, "test/shaders/doubler.c3i")!!;
+        SourceText[1] library = { { .path = "test/shaders/doubler.c3i", .text = shared.treplace("64", "32") } };
+        CompileOptions options = { .inputs = inputs[..], .search_dirs = dirs[..], .library = library[..] };
+        CompiledShaders shaders = c3slc::compile_shaders(mem, &options, &messages)!!;
+        defer c3slc::destroy_compiled_shaders(&shaders);
+        assert(messages.len() == 0, "the library text replaces the file: %s", messages);
+        assert(shaders.entry("compute").reflection.local_size[0] == 32, "the group size comes from the text");
+    };
+}
+
+fn void test_compiled_shaders_from_texts_free_their_memory() @test {
+    TrackingAllocator tracker;
+    tracker.init(mem);
+    defer tracker.free();
+    @pool() {
+        DString messages;
+        messages.tinit();
+        String[1] dirs = { "lib/c3sl.c3l" };
+        String shared = (String)file::load(tmem, "test/shaders/doubler.c3i")!!;
+        SourceText[1] library = { { .path = "memory/doubler.c3i", .text = shared } };
+        String text = (String)file::load(tmem, "test/shaders/doubler.c3sl")!!;
+        SourceText[1] texts = { { .path = "memory/doubler.c3sl", .text = text } };
+        CompileOptions options = {
+            .texts       = texts[..],
+            .search_dirs = dirs[..],
+            .library     = library[..],
+            .debug_lines = true,
+        };
+        UsedSources used;
+        CompiledShaders shaders = c3slc::compile_shaders(&tracker, &options, &messages, &used)!!;
+        assert(shaders.entries.len() == 1, "%s", messages);
+        assert(used.files.len() > 2);
+        c3slc::destroy_compiled_shaders(&shaders);
+        c3slc::destroy_used_sources(&used);
+    };
+    assert(tracker.allocated() == 0, "%d bytes stay allocated", tracker.allocated());
+}
+
+<* The origin of the used file with the path `path`, or NOT_FOUND. *>
+fn SourceOrigin? used_origin(UsedSources* used, String path) {
+    foreach (file : used.files) {
+        if (file.path == path) return file.origin;
+    }
+    return NOT_FOUND~;
+}
+
+fn void test_compile_shaders_lists_the_files_that_it_used() @test {
+    @pool() {
+        DString messages;
+        messages.tinit();
+        String[1] dirs = { "lib/c3sl.c3l" };
+        String shared = (String)file::load(tmem, "test/shaders/doubler.c3i")!!;
+        String text = (String)file::load(tmem, "test/shaders/doubler.c3sl")!!;
+        SourceText[2] library = {
+            { .path = "memory/doubler.c3i", .text = shared },
+            { .path = "memory/unused.c3i", .text = "module unused;\nconst uint X = 1;\n" },
+        };
+        SourceText[1] texts = { { .path = "memory/doubler.c3sl", .text = text } };
+        CompileOptions options = { .texts = texts[..], .search_dirs = dirs[..], .library = library[..] };
+        UsedSources used;
+        CompiledShaders shaders = c3slc::compile_shaders(mem, &options, &messages, &used)!!;
+        defer c3slc::destroy_compiled_shaders(&shaders);
+        defer c3slc::destroy_used_sources(&used);
+        assert(used.files[0].path == "memory/doubler.c3sl" && used.files[0].origin == TEXT);
+        assert(used_origin(&used, "memory/doubler.c3i")!! == LIBRARY);
+        assert(used_origin(&used, "lib/c3sl.c3l/c3sl/attributes.c3i")!! == DISK);
+        assert(@catch(used_origin(&used, "memory/unused.c3i")), "a file that no import names is not used");
+    };
+}
+
+fn void test_compile_shaders_lists_the_used_files_when_it_fails() @test {
+    @pool() {
+        DString messages;
+        messages.tinit();
+        String[1] dirs = { "lib/c3sl.c3l" };
+        SourceText[2] library = {
+            { .path = "memory/part_a.c3i", .text = "module split;\nconst uint A = 1;\n" },
+            { .path = "memory/part_b.c3i", .text = "module split;\nconst uint B = 2;\n" },
+        };
+        String bad = "module bad;\nimport c3sl, split;\nfn void f() { x = split::A + split::B; }\n";
+        SourceText[1] texts = { { .path = "memory/bad.c3sl", .text = bad } };
+        CompileOptions options = { .texts = texts[..], .search_dirs = dirs[..], .library = library[..] };
+        UsedSources used;
+        assert(@catch(c3slc::compile_shaders(mem, &options, &messages, &used)) == c3slc::SOURCE_ERRORS);
+        defer c3slc::destroy_used_sources(&used);
+        assert(used_origin(&used, "memory/bad.c3sl")!! == TEXT);
+        assert(used_origin(&used, "memory/part_a.c3i")!! == LIBRARY, "every file of an imported module is used");
+        assert(used_origin(&used, "memory/part_b.c3i")!! == LIBRARY);
+    };
+}
+
+fn void test_compile_shaders_rejects_two_sources_with_one_path() @test {
+    @pool() {
+        DString messages;
+        messages.tinit();
+        String[1] dirs = { "lib/c3sl.c3l" };
+        String text = "module twice;\nimport c3sl;\n";
+        SourceText[2] texts = {
+            { .path = "memory/twice.c3sl", .text = text },
+            { .path = "memory/twice.c3sl", .text = text },
+        };
+        CompileOptions options = { .texts = texts[..], .search_dirs = dirs[..] };
+        assert(@catch(c3slc::compile_shaders(mem, &options, &messages)) == c3slc::DUPLICATE_SOURCE);
+        assert(messages.str_view().contains("c3slc: two sources have the path 'memory/twice.c3sl'"), "%s", messages);
+        messages.clear();
+        String[1] inputs = { "test/shaders/doubler.c3sl" };
+        SourceText[1] same = { { .path = "test/shaders/doubler.c3sl", .text = text } };
+        options = { .inputs = inputs[..], .texts = same[..], .search_dirs = dirs[..] };
+        assert(@catch(c3slc::compile_shaders(mem, &options, &messages)) == c3slc::DUPLICATE_SOURCE);
+        SourceText[1] input = { { .path = "memory/one.c3sl", .text = "module one;\nimport c3sl, shared_twice;\n" } };
+        SourceText[2] library = {
+            { .path = "memory/shared.c3i", .text = "module shared_twice;\n" },
+            { .path = "memory/shared.c3i", .text = "module shared_twice;\n" },
+        };
+        options = { .texts = input[..], .search_dirs = dirs[..], .library = library[..] };
+        assert(@catch(c3slc::compile_shaders(mem, &options, &messages)) == c3slc::DUPLICATE_SOURCE);
+    };
 }
 
 fn void test_compiled_shaders_free_their_memory() @test {

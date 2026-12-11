@@ -2,6 +2,10 @@ module c3slc::check;
 import std::collections::list;
 import c3slc::syntax @public;
 
+<* The most cases with statements of a switch. Each one is a target of `OpSwitch`, which has at most 16383
+   targets: the universal limits of the SPIR-V specification, as spirv-val reports them (language, section 12). *>
+const uint MAX_SWITCH_BODIES = 16383;
+
 <* One constant case value, or a range of them, of a switch: for the check that no value appears twice. *>
 struct CaseRange {
     long low;
@@ -69,6 +73,13 @@ fn void Checker.check_switch(&self, Context context, StmtId id, Stmt stmt) {
         self.current.names.size = mark;
     }
     if (labelled) self.current.labels.pop()!!;
+    uint bodies = 0;
+    foreach (index, case_id : cases) {
+        if (tree.ids(tree.stmt((StmtId)case_id).list).len > 0 || index == cases.len - 1) bodies++;
+    }
+    if (bodies > MAX_SWITCH_BODIES) {
+        self.error(span, "a 'switch' has at most %d cases with statements, not %d", MAX_SWITCH_BODIES, bodies);
+    }
     self.current.switch_depth--;
     self.current.break_depth--;
     if (type != POISON_TYPE && !has_default && self.types.kind(type) == ENUM) {
