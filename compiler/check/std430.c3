@@ -1,4 +1,5 @@
 module c3slc::check;
+import c3slc;
 
 <* Why a layout does not pass the std430 or the std140 rules, and where. An empty `message` means that it
    passes. *>
@@ -125,4 +126,44 @@ fn Std430Problem TypeTable.std430_struct_problem(&self, TypeId type, bool unifor
         }
     }
     return {};
+}
+
+<* A physical load or store must name at least its widest scalar in the SPIR-V Aligned operand. *>
+fn bool Checker.check_pointer_alignment(&self, TypeId type, SourceSpan span) {
+    uint? required = self.scalar_alignment(type, span);
+    if (catch required) return false;
+    TypeInfo* info = self.types.get(type);
+    if (info.alignment >= required) return true;
+    self.error(span, "a GPU pointer to '%s' has alignment %d, but its widest scalar needs %d bytes of alignment. "
+        "Remove '@packed' or use '@align(%d)' on the type", info.name, info.alignment, required, required);
+    return false;
+}
+
+<* Find the widest scalar in a record, or return SOURCE_ERRORS for a misaligned member or array stride. *>
+fn uint? Checker.scalar_alignment(&self, TypeId type, SourceSpan span) {
+    TypeId flat = self.types.flat(type);
+    TypeInfo info = *self.types.get(flat);
+    switch (info.kind) {
+        case STRUCT:
+            uint alignment = 1;
+            foreach (member : self.types.members_of(flat)) {
+                uint required = self.scalar_alignment(member.type, member.span)!;
+                if (member.offset % required != 0) {
+                    self.error(member.span, "'%s.%s' is at offset %d, but its widest scalar needs a multiple of %d",
+                        info.name, member.name, member.offset, required);
+                    return c3slc::SOURCE_ERRORS~;
+                }
+                alignment = max(alignment, required);
+            }
+            return alignment;
+        case ARRAY:
+            uint required = self.scalar_alignment(info.element, span)!;
+            uint stride = self.types.get(info.element).size;
+            if (stride % required == 0) return required;
+            self.error(span, "'%s' steps by %d bytes, but its widest scalar needs a multiple of %d",
+                info.name, stride, required);
+            return c3slc::SOURCE_ERRORS~;
+        default:
+            return max(1u, info.alignment);
+    }
 }

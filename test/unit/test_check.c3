@@ -199,6 +199,12 @@ fn void test_pointer_errors() @test {
     expect_check_error(
         "fn void bump(uint* p, uint by = 1) { *p += by; }\n" +++ ENTRY +++ "    uint x;\n    bump(by: 2, p: &x);\n}",
         "in the order of the parameters", "p: &x");
+    expect_check_error(
+        "struct Record @packed { uint number; }\n" +++ ENTRY +++ "    GpuConstPtr{Record} p; Record r = p.load();\n}",
+        "use '@align(4)'", "load();");
+    expect_check_error(
+        "struct Record @packed @align(8) { uint tag; ulong value; }\n" +++ ENTRY +++ "    GpuPtr{Record} p; p[id.x].tag = 0;\n}",
+        "'Record.value' is at offset 4", "value;");
 }
 
 fn void test_read_only_pointer_errors() @test {

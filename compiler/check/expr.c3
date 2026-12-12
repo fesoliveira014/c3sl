@@ -1686,6 +1686,7 @@ fn TypeId Checker.check_index(&self, Context context, ExprId id, Expr expr) {
         if (!self.convert(context, expr.b, UINT_TYPE)) return POISON_TYPE;
         TypeId pointee = self.types.args_of(base)[0];
         if (!self.check_gpu_type(pointee, span)) return POISON_TYPE;
+        if (!self.check_pointer_alignment(pointee, span)) return POISON_TYPE;
         facts = self.facts(context.file, id);
         facts.ref = GPU_ELEMENT;
         facts.assignable = !info.is_read_only;
@@ -2293,6 +2294,9 @@ fn TypeId Checker.check_method_call(&self, Context context, ExprId id, Expr expr
     }
     TypeId pointee = self.types.args_of(receiver)[0];
     if (!self.check_gpu_type(pointee, span)) return POISON_TYPE;
+    if ((operation == GPU_LOAD || operation == GPU_STORE) && !self.check_pointer_alignment(pointee, span)) {
+        return POISON_TYPE;
+    }
     uint function = self.function_of(symbol, receiver);
     bool args_valid = self.check_args(
         context:     context,

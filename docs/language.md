@@ -483,6 +483,14 @@ beside `store(value)`. The index operators do the indexed access.
   alignment" (SPIR-V 1.6, revision 8, section 3.2.25). A misaligned address
   breaks that statement, so the shader can read wrong values. Neither
   compiler can report it, because the address exists only at run time.
+- Vulkan requires the `Aligned` operand of a physical load or store to be
+  at least the size of the widest scalar it accesses
+  (`VUID-StandaloneSpirv-PhysicalStorageBuffer64-06314`). A pointer to a
+  packed struct can have a smaller C3 alignment. `c3slc` rejects that
+  access. Remove `@packed` or set the alignment of the struct explicitly,
+  for example `@align(4)` for a record of floats. Member offsets and array
+  strides must also preserve scalar alignment. An inline push payload has
+  no physical load or store, so its type need not have that alignment.
 - **The host is responsible for the alignment.**
   - A host that puts several records in one buffer must round the offset of
     each record up to the `Type::alignment` of that record. A record without
