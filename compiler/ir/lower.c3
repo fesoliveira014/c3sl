@@ -461,7 +461,8 @@ fn void Lowerer.lower_local(&self, StmtId id, Stmt stmt) {
     uint count = 1 + stmt.steps.count;
     for (uint i = 0; i < count; i++) {
         SlotId slot = (SlotId)(first + i);
-        if (self.checker.locals[(sz)(self.info.locals_start + first + i)].is_compile_time) continue;
+        LocalInfo* local = self.checker.locals.get_ref((sz)(self.info.locals_start + first + i));
+        if (local.is_compile_time || local.noinit) continue;
         TypeId type = self.current().slots[(sz)slot].type;
         if (self.types.kind(type) == POINTER) {
             Place target = self.place(stmt.a);

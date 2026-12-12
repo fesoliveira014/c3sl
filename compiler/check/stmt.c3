@@ -116,6 +116,7 @@ struct LocalInfo {
     bool is_const;
     bool is_param;
     bool is_compile_time;
+    bool noinit;
     uint constant;
     uint global;
 }
@@ -641,8 +642,12 @@ fn void Checker.check_local(&self, Context context, StmtId id, Stmt stmt) {
         self.check_ct_local(context, id, stmt);
         return;
     }
-    self.reject_access(self.read_attributes(context, stmt.attributes), "a local variable");
+    AttributeSet attributes = self.read_attributes(context, stmt.attributes);
+    self.reject_access(attributes, "a local variable");
     bool is_const = stmt.by_ref;
+    if (attributes.noinit && (is_const || stmt.a != syntax::NO_EXPR)) {
+        self.error(span, "'@noinit' requires a variable without an initializer");
+    }
     TypeId type = POISON_TYPE;
     if (stmt.type != syntax::NO_TYPE) {
         type = self.resolve_type(context, stmt.type);
@@ -693,6 +698,9 @@ fn void Checker.check_local(&self, Context context, StmtId id, Stmt stmt) {
             is_param: false,
             constant: 0,
         );
+    }
+    if (attributes.noinit) {
+        for (uint i = 0; i <= stmt.steps.count; i++) self.locals.get_ref((sz)(first + i)).noinit = true;
     }
     *self.file_facts(context.file).stmt_locals.get_ref((sz)id) = first;
 }

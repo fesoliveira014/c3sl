@@ -67,3 +67,10 @@ switch S: (u) { case 1: while (true) { continue S; } default: f = 1.0f; }
 while OUTER: (u < 4) { while OUTER: (u < 8) { u++; } }
 while OUTER: (u < 4) { defer { while (true) { break OUTER; } } u++; }
 reject: if L: (u > 2) { f = 1.0f; } # c3sl allows a label only on a loop or a switch
+# A local can omit the initial store. In a group the attribute follows the last name.
+float[8] samples @noinit; samples[u & 7u] = f; root.output[u] = samples[u & 7u];
+float a, b @noinit; if (u > 1) { a = f; } else { a = 2.0f; } b = a; root.output[u] = b;
+uint x @noinit = 1u;
+uint x @noinit, y;
+uint x @noinit(1);
+uint x @noinit @noinit;

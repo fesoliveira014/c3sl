@@ -1090,6 +1090,10 @@ fn StmtId? Parser.parse_local(&self, bool needs_semicolon) {
         while (self.accept(COMMA)) self.push_id(self.expect(IDENT, "the name of the variable")!);
     }
     IdRange more_names = self.take_list(mark);
+    if (more_names.count) {
+        if (attributes.count) self.fail("attributes belong after the last variable name")!;
+        attributes = self.parse_attributes()!;
+    }
     if (needs_semicolon) self.expect(SEMICOLON, "';' after the variable declaration")!;
     return self.add_stmt({
         .kind       = LOCAL,

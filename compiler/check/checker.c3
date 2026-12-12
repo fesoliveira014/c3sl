@@ -907,6 +907,8 @@ fn void Checker.read_attribute(
         return;
     }
     if (name == "@noinit") {
+        if (args.len != 0) self.error(site, "'@noinit' takes no arguments");
+        if (set.noinit) self.error(site, "repeated '@noinit' attribute");
         set.noinit = true;
         return;
     }
