@@ -969,6 +969,18 @@ fn c3sl::AccessFlags Checker.access_flags(&self, AttributeSet set) {
     return flags;
 }
 
+<* Report an access attribute in `set`, the attributes of `place`, which access attributes do not apply to. A
+   helper gets its accesses from the member or the binding that the caller passes, so a parameter needs none. *>
+fn void Checker.reject_access(&self, AttributeSet set, String place) {
+    for (uint i = set.tags_start; i < set.tags_start + set.tags_count; i++) {
+        if (!self.tags[i].key.starts_with("c3sl.access.")) continue;
+        self.error(
+            self.tags[i].span, "an access attribute is for a struct member or a variable with '@Binding(set, "
+            "binding)', not for %s", place);
+        return;
+    }
+}
+
 <* The access modes of a struct member of the type `type` with the attributes `set`. A member with an access
    attribute holds a resource index or a GPU pointer, so its type must be able to hold one. *>
 fn c3sl::AccessFlags Checker.member_access(&self, AttributeSet set, TypeId type) {

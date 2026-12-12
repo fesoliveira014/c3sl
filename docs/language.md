@@ -877,8 +877,11 @@ that a struct member selects. The member holds the index of a resource in a
 resource array, or a `GpuPtr`. So its type is an integer, an enum, a
 bitstruct, a `GpuPtr`, or an array of them. Another type is an error. A
 variable with `@Binding(set, binding)` can also have access attributes: they
-apply to each access of the binding. On another module variable, an access
-attribute is an error.
+apply to each access of the binding. On another module variable, a function,
+a parameter, or a local variable, an access attribute is an error. A helper
+function needs none: an access in a helper counts at each call, with the
+member or the binding that the caller passes, and the check uses the
+attributes there.
 
 | Attribute | Mode | Meaning |
 |---|---|---|

@@ -915,7 +915,11 @@ fn bool EntryReflection.push_is_aligned(&self, char[] push);
   It does not change when only a function body or an offset changes, and it
   is the same with `-O0` and `-g`. A layout change shows in `layout_hash`.
   A host can compare the two hashes with the values that it saw before, to
-  know what to check again.
+  know what to check again. Neither hash covers the offsets of a struct of
+  the shader file, such as a push struct that the `.c3sl` file declares:
+  `layout_hash` covers only the shared structs. So a host that caches the
+  `offset` or `push_offset` of an element must read them again from the new
+  reflection data after a hot reload, also when both hashes are the same.
 - `resources` lists the resources and the memory that the entry point uses,
   and the member that selects each one (language, section 7). The access
   analysis finds them (section 5). The binding leaves out the field when

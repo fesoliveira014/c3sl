@@ -226,6 +226,7 @@ fn uint Checker.function_of(&self, uint symbol, TypeId instance) {
         }
         TypeId type;
         AttributeSet attributes = self.read_attributes(context, param.attributes);
+        self.reject_access(attributes, "a parameter");
         bool output_slice = param.type != syntax::NO_TYPE && tree.type(param.type).kind == SLICE;
         if (output_slice && self.find_tag(attributes, "c3sl.io")) {
             TypeId inner = self.resolve_type(context, tree.type(param.type).inner);
@@ -262,6 +263,7 @@ fn uint Checker.function_of(&self, uint symbol, TypeId instance) {
         info.result = POISON_TYPE;
     }
     info.attributes = self.read_attributes(context, decl.attributes);
+    self.reject_access(info.attributes, "a function");
     self.functions.push(info);
     uint function = (uint)self.functions.len() - 1;
     self.read_stage(function);
@@ -632,6 +634,7 @@ fn void Checker.check_local(&self, Context context, StmtId id, Stmt stmt) {
         self.check_ct_local(context, id, stmt);
         return;
     }
+    self.reject_access(self.read_attributes(context, stmt.attributes), "a local variable");
     bool is_const = stmt.by_ref;
     TypeId type = POISON_TYPE;
     if (stmt.type != syntax::NO_TYPE) {

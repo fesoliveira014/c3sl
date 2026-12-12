@@ -418,6 +418,12 @@ fn void test_access_check_covers_pointers_and_bindings() @test {
     expect_check_error(
         "uint counter @StorageRead;", "an access attribute is for a struct member or a variable with '@Binding",
         "counter");
+    expect_check_error(
+        "fn uint pick(uint target @StorageRead) => target;", "not for a parameter", "@StorageRead");
+    expect_check_error("fn uint pick() @Sampled => 0;", "not for a function", "@Sampled");
+    expect_check_error(
+        "fn void compute() @Compute @LocalSize(1, 1, 1) {\n    uint local @Atomic = 0;\n}", "not for a local variable",
+        "@Atomic");
 }
 
 const String STRICT_CASE = `
