@@ -114,6 +114,8 @@ fn Module lower_program(Checker* checker, Allocator allocator) {
                 .attachment_index = global.attachment_index,
                 .parts_start = global.parts_start,
                 .parts_count = global.parts_count,
+                .access      = global.access,
+                .span        = global.span,
             });
         }
         foreach (part : checker.mesh_parts) program.mesh_parts.push(part);

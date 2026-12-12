@@ -125,6 +125,7 @@ fn void append_reflection(DString* text, String name, c3sl::EntryReflection* ref
     }
     text.appendf("    .needs_scalar_block_layout = %s,\n", reflection.needs_scalar_block_layout);
     text.appendf("    .layout_hash               = 0x%016x,\n", reflection.layout_hash);
+    text.appendf("    .access_hash               = 0x%016x,\n", reflection.access_hash);
     if (reflection.bindings.len > 0) {
         text.append("    .bindings                  = {\n");
         foreach (binding : reflection.bindings) {
@@ -141,7 +142,54 @@ fn void append_reflection(DString* text, String name, c3sl::EntryReflection* ref
         }
         text.append("    },\n");
     }
+    if (reflection.resources.len > 0) {
+        text.append("    .resources                 = {\n");
+        foreach (&usage : reflection.resources) append_usage(text, usage);
+        text.append("    },\n");
+    }
     text.append("};\n");
+}
+
+<* Append one element of `.resources`, with the fields that are not zero. *>
+fn void append_usage(DString* text, c3sl::ResourceUsage* usage) {
+    text.appendf("        {\n            .origin = %s,\n", usage.origin);
+    if (usage.origin_set != 0) text.appendf("            .origin_set = %d,\n", usage.origin_set);
+    if (usage.origin_binding != 0) text.appendf("            .origin_binding = %d,\n", usage.origin_binding);
+    if (usage.push_offset != 0) text.appendf("            .push_offset = %d,\n", usage.push_offset);
+    if (usage.pointer_path.len > 0) text.appendf("            .pointer_path = \"%s\",\n", usage.pointer_path);
+    if (usage.struct_name.len > 0) text.appendf("            .struct_name = \"%s\",\n", usage.struct_name);
+    if (usage.member_path.len > 0) text.appendf("            .member_path = \"%s\",\n", usage.member_path);
+    if (usage.offset != 0) text.appendf("            .offset = %d,\n", usage.offset);
+    text.appendf("            .kind = %s,\n", usage.kind);
+    if (usage.set != 0) text.appendf("            .set = %d,\n", usage.set);
+    if (usage.binding != 0) text.appendf("            .binding = %d,\n", usage.binding);
+    text.append("            .access = {");
+    String separator = " ";
+    uint bits = (uint)usage.access;
+    $foreach $i, $member : c3sl::AccessFlags::members:
+        if (bits & 1u << $i) {
+            text.appendf("%s.%s = true", separator, $member.name);
+            separator = ", ";
+        }
+    $endforeach
+    text.append(" },\n");
+    if (usage.dimension != NONE) text.appendf("            .dimension = %s,\n", usage.dimension);
+    if (usage.multisampled) text.append("            .multisampled = true,\n");
+    if (usage.format.len > 0) text.appendf("            .format = \"%s\",\n", usage.format);
+    text.appendf("            .resolution = %s,\n", usage.resolution);
+    if ((char)usage.reach != 0) {
+        text.append("            .reach = {");
+        String reach_separator = " ";
+        char reach_bits = (char)usage.reach;
+        $foreach $i, $member : c3sl::AccessReach::members:
+            if (reach_bits & 1 << $i) {
+                text.appendf("%s.%s = true", reach_separator, $member.name);
+                reach_separator = ", ";
+            }
+        $endforeach
+        text.append(" },\n");
+    }
+    text.appendf("            .array_count = %d,\n        },\n", usage.array_count);
 }
 
 <* The file name of the source of the entry point `entry` of module `module_name`. *>

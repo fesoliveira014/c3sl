@@ -18,6 +18,8 @@ Options:
                    optimizer off.
   -O0              Do not optimize the c3sl IR.
   --profile <name> The layout validation profile: 'scalar' (the default) or 'std430'.
+  --strict-access  Reject a resource that run-time data selects, unless the binding or a member that selects it
+                   has '@IndirectAccess'.
   --without <name> Write shaders that run without the device feature <name>. Only 'shaderInt64' is
                    supported.
   --depfile <file> Write <file>, a Make rule that lists the output files and the files that they come from.
@@ -51,6 +53,7 @@ struct Arguments {
     bool debug_lines;
     bool without_int64;
     bool no_optimize;
+    bool strict_access;
 }
 
 struct CliJob {
@@ -159,6 +162,8 @@ fn void? parse_arguments(String[] args, Arguments* arguments) {
                 arguments.debug_lines = true;
             case arg == "-O0":
                 arguments.no_optimize = true;
+            case arg == "--strict-access":
+                arguments.strict_access = true;
             case arg == "--check":
                 arguments.mode = CHECK;
             case arg == "--list-modules":
@@ -204,6 +209,7 @@ fn int run(Arguments* arguments) {
             .debug_lines   = arguments.debug_lines,
             .without_int64 = arguments.without_int64,
             .no_optimize   = arguments.no_optimize,
+            .strict_access = arguments.strict_access,
         };
         failure = @catch(c3slc::find_modules(&compilation, &options));
         if (!failure) {

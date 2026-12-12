@@ -226,6 +226,7 @@ fn uint Checker.function_of(&self, uint symbol, TypeId instance) {
         }
         TypeId type;
         AttributeSet attributes = self.read_attributes(context, param.attributes);
+        self.reject_access(attributes, "a parameter");
         bool output_slice = param.type != syntax::NO_TYPE && tree.type(param.type).kind == SLICE;
         if (output_slice && self.find_tag(attributes, "c3sl.io")) {
             TypeId inner = self.resolve_type(context, tree.type(param.type).inner);
@@ -262,6 +263,7 @@ fn uint Checker.function_of(&self, uint symbol, TypeId instance) {
         info.result = POISON_TYPE;
     }
     info.attributes = self.read_attributes(context, decl.attributes);
+    self.reject_access(info.attributes, "a function");
     self.functions.push(info);
     uint function = (uint)self.functions.len() - 1;
     self.read_stage(function);
@@ -409,7 +411,9 @@ fn void Checker.check_body(&self, uint function) {
     self.current.active = true;
     self.current.in_body = true;
     self.current.function = function;
-    self.current.result = info.result;
+    // Checking the body can add functions and move `self.functions`, so `info` is not read after it.
+    TypeId result = info.result;
+    self.current.result = result;
     self.current.loop_depth = 0;
     self.current.break_depth = 0;
     self.current.switch_depth = 0;
@@ -431,16 +435,16 @@ fn void Checker.check_body(&self, uint function) {
         self.locals.get_ref(local).global = param.global;
     }
     if (decl.flags.short_body) {
-        if (info.result == VOID_TYPE) {
+        if (result == VOID_TYPE) {
             self.check_expr(context, decl.value);
         } else {
-            self.current.pointer_allowed = info.result == POISON_TYPE;
-            self.check_expr(context, decl.value, info.result);
-            self.convert(context, decl.value, info.result);
+            self.current.pointer_allowed = result == POISON_TYPE;
+            self.check_expr(context, decl.value, result);
+            self.convert(context, decl.value, result);
         }
     } else {
         self.check_stmt(context, decl.body);
-        if (info.result != VOID_TYPE && info.result != POISON_TYPE && !self.always_returns(context.file, decl.body)) {
+        if (result != VOID_TYPE && result != POISON_TYPE && !self.always_returns(context.file, decl.body)) {
             SyntaxTree* tree = self.tree(context.file);
             self.error(tree.span(decl.name), "the function '%s' can end without a 'return'", tree.text(decl.name));
         }
@@ -630,6 +634,7 @@ fn void Checker.check_local(&self, Context context, StmtId id, Stmt stmt) {
         self.check_ct_local(context, id, stmt);
         return;
     }
+    self.reject_access(self.read_attributes(context, stmt.attributes), "a local variable");
     bool is_const = stmt.by_ref;
     TypeId type = POISON_TYPE;
     if (stmt.type != syntax::NO_TYPE) {

@@ -243,8 +243,11 @@ flowchart TD
    one pointer target (section 5), such as a read of a mesh output through a
    pointer. Then a uniformity analysis on the IR warns at a
    `workgroup_barrier` call that a varying condition controls (language,
-   section 17.4). `c3slc --check` runs the stages up to this one and writes
-   no file.
+   section 17.4), and the access analysis finds the resources and the
+   memory that each entry point uses (section "The access analysis" below).
+   The access check then reports each access that the access attributes do
+   not allow (language, section 7).
+   `c3slc --check` runs the stages up to this one and writes no file.
 5. **Optimize.** The optimizer changes the IR of each function into a
    smaller IR with the same behavior. It runs after every check, so the
    diagnostics, the warnings, the resource bindings, and the layout checks
@@ -357,6 +360,97 @@ decisions, so the SPIR-V writer does not see them:
 
 `c3slc --dump-ir` writes the IR of each function, after the optimizer.
 `c3slc -O0 --dump-ir` writes the IR that the lowering stage makes.
+
+### The access analysis
+
+The access analysis (`compiler/ir/access.c3`) finds each use of a resource
+and of GPU memory, and the struct member that selects it (language,
+section 7). It runs on the IR before the optimizer. So the result is the
+same with `-O0`, and it does not depend on inlining.
+
+Each value of a function gets a set of *parts*. A part says that the value,
+or the part of it at a path, comes from an *origin*. An origin is one of
+these:
+
+- a parameter of the function, with a path;
+- the push block of the entry point, with a path;
+- a buffer binding, with a path;
+- a GPU address: a pointer origin, a constant offset, and run-time indexes;
+- a value in GPU memory: an address and the type that the load reads, with
+  a path;
+- a literal;
+- unknown run-time data.
+
+The analysis follows values through these operations:
+
+- `EXTRACT` and a load with a path select a part.
+- `CONSTRUCT` and a store with a path put parts at a path.
+- A local variable has the parts of all its stores, in any order, so a
+  variable that two branches set has the parts of both. The analysis walks a
+  function again until no local variable gets a new part.
+- A constant has a literal part. So a variable that holds a member or a
+  literal keeps both alternatives, also through a ternary or the return of
+  a helper. A declaration without a value, as `uint chosen;`, stores a zero,
+  so it adds a literal part too, even when every path sets the variable
+  later.
+- An operation with one operand that has parts, such as `index - 1` or a
+  conversion, gives the parts of that operand. A literal operand adds
+  nothing to them. An operation with only literal operands gives a literal
+  part. An index that is only a literal counts as a constant index.
+- An operation with two such operands also gives an unknown part, because
+  the result is not one member.
+- `ADD` and `SUB` of an address and an offset give an address with a new
+  offset. A constant adds to the offset. `i * stride` adds a run-time index.
+  A stride that is a multiple of the size of the pointee selects another
+  element of the pointee, so the address is *indexed*.
+- An index of a resource array, a resource method, and a load, a store, or
+  an atomic operation in GPU memory or in a buffer binding record an access.
+  A resource that only a query uses, such as `size`, gets the mode `query`.
+
+The analysis walks the functions callees first, as the optimizer does. A
+function gets a summary: its accesses, the parts of its result, and the parts
+of its `by_pointer` parameters, all in terms of its parameters. A call puts
+the parts of its arguments in place of the parameters. So an access in a
+helper function counts at each call, with the member that the caller passes.
+The access then points at the call statement.
+
+These values are unknown: a built-in input, a `@Location` input, a module
+variable other than a buffer binding, the result of a resource method or an
+atomic operation, and a value that the analysis cannot follow. An unknown
+part never drops an access: the access is still recorded, with an unknown
+origin.
+
+Three limits make the walk end. A value with more than 32 parts gets one
+unknown part. A chain of pointers that reaches the pointee type of an
+earlier pointer moves to that pointer and is *repeated*, so a walk through a
+linked list ends. A chain of more than 16 pointers is unknown.
+
+An access in an `if`, a `switch`, or the body of a loop, or after a
+statement that can leave the block, is *conditional*.
+
+`c3slc --dump-ir` writes the accesses of each function as `access` lines,
+such as `access RESOURCE texture_heap sampled push.root->BloomInputs.source`.
+The path after `->` is the member that the address selects in the pointee.
+`[]` marks a run-time index, and `...` a repeated chain.
+
+The access check (`compiler/ir/access_check.c3`) reads the accesses of each
+entry point. For each access, it finds the deepest struct member on the
+path of the origin: the member that holds the index, or the member that
+holds the pointer of a memory access. It compares the modes of the access
+with the modes that this member declares, and with the modes that the
+binding declares. A member or a binding that declares no mode is not
+checked. A combined access is not checked against its members: a local
+variable has the parts of all its stores, in any order, so a variable that
+holds `source` and then `target` gives each access both members, and one
+of them is wrong. The binding is still checked, because each part selects
+the same binding. A mode that is missing is an error at the access, with a note at
+the declaration and a note that names the mode. The same error at the same
+place in a second entry point is reported one time. `query` and `indirect`
+are not checked: a query reads no contents, and `indirect` is not a mode.
+With `--strict-access`, a resource access whose origin is unknown run-time
+data is an error, unless the binding, or a member that selects the same
+binding in the same entry point, declares `@IndirectAccess`. Memory at an
+unknown address is not an error, because a GPU address needs no binding.
 
 ### The optimizer
 
@@ -757,8 +851,10 @@ struct EntryReflection {
     DeviceFeatures features;
     bool needs_scalar_block_layout;
     ulong layout_hash;
+    ulong access_hash;
     ReflectedBinding[] bindings;
     ReflectedPointer[] push_pointers;
+    ResourceUsage[] resources;
 }
 
 fn bool EntryReflection.push_is_aligned(&self, char[] push);
@@ -812,6 +908,89 @@ fn bool EntryReflection.push_is_aligned(&self, char[] push);
   struct and its size, then a line for each member with its offset, its
   type, and its name. A struct of a shader file is not in the text, because
   the host cannot see it.
+- `access_hash` identifies `resources`. It is the 64-bit FNV-1a hash of a
+  text with one line for each element, in their order, with every field but
+  `offset` and `push_offset`. So it changes when an access changes: a new
+  mode, another member, another resource, or another resolution or reach.
+  It does not change when only a function body or an offset changes, and it
+  is the same with `-O0` and `-g`. A layout change shows in `layout_hash`.
+  A host can compare the two hashes with the values that it saw before, to
+  know what to check again. Neither hash covers the offsets of a struct of
+  the shader file, such as a push struct that the `.c3sl` file declares:
+  `layout_hash` covers only the shared structs. So a host that caches the
+  `offset` or `push_offset` of an element must read them again from the new
+  reflection data after a hot reload, also when both hashes are the same.
+- `resources` lists the resources and the memory that the entry point uses,
+  and the member that selects each one (language, section 7). The access
+  analysis finds them (section 5). The binding leaves out the field when
+  the list is empty. The next paragraphs describe one element.
+
+**Resource usages.** One `c3sl::ResourceUsage` names one place and one
+resource that it selects. All accesses of the same place and resource add
+their modes to one element. Two views of one binding with another image
+shape, such as a `Texture2d` and a `Texture2dMs` alias, stay two elements,
+because each needs its own image. The elements are in the order of `origin`,
+`origin_set`, `origin_binding`, `pointer_path`, `struct_name`,
+`member_path`, `kind`, `set`, `binding`, `dimension`, `multisampled`, and
+`format`.
+
+| Field | Meaning |
+|---|---|
+| `origin` | Where the place is: `DESCRIPTOR`, `PUSH_CONSTANT`, or `GPU_POINTER` |
+| `origin_set`, `origin_binding` | For `DESCRIPTOR`: the binding that is the resource, or the buffer binding that holds the member |
+| `push_offset` | The offset of the member in the push block, or of the first pointer of `pointer_path` |
+| `pointer_path` | For `GPU_POINTER`: the chain of pointer members from the push block or a buffer binding to the struct, as `scene->instances[]`. `[]` marks a run-time index, and `...` a chain that repeats a type. |
+| `struct_name` | The full name of the type that `member_path` starts in |
+| `member_path`, `offset` | The member in that type, as `cascades[]`, and its offset. An empty path is the binding itself. |
+| `kind` | `BUFFER` for memory and buffer bindings; `TEXTURE`, `STORAGE_IMAGE`, `SAMPLER`, `ACCELERATION_STRUCTURE`, `INPUT_ATTACHMENT`, `UNIFORM_TEXEL_BUFFER`, or `STORAGE_TEXEL_BUFFER` for a resource |
+| `set`, `binding` | The binding of the resource that the member selects |
+| `access` | The modes of all the accesses, as `c3sl::AccessFlags` |
+| `dimension`, `multisampled`, `format` | The image of a resource. `format` is the `@Format` name of a storage image. |
+| `resolution` | `EXACT`, `CONSERVATIVE`, or `UNRESOLVED` |
+| `reach` | `conditional`, `bounded`, and `indirect`, as `c3sl::AccessReach` |
+| `array_count` | The length of the array that a run-time index selects in, or 1. For a binding without a path: its count, 0 for an array without a length. |
+
+A member that holds a pointer gets a `BUFFER` element for the memory that
+the entry point reads or writes through it. A member that holds an index
+gets an element for the resource that it selects. So the `blend` entry
+point of the bloom example in language section 7 gets four elements:
+`root` in the push block (`BUFFER`, `read`), and `source` (`TEXTURE`,
+`sampled`), `target` (`STORAGE_IMAGE`, `read` and `write`), and `sampler`
+(`SAMPLER`, `sampled`) in `BloomInputs` at the end of `root`.
+
+`EXACT` means that only this member selects the resource. `CONSERVATIVE`
+means that the member may select it, and other values may too: a local
+variable that two branches set, or a member at an offset that does not fall
+on a value of the loaded type. A literal that can take the place of a member,
+as in `index = inputs.use_backup != 0 ? 3 : inputs.target`, adds an element
+for the binding without a path, also `CONSERVATIVE`: the table does not
+name one element of a resource array, so it covers the binding. `UNRESOLVED` means that run-time data that
+the compiler cannot follow selects the resource, such as a varying input or
+an index that mixes a member and other data. Such an element has the
+binding and no path. The host must then treat every resource of that
+binding as used: uncertainty never means that a resource is unused.
+
+`reach` says how an element reaches its resource. It adds to the
+resolution, and it never removes an element:
+
+- `conditional`: each access of the element runs only under a condition,
+  in an `if`, a `switch`, or a loop, or after a statement that can leave the
+  block. The entry point can use the resource, but it may not. One access
+  without a condition makes the element unconditional.
+- `bounded`: a run-time index selects in an array of `array_count`
+  members, as `cascades[]` in a `uint[4]`. The element stands for each of
+  the 4 members.
+- `indirect`: a chain of GPU pointers with a run-time index, or a chain that
+  repeats a type, reaches the struct, as
+  `scene->instances[]->materials[]`. The element stands for the member in
+  each struct that the chain can reach, so the host must look at the data to
+  find the resources.
+
+An element without a reach flag and with the resolution `EXACT` is exact:
+one member, always used, at one place.
+
+The run-time compile returns the same list, and
+`destroy_compiled_shaders` frees its strings.
 
 A host that parses the SPIR-V can find most features from its capabilities
 instead. The field is for a host that does not parse the SPIR-V, and it
@@ -936,6 +1115,7 @@ const c3sl::EntryReflection COMPUTE_REFLECTION = {
     .features                  = { .shader_int64 = true },
     .needs_scalar_block_layout = false,
     .layout_hash               = 0x8c3f6a1d02b47e95,
+    .access_hash               = 0x51d7e0a93c2b46f8,
     .bindings                  = {
         { .set = 0, .binding = 0, .count = 0, .descriptor_type = 2 },
     },
@@ -957,7 +1137,7 @@ compute entry point reads only `AnimateRoot` and `Light`. Both pass the
 `std430` rules, so its constant is `false`. The last two `$assert` lines guard
 the storage order of the standard matrix type. Each entry point has a
 `<ENTRY>_REFLECTION` constant; the example shows only the one of `compute`,
-and its layout hash is an example value.
+and its layout hash and access hash are example values.
 
 `c3slc` writes the binding with these rules:
 
@@ -1208,6 +1388,18 @@ when it has code.
   one path, and that the result frees its memory. It checks the list of
   used files and their origins, also after an error, and that each file of
   an imported module with two files is in the list.
+- **Resource access.** `test/unit/test_access.c3` checks the access
+  attributes on struct members, and the accesses that the analysis finds:
+  members that reach a resource through helper functions, a chain of
+  pointers with run-time indexes, a walk through a linked list that ends, a
+  varying index that stays unknown, a local variable that two branches set,
+  an index that mixes a member and run-time data, buffer bindings, and
+  atomic operations. It also checks the resource usages of the reflection
+  data, with their resolution and reach flags, the same with and without
+  the optimizer, and the access check: each
+  missing mode on a member, a pointer member, and a binding, with its notes,
+  and `--strict-access` with and without `@IndirectAccess`. A copy of the
+  texture heap of `gpu.c3l` in the test text stands for the real library.
 - **Limits.** `test/unit/test_limits.c3` checks the error for code that
   nests too deep and for a type with 300000 suffixes, a compile of a chain of 4000 operators, of 4000 nested
   blocks, and of 1023 nested `if` statements, the error for 1024 nested `if`

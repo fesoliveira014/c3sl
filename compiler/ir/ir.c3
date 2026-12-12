@@ -1,6 +1,6 @@
 module c3slc::ir;
 import std::collections::list;
-import c3slc, c3slc::check @public;
+import c3sl, c3slc, c3slc::check @public;
 
 typedef ValueId = uint;
 typedef SlotId = uint;
@@ -187,7 +187,8 @@ struct Slot {
 }
 
 <* A module variable. `constant` is the first value of a `tlocal` variable, an index + 1 into
-   `Module.constants`, or 0 for zero. `noinit` is set for a workgroup variable without a first value. *>
+   `Module.constants`, or 0 for zero. `noinit` is set for a workgroup variable without a first value. A binding
+   has the access modes of its access attributes in `access`, and `span` is its name. *>
 struct Global {
     String name;
     TypeId type;
@@ -200,6 +201,8 @@ struct Global {
     uint attachment_index;
     uint parts_start;
     uint parts_count;
+    c3sl::AccessFlags access;
+    SourceSpan span;
 }
 
 <* A parameter. With `by_pointer`, the caller passes the memory of one of its slots of the type `type`. The
@@ -226,7 +229,8 @@ struct GpuUse {
    lists the types that the function reads or writes in GPU memory, apart from its push block. `io` lists the
    inputs and outputs of an entry point. During the lowering, `span` is the source position that `add_item`
    gives to each new item. `name_span` is the name in the declaration of the function. `call_sites` counts the
-   calls of the function in the program before the optimizer runs. *>
+   calls of the function in the program before the optimizer runs. `accesses` holds the accesses of resources
+   and memory that `infer_access` finds before the optimizer runs. *>
 struct Function {
     String name;
     String module_name;
@@ -251,6 +255,7 @@ struct Function {
     SourceSpan span;
     SourceSpan name_span;
     uint call_sites;
+    List{AccessUse} accesses;
 }
 
 <* The IR of a compilation. It uses the type table of the checker. Destroy it with destroy_module.
@@ -264,6 +269,7 @@ struct Module {
     List{Global} globals;
     List{IoVar} mesh_parts;
     List{Function} functions;
+    AccessTable access;
     bool narrow_addresses;
     bool optimized;
 }
@@ -274,6 +280,9 @@ fn Module create_module(Allocator allocator, TypeTable* types) {
     program.globals.init(allocator);
     program.mesh_parts.init(allocator);
     program.functions.init(allocator);
+    program.access.origins.init(allocator);
+    program.access.sequences.init(allocator);
+    program.access.words.init(allocator);
     return program;
 }
 
@@ -290,8 +299,12 @@ fn void destroy_module(Module* program) {
         function.switches.free();
         function.switch_targets.free();
         function.switch_bodies.free();
+        function.accesses.free();
     }
     program.functions.free();
+    program.access.origins.free();
+    program.access.sequences.free();
+    program.access.words.free();
     program.globals.free();
     program.mesh_parts.free();
     program.constants.free();
@@ -310,6 +323,7 @@ fn uint Module.add_function(&self, String name, String module_name, TypeId resul
     function.switches.init(self.allocator);
     function.switch_targets.init(self.allocator);
     function.switch_bodies.init(self.allocator);
+    function.accesses.init(self.allocator);
     function.insts.push({});
     function.items.push({});
     function.blocks.push({});

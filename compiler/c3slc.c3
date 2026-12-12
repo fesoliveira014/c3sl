@@ -20,7 +20,9 @@ struct SourceText {
    path (architecture, section 9). Two inputs, or two library files, with the same path are an error. `profile`,
    `debug_lines`, and `no_optimize` are used by compile_shaders; the command line passes them to its own steps.
    `without_int64` asks for shaders that run without the device feature shaderInt64 (language, section 17.6).
-   `no_optimize` turns the optimizer off, and so does `debug_lines` (architecture, section 5). *>
+   `no_optimize` turns the optimizer off, and so does `debug_lines` (architecture, section 5). `strict_access`
+   rejects a resource that run-time data selects, when the code does not declare it with `@IndirectAccess`
+   (language, section 7). *>
 struct CompileOptions {
     String[] inputs;
     SourceText[] texts;
@@ -31,6 +33,7 @@ struct CompileOptions {
     bool debug_lines;
     bool without_int64;
     bool no_optimize;
+    bool strict_access;
 }
 
 struct Compilation {
@@ -41,6 +44,7 @@ struct Compilation {
     List{SyntaxTree} trees;
     String[] features;
     bool without_int64;
+    bool strict_access;
     Checker checker;
     bool has_checker;
     ir::Module program;
@@ -87,6 +91,7 @@ fn void destroy_compilation(Compilation* compilation) {
 fn void? find_modules(Compilation* compilation, CompileOptions* options) {
     compilation.features = options.features;
     compilation.without_int64 = options.without_int64;
+    compilation.strict_access = options.strict_access;
     foreach (input : options.inputs) {
         if (!is_input_kind(input)) {
             compilation.failed_path = input;
@@ -200,9 +205,10 @@ fn void? check_modules(Compilation* compilation) {
 <* Lower the checked functions to the c3sl IR. `compilation.program` holds the result. The lowering reports
    the errors that only show in the copy of a function for each pointer target, such as a read of a mesh output,
    and control flow that nests deeper than SPIR-V allows. Then the barrier check adds its warnings (language,
-   section 17.4).
+   section 17.4), and the access analysis finds the accesses of resources and memory. The access check reports
+   an access that its access attributes do not allow (language, section 7).
    @param [&inout] compilation : "A compilation after check_modules, without errors."
-   @return "Nothing; SOURCE_ERRORS when the lowering reports an error." *>
+   @return "Nothing; SOURCE_ERRORS when the lowering or the access check reports an error." *>
 fn void? lower_modules(Compilation* compilation) {
     compilation.program = ir::lower_program(&compilation.checker, compilation.allocator);
     compilation.program.narrow_addresses = compilation.without_int64;
@@ -211,6 +217,9 @@ fn void? lower_modules(Compilation* compilation) {
     if (compilation.diagnostics.error_count > 0) return SOURCE_ERRORS~;
     ir::check_barriers(&compilation.program, &compilation.diagnostics);
     ir::mark_uniform_indexes(&compilation.program);
+    ir::infer_access(&compilation.program);
+    ir::check_access(&compilation.program, &compilation.diagnostics, compilation.strict_access);
+    if (compilation.diagnostics.error_count > 0) return SOURCE_ERRORS~;
 }
 
 <* Optimize the c3sl IR (architecture, section 5). Run it after every check, so the diagnostics, the resource

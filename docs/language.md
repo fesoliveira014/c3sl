@@ -870,6 +870,103 @@ C3 requires that the name of a user attribute starts with an uppercase letter.
 | `@Workgroup` | A global variable | One copy of the variable for each workgroup. Its invocations share it (section 16.2). |
 | `@Std430` | A struct | Always check this struct with the `std430` rules |
 
+### Access attributes (on a struct member or a binding)
+
+An access attribute states how an entry point uses the resource or the memory
+that a struct member selects. The member holds the index of a resource in a
+resource array, or a `GpuPtr`. So its type is an integer, an enum, a
+bitstruct, a `GpuPtr`, or an array of them. Another type is an error. A
+variable with `@Binding(set, binding)` can also have access attributes: they
+apply to each access of the binding. On another module variable, a function,
+a parameter, or a local variable, an access attribute is an error. A helper
+function needs none: an access in a helper counts at each call, with the
+member or the binding that the caller passes, and the check uses the
+attributes there.
+
+| Attribute | Mode | Meaning |
+|---|---|---|
+| `@Sampled` | `sampled` | A read through a texture, a uniform texel buffer, or an input attachment |
+| `@StorageRead` | `read` | A read of a storage image, a storage texel buffer, or memory |
+| `@StorageWrite` | `write` | A write of a storage image, a storage texel buffer, or memory |
+| `@StorageReadWrite` | `read`, `write` | The shader reads the contents and changes them |
+| `@Atomic` | `atomic` | An atomic operation |
+| `@IndirectAccess` | `indirect` | Run-time data selects the resource, so the compiler cannot find it |
+
+```c3
+struct BloomInputs {
+    uint source @Sampled;
+    uint target @StorageReadWrite;
+    uint sampler;
+    float scatter;
+}
+```
+
+The attributes are optional. A member can have more than one, so the modes
+form a set: `c3sl::AccessFlags`. Each mode has its own tag key, from
+`c3sl.access.sampled` to `c3sl.access.indirect`, with the value `true`. One
+key for each mode is necessary, because `c3c` keeps only the last tag of a
+key. So a host reads each mode with `$reflect`:
+
+```c3
+bool sampled = $reflect(BloomInputs.source).has_tag("c3sl.access.sampled");
+```
+
+`c3slc` also infers the accesses of each entry point, so the attributes
+are optional. It follows the value of each member through local variables,
+helper functions, returns, nested structs, array indexes, conditions, and
+chains of GPU pointers. It does not depend on the optimizer, so the result
+is the same with `-O0`. The reflection data lists each member that selects
+a resource or holds a pointer, with the modes of its accesses (architecture,
+section 8). Each element says how sure the compiler is: exact,
+conservative, or unresolved. It also says whether the accesses are
+conditional, whether a run-time index selects in an array of known length
+(bounded), and whether a chain of pointers with run-time indexes reaches the
+member (indirect). An access that the compiler cannot follow is never left
+out: it marks every resource of its binding as used. For this entry point, with `TextureIndex` and `SamplerIndex`
+indexes into resource arrays, `source` is `sampled`, `target` is `read` and
+`write`, and `sampler` is `sampled`. `scatter` selects nothing, so it is not
+in the list.
+
+```c3
+fn void blend(ComputePush{BloomInputs} push @Push) @Compute @LocalSize(8, 8, 1) {
+    BloomInputs inputs = push.root.load();
+    float[<4>] coarse = shader::sample_2d(inputs.source, inputs.sampler, uv);
+    float[<4>] fine = shader::load_storage(inputs.target, texel);
+    shader::store_storage(inputs.target, texel, fine + (coarse - fine) * inputs.scatter);
+}
+```
+
+This example is not checked here, because it needs the types and the texture
+heap of `gpu.c3l`. `test/unit/test_access.c3` compiles the same code with a
+copy of that heap.
+
+When a member or a binding declares a mode, `c3slc` checks each access of
+it. An access that needs a mode that is not declared is an error. If
+`target` above is `@StorageWrite`, the `load_storage` call is an error:
+
+```
+bloom.c3sl:23:5: error: read from a write-only resource
+bloom.c3sl:18:56: note: 'BloomInputs.target' is declared @StorageWrite
+bloom.c3sl:23:5: note: this operation requires storage read access
+```
+
+The error points at the access, or at the call that passes the member to the
+function of the access. A member or a binding without a mode is not checked.
+A member is checked only when it alone makes the index. When the index can
+come from more than one member, for example from a local variable that holds
+one member and then another, the check does not know which member an access
+takes, so it reports nothing for the members. The reflection data still
+lists the access, as conservative, on each of them.
+`@IndirectAccess` is not a mode, and a query of the size needs no mode.
+
+With `--strict-access` (`CompileOptions.strict_access` in the run-time
+compile), an access of a resource that run-time data selects is an error.
+Examples are an index that comes from a built-in input, or an index that
+adds a member and a varying value. The compiler cannot list such a
+resource, so the host must make every element of the binding ready. The
+author accepts this with `@IndirectAccess` on the binding, or on a member
+that selects an element of the same binding in the same entry point.
+
 ## 8. Entry points
 
 ### 8.1 General rules

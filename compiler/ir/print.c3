@@ -44,6 +44,11 @@ fn void? write_module(Module* program, OutStream out) {
             if (slot.pointer_param != 0) io::fprintf(out, " = param %d", slot.pointer_param - 1)!;
             io::fprintn(out)!;
         }
+        foreach (use : function.accesses) {
+            @pool() {
+                io::fprintfn(out, "    access %s", describe_access(program, use))!;
+            };
+        }
         write_block(
             program:  program,
             function: function,

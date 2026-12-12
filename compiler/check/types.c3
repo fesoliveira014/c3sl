@@ -1,6 +1,6 @@
 module c3slc::check @private;
 import std::collections::list;
-import c3slc, c3slc::syntax @public;
+import c3sl, c3slc, c3slc::syntax @public;
 
 typedef TypeId = uint;
 
@@ -152,11 +152,13 @@ struct TypeInfo {
     uint member_count;
 }
 
+<* One member of a struct. `access` holds the modes of its access attributes (language, section 7). *>
 struct MemberInfo {
     String name;
     TypeId type;
     uint offset;
     SourceSpan span;
+    c3sl::AccessFlags access;
 }
 
 struct TypeTable {
@@ -375,6 +377,24 @@ fn TypeId TypeTable.flat(&self, TypeId id) {
 }
 
 fn bool TypeTable.is_integer(&self, TypeId id) => self.kind(id) == INTEGER;
+
+<* True when a value of the type `id` can select a resource or GPU memory: an integer, an enum, a bitstruct, a
+   `GpuPtr`, or an array of them (language, section 7). *>
+fn bool TypeTable.can_select(&self, TypeId id) {
+    TypeInfo* info = self.get(self.flat(id));
+    switch (info.kind) {
+        case INTEGER:
+        case ENUM:
+        case BITSTRUCT:
+            return true;
+        case STRUCT:
+            return info.is_gpu_ptr;
+        case ARRAY:
+            return self.can_select(info.element);
+        default:
+            return false;
+    }
+}
 
 fn bool TypeTable.is_float(&self, TypeId id) => self.kind(id) == FLOAT;
 

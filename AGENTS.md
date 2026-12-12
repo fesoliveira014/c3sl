@@ -131,6 +131,7 @@ build/c3slc -o build --depfile build/doubler.d -I lib/c3sl.c3l -I test/shaders t
 build/c3slc --check -I lib/c3sl.c3l -I test/shaders test/shaders/doubler.c3sl
 build/c3slc --check --profile std430 -I lib/c3sl.c3l -I test/shaders test/shaders/histogram.c3sl
 build/c3slc --check --without shaderInt64 -I lib/c3sl.c3l -I test/shaders test/shaders/doubler.c3sl
+build/c3slc --check --strict-access -I lib/c3sl.c3l -I test/shaders test/shaders/doubler.c3sl
 build/c3slc --check -D FAST_WEIGHTS -I lib/c3sl.c3l -I test/shaders test/shaders/compile_time.c3sl
 build/c3slc --check -I lib/c3sl.c3l -I test/shaders test/shaders/shared_random.c3sl test/shaders/random.c3
 build/c3slc --dump-ir -I lib/c3sl.c3l -I test/shaders test/shaders/doubler.c3sl
