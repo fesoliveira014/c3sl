@@ -214,3 +214,24 @@ fn bool EntryReflection.push_is_aligned(&self, char[] push) {
     }
     return true;
 }
+
+<* True when the entry point may read the contents of the resource or memory: a sampled access, a storage read, or
+   an atomic operation, which reads and writes. A query of the size alone is not a read. *>
+fn bool ResourceUsage.reads(&self) => self.access.sampled || self.access.read || self.access.atomic;
+
+<* True when the entry point may write the resource or memory: a storage write or an atomic operation. *>
+fn bool ResourceUsage.writes(&self) => self.access.write || self.access.atomic;
+
+<* True when the compiler follows each value that selects the resource: a member, or a literal for a usage
+   without a member path. An UNRESOLVED usage comes from run-time data that the compiler cannot follow. *>
+fn bool ResourceUsage.is_resolved(&self) => self.resolution != UNRESOLVED;
+
+<* True when the usage stands for more than one resource, so the host must make each of them ready. Every
+   resource of the binding: an UNRESOLVED usage, or a DESCRIPTOR usage without a member path on a resource array,
+   where a literal selects an element that the table does not name. Every element of the array: a bounded usage.
+   The struct at the end of each chain: an indirect usage. A conditional usage, or a CONSERVATIVE usage of a
+   member, needs only the resource of its member. *>
+fn bool ResourceUsage.requires_conservative_tracking(&self) {
+    if (self.resolution == UNRESOLVED || self.reach.bounded || self.reach.indirect) return true;
+    return self.origin == DESCRIPTOR && self.member_path.len == 0 && self.array_count != 1;
+}

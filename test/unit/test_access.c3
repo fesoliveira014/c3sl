@@ -324,6 +324,14 @@ fn void compute(ScenePush push @Push, uint[<3>] id @GlobalInvocationId) @Compute
     foreach (index, line : expected) {
         assert(lines[index] == line, "usage %d is '%s', not '%s':%s", index, lines[index], line, all.str_view());
     }
+    bool[10] tracked = { true, false, false, false, true, false, false, false, true, true };
+    foreach (index, usage : usages) {
+        assert(usage.requires_conservative_tracking() == tracked[index], "usage %d: %s", index, lines[index]);
+        assert(usage.is_resolved() == (index != 0), "usage %d: %s", index, lines[index]);
+    }
+    assert(usages[5].reads() && usages[5].writes(), "an atomic operation on memory reads and writes");
+    assert(usages[6].reads() && usages[6].writes(), "an atomic operation on an image reads and writes");
+    assert(usages[1].reads() && !usages[1].writes(), "a sampler is read");
 }
 
 const String BLOOM_BODY = `
@@ -622,6 +630,28 @@ fn void test_a_literal_alternative_covers_the_binding() @test {
         assert(hash != plain_hash, "a literal alternative kept the hash of the plain write");
         expect_access_diagnostics(string::tformat(FALLBACK_BODY, body), {}, strict: true);
     }
+}
+
+fn void test_a_binding_usage_without_a_member_covers_the_array() @test {
+    String[2] arrays = { "Image2d{float}[4] images", "Image2d{float}[] images" };
+    String[2] bodies = { "    uint index = 3;\n", "    uint index = inputs.use_backup != 0 ? 3 : inputs.target;\n" };
+    foreach (array : arrays) {
+        foreach (body : bodies) {
+            String text = string::tformat(FALLBACK_BODY, body).treplace("Image2d{float}[4] images", array);
+            String shader = string::tformat("module case_shader;\nimport c3sl;\n%s", text);
+            EntryReflection reflection = reflect_texts("module case_shared;\n", shader);
+            foreach (usage : reflection.resources) {
+                bool binding = usage.member_path.len == 0;
+                assert(usage.requires_conservative_tracking() == binding, "%s, %s: %s", array, body, usage.member_path);
+                assert(usage.is_resolved() && usage.writes() && !usage.reads());
+            }
+        }
+    }
+    String shader = "module case_shader;\nimport c3sl;\nImage2d{float} image @Binding(0, 0);\n"
+        +++ "fn void compute() @Compute @LocalSize(1, 1, 1) {\n"
+        +++ "    image.store({ 0, 0 }, { 1.0f, 1.0f, 1.0f, 1.0f });\n}\n";
+    EntryReflection reflection = reflect_texts("module case_shared;\n", shader);
+    assert(reflection.resources.len == 1 && !reflection.resources[0].requires_conservative_tracking());
 }
 
 const String VIEWS_BODY = "Texture2d{float}[] single @Binding(0, 0);\nTexture2dMs{float}[] multi @Binding(0, 0);\n"

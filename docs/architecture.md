@@ -989,6 +989,19 @@ resolution, and it never removes an element:
 An element without a reach flag and with the resolution `EXACT` is exact:
 one member, always used, at one place.
 
+Four methods of `c3sl::ResourceUsage` classify an element for the host.
+`reads()` is true for a `sampled`, `read`, or `atomic` access, and `writes()`
+for a `write` or `atomic` access, because an atomic operation reads and
+writes. A `query` alone is neither. `is_resolved()` is true unless the
+resolution is `UNRESOLVED`. `requires_conservative_tracking()` is true when
+the element stands for more than one resource, so the host must make each
+of them ready: an `UNRESOLVED` element, a `bounded` or `indirect` reach, or
+a `DESCRIPTOR` element without a path on a binding whose `array_count` is
+not 1. The last one comes from a literal index, such as `images[3]`: the
+table names the binding, not the element. A `conditional` reach or a
+`CONSERVATIVE` element of a member needs only the resource of its member.
+So an element that is not resolved always needs conservative tracking.
+
 The run-time compile returns the same list, and
 `destroy_compiled_shaders` frees its strings.
 
