@@ -949,6 +949,11 @@ bloom.c3sl:23:5: note: this operation requires storage read access
 
 The error points at the access, or at the call that passes the member to the
 function of the access. A member or a binding without a mode is not checked.
+A member is checked only when it alone makes the index. When the index can
+come from more than one member, for example from a local variable that holds
+one member and then another, the check does not know which member an access
+takes, so it reports nothing for the members. The reflection data still
+lists the access, as conservative, on each of them.
 `@IndirectAccess` is not a mode, and a query of the size needs no mode.
 
 With `--strict-access` (`CompileOptions.strict_access` in the run-time

@@ -26,8 +26,10 @@ struct AccessChecker {
 }
 
 <* Report each access of an entry point that the access attributes of its member or its binding do not allow
-   (language, section 7). With `strict`, also report each resource that run-time data selects, unless the binding
-   or a member that selects it is declared with `@IndirectAccess`. Run it after infer_access. *>
+   (language, section 7). A member is checked only when it alone makes the index: a local variable has the
+   members of all its stores, in any order, so a combined access may never take that member. With `strict`, also
+   report each resource that run-time data selects, unless the binding or a member that selects it is declared
+   with `@IndirectAccess`. Run it after infer_access. *>
 fn void check_access(Module* program, DiagnosticList* diagnostics, bool strict) {
     @pool() {
         AccessChecker checker = { .program = program, .diagnostics = diagnostics };
@@ -44,7 +46,7 @@ fn void check_access(Module* program, DiagnosticList* diagnostics, bool strict) 
 
 fn void AccessChecker.check_use(&self, AccessUse use) {
     Declaration? member = self.member_of(use);
-    if (try member) self.check_modes(use, member);
+    if (try member && !use.combined) self.check_modes(use, member);
     if (use.kind == MEMORY) return;
     Global* global = self.program.globals.get_ref((sz)use.global);
     self.check_modes(use, { global.access, global.span, global.name });

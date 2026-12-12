@@ -431,7 +431,11 @@ path of the origin: the member that holds the index, or the member that
 holds the pointer of a memory access. It compares the modes of the access
 with the modes that this member declares, and with the modes that the
 binding declares. A member or a binding that declares no mode is not
-checked. A mode that is missing is an error at the access, with a note at
+checked. A combined access is not checked against its members: a local
+variable has the parts of all its stores, in any order, so a variable that
+holds `source` and then `target` gives each access both members, and one
+of them is wrong. The binding is still checked, because each part selects
+the same binding. A mode that is missing is an error at the access, with a note at
 the declaration and a note that names the mode. The same error at the same
 place in a second entry point is reported one time. `query` and `indirect`
 are not checked: a query reads no contents, and `indirect` is not a mode.

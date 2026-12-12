@@ -223,9 +223,9 @@ fn void blend(BloomPush push @Push) @Compute @LocalSize(8, 8, 1) {
     store_storage(inputs.target, { 0, 0 }, fine + (coarse - fine) * inputs.scatter);
 }`;
 
-fn bool usage_is(ResourceUsage usage, UsageOrigin origin, String pointer_path, String member_path, UsageKind kind) {
-    return usage.origin == origin && usage.pointer_path == pointer_path && usage.member_path == member_path
-        && usage.kind == kind;
+<* True when `usage` has the place and the kind `expected`, as `GPU_POINTER root|sampler SAMPLER`. *>
+fn bool usage_is(ResourceUsage usage, String expected) {
+    return string::tformat("%s %s|%s %s", usage.origin, usage.pointer_path, usage.member_path, usage.kind) == expected;
 }
 
 fn bool usages_equal(ResourceUsage[] a, ResourceUsage[] b) {
@@ -257,15 +257,15 @@ fn void test_reflection_lists_the_resource_usages() @test {
         ResourceUsage[] usages = optimized.entry("blend").reflection.resources;
         assert(usages_equal(usages, plain.entry("blend").reflection.resources), "-O0 gives other usages");
         assert(usages.len == 4, "%d usages", usages.len);
-        assert(usage_is(usages[0], PUSH_CONSTANT, "", "root", BUFFER));
+        assert(usage_is(usages[0], "PUSH_CONSTANT |root BUFFER"));
         assert(usages[0].struct_name == "bloom_case::BloomPush" && usages[0].access == (AccessFlags) { .read = true });
-        assert(usage_is(usages[1], GPU_POINTER, "root", "sampler", SAMPLER));
+        assert(usage_is(usages[1], "GPU_POINTER root|sampler SAMPLER"));
         assert(usages[1].struct_name == "bloom_case::BloomInputs" && usages[1].offset == 8);
         assert(usages[1].binding == 2 && usages[1].access == (AccessFlags) { .sampled = true });
-        assert(usage_is(usages[2], GPU_POINTER, "root", "source", TEXTURE));
+        assert(usage_is(usages[2], "GPU_POINTER root|source TEXTURE"));
         assert(usages[2].access == (AccessFlags) { .sampled = true } && usages[2].dimension == IMAGE_2D);
         assert(usages[2].resolution == EXACT && usages[2].array_count == 1);
-        assert(usage_is(usages[3], GPU_POINTER, "root", "target", STORAGE_IMAGE));
+        assert(usage_is(usages[3], "GPU_POINTER root|target STORAGE_IMAGE"));
         assert(usages[3].access == (AccessFlags) { .read = true, .write = true } && usages[3].offset == 4);
         assert(usages[3].set == 0 && usages[3].binding == 1);
         c3slc::destroy_compiled_shaders(&optimized);
@@ -366,27 +366,29 @@ fn void expect_access_diagnostics(String text, String[] expected, bool strict = 
     }
 }
 
-fn String bloom_text(String source, String target, String sampler, String root, String heap = ACCESS_HEAP) {
-    return string::tformat("%s%s", heap, string::tformat(BLOOM_BODY, source, target, sampler, root));
+<* The bloom case with the attributes of `source`, `target`, `sampler`, and `root`, in this order. *>
+fn String bloom_text(String[4] attributes, String heap = ACCESS_HEAP) {
+    String body = string::tformat(BLOOM_BODY, attributes[0], attributes[1], attributes[2], attributes[3]);
+    return string::tformat("%s%s", heap, body);
 }
 
 fn void test_access_check_accepts_the_declared_modes() @test {
-    expect_access_diagnostics(bloom_text("@Sampled", "@StorageReadWrite", "@Sampled", "@StorageRead"), {});
-    expect_access_diagnostics(bloom_text("@IndirectAccess", "", "", ""), {});
+    expect_access_diagnostics(bloom_text({ "@Sampled", "@StorageReadWrite", "@Sampled", "@StorageRead" }), {});
+    expect_access_diagnostics(bloom_text({ "@IndirectAccess", "", "", "" }), {});
 }
 
 fn void test_access_check_reports_a_mode_that_is_not_declared() @test {
-    expect_access_diagnostics(bloom_text("@Sampled", "@StorageWrite", "@Sampled", ""), {
+    expect_access_diagnostics(bloom_text({ "@Sampled", "@StorageWrite", "@Sampled", "" }), {
         "error 21:5 read from a write-only resource",
         "note 16:65 'BloomInputs.target' is declared @StorageWrite",
         "note 21:5 this operation requires storage read access",
     });
-    expect_access_diagnostics(bloom_text("@Sampled", "@StorageRead", "@Sampled", ""), {
+    expect_access_diagnostics(bloom_text({ "@Sampled", "@StorageRead", "@Sampled", "" }), {
         "error 22:5 write to a read-only resource",
         "note 16:65 'BloomInputs.target' is declared @StorageRead",
         "note 22:5 this operation requires storage write access",
     });
-    expect_access_diagnostics(bloom_text("@StorageRead", "@Sampled @Atomic", "@Sampled", ""), {
+    expect_access_diagnostics(bloom_text({ "@StorageRead", "@Sampled @Atomic", "@Sampled", "" }), {
         "error 20:5 sample a resource that is not declared @Sampled",
         "note 16:35 'BloomInputs.source' is declared @StorageRead",
         "note 20:5 this operation requires sampled access",
@@ -400,14 +402,14 @@ fn void test_access_check_reports_a_mode_that_is_not_declared() @test {
 }
 
 fn void test_access_check_covers_pointers_and_bindings() @test {
-    expect_access_diagnostics(bloom_text("", "", "", "@StorageWrite"), {
+    expect_access_diagnostics(bloom_text({ "", "", "", "@StorageWrite" }), {
         "error 19:5 read from write-only GPU memory",
         "note 17:40 'BloomPush.root' is declared @StorageWrite",
         "note 19:5 this operation requires storage read access",
     });
     String heap = ACCESS_HEAP.replace(
         tmem, "storage_heap @Binding(0, 1);", "storage_heap @Binding(0, 1) @StorageRead;");
-    expect_access_diagnostics(bloom_text("", "", "", "", heap), {
+    expect_access_diagnostics(bloom_text({ "", "", "", "" }, heap), {
         "error 22:5 write to a read-only resource",
         "note 3:18 'storage_heap' is declared @StorageRead",
         "note 22:5 this operation requires storage write access",
@@ -488,7 +490,7 @@ fn EntryReflection bloom_reflection(String text, bool no_optimize = false, bool 
 
 fn void test_access_hash_follows_the_accesses() @test {
     @pool() {
-        String text = bloom_text("", "", "", "");
+        String text = bloom_text({ "", "", "", "" });
         EntryReflection first = bloom_reflection(text);
         assert(first.access_hash == bloom_reflection(text, no_optimize: true).access_hash, "-O0 changed the hash");
         assert(first.access_hash == bloom_reflection(text, debug_lines: true).access_hash, "-g changed the hash");
@@ -504,4 +506,74 @@ fn void test_access_hash_follows_the_accesses() @test {
         String other = text.treplace("load_storage(inputs.target,", "load_storage(inputs.source,");
         assert(first.access_hash != bloom_reflection(other).access_hash, "another member kept the hash");
     };
+}
+
+const String SHARED_INPUTS = "module case_shared;\nimport c3sl;\nstruct Inputs { %s }\n"
+    +++ "struct InputsPush { GpuPtr{Inputs} inputs; }\n";
+
+const String INPUTS_SHADER = "module case_shader;\nimport c3sl, case_shared;\n"
+    +++ "Texture2d{float}[] textures @Binding(0, 0);\nSampler samplers @Binding(0, 1);\n"
+    +++ "fn void compute(InputsPush push @Push) @Compute @LocalSize(1, 1, 1) {\n"
+    +++ "    Inputs inputs = push.inputs.load();\n"
+    +++ "    float[<4>] c = textures[inputs.%s].sample_lod(samplers, { 0.5f, 0.5f }, 0.0f);\n}\n";
+
+fn void test_access_hash_and_layout_hash_are_separate() @test {
+    String shared = string::tformat(SHARED_INPUTS, "uint first; uint second; float scale;");
+    String moved = string::tformat(SHARED_INPUTS, "float scale; uint first; uint second;");
+    EntryReflection base = reflect_texts(shared, string::tformat(INPUTS_SHADER, "first"));
+    EntryReflection layout = reflect_texts(moved, string::tformat(INPUTS_SHADER, "first"));
+    EntryReflection access = reflect_texts(shared, string::tformat(INPUTS_SHADER, "second"));
+    assert(base.layout_hash != layout.layout_hash, "an offset change kept the layout hash");
+    assert(base.access_hash == layout.access_hash, "an offset change changed the access hash");
+    assert(base.layout_hash == access.layout_hash, "an access change changed the layout hash");
+    assert(base.access_hash != access.access_hash, "an access change kept the access hash");
+}
+
+<* The texture usages of `shader`: the reflection data must keep each one, also past a limit of the analysis. *>
+fn String[] texture_usages(String shader) {
+    List{String} found;
+    found.tinit();
+    foreach (usage : reflect_texts("module case_shared;\n", shader).resources) {
+        if (usage.kind != TEXTURE) continue;
+        found.push(string::tformat("%s %s %s", usage.origin, usage.member_path, usage.resolution));
+    }
+    return found.array_view();
+}
+
+fn void test_access_past_a_limit_stays_used() @test {
+    DString parts;
+    parts.tinit();
+    parts.append("module case_shader;\nimport c3sl;\nTexture2d{float}[] textures @Binding(0, 0);\n"
+        "Sampler samplers @Binding(0, 1);\nstruct Ids { uint[40] ids; }\n"
+        "fn void compute(Ids ids @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(1, 1, 1) {\n"
+        "    uint t = 0;\n");
+    for (uint k = 0; k < 40; k++) parts.appendf("    if (id.x == %d) t = ids.ids[%d];\n", k, k);
+    parts.append("    float[<4>] c = textures[t].sample_lod(samplers, { 0.5f, 0.5f }, 0.0f);\n}\n");
+    String[] found = texture_usages(parts.str_view());
+    assert(found.len == 1 && found[0] == "DESCRIPTOR  UNRESOLVED", "40 members in one variable: %s", found);
+
+    DString chain;
+    chain.tinit();
+    chain.append("module case_shader;\nimport c3sl;\nTexture2d{float}[] textures @Binding(0, 0);\n"
+        "Sampler samplers @Binding(0, 1);\n");
+    for (uint k = 0; k < 24; k++) chain.appendf("struct Link%d { GpuPtr{Link%d} next; }\n", k, k + 1);
+    chain.append("struct Link24 { uint index; }\nstruct ChainPush { GpuPtr{Link0} head; }\n"
+        "fn void compute(ChainPush push @Push) @Compute @LocalSize(1, 1, 1) {\n    uint t = push.head.load()");
+    for (uint k = 0; k < 24; k++) chain.append(".next.load()");
+    chain.append(".index;\n    float[<4>] c = textures[t].sample_lod(samplers, { 0.5f, 0.5f }, 0.0f);\n}\n");
+    found = texture_usages(chain.str_view());
+    assert(found.len == 1 && found[0] == "DESCRIPTOR  UNRESOLVED", "a chain of 24 pointers: %s", found);
+}
+
+fn void test_access_check_skips_a_combined_member() @test {
+    expect_access_diagnostics(ACCESS_HEAP +++ `
+struct Inputs { TextureIndex source @Sampled; TextureIndex target @StorageWrite; SamplerIndex sampler; }
+struct ReusePush { GpuPtr{Inputs} root; }
+fn void compute(ReusePush push @Push) @Compute @LocalSize(1, 1, 1) {
+    Inputs inputs = push.root.load();
+    TextureIndex t = inputs.source;
+    float[<4>] c = sample_2d(t, inputs.sampler, { 0.5f, 0.5f });
+    t = inputs.target;
+    store_storage(t, { 0, 0 }, c);
+}`, {});
 }

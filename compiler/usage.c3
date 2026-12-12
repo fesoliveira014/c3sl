@@ -110,7 +110,7 @@ fn c3sl::ResourceUsage usage_of(BindingWriter* writer, ir::AccessUse use) {
                 break;
             }
             usage.origin = GPU_POINTER;
-            usage.struct_name = writer.host_name(use.type);
+            usage.struct_name = type_text(writer, use.type);
             usage.resolution = UNRESOLVED;
         case BUFFER:
             ir::Global* global = program.globals.get_ref((sz)use.global);
@@ -123,6 +123,14 @@ fn c3sl::ResourceUsage usage_of(BindingWriter* writer, ir::AccessUse use) {
         usage.reach.indirect = usage.pointer_path.contains("[]") || usage.pointer_path.contains("...");
     }
     return usage;
+}
+
+<* The full name of `type` as a host name, as text only: the binding gets no import for it. *>
+fn String type_text(BindingWriter* writer, TypeId type) {
+    sz imports = writer.modules.len();
+    String name = writer.host_name(type);
+    while (writer.modules.len() > imports) writer.modules.pop()!!;
+    return name;
 }
 
 <* Fill the fields of a usage of the binding `global` itself. *>
@@ -214,7 +222,7 @@ fn bool place_usage(BindingWriter* writer, uint origin, c3sl::ResourceUsage* usa
             usage.origin = GPU_POINTER;
             usage.pointer_path = pointer_path(writer, address, &usage.push_offset);
             if (pointee == check::POISON_TYPE) {
-                usage.struct_name = writer.host_name(value.type);
+                usage.struct_name = type_text(writer, value.type);
                 usage.resolution = CONSERVATIVE;
                 break;
             }
@@ -231,7 +239,7 @@ fn bool place_usage(BindingWriter* writer, uint origin, c3sl::ResourceUsage* usa
 <* Fill `struct_name`, `member_path`, `offset`, and `array_count` for the member at `steps` in `type`. *>
 fn void place_member(BindingWriter* writer, TypeId type, uint[] steps, c3sl::ResourceUsage* usage) {
     TypeTable* types = writer.types;
-    usage.struct_name = writer.host_name(type);
+    usage.struct_name = type_text(writer, type);
     DString path;
     path.tinit();
     ir::write_steps(&writer.compilation.program, type, steps, &path);
