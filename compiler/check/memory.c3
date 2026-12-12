@@ -1,6 +1,6 @@
 module c3slc::check @private;
 import std::collections::list;
-import c3slc, c3slc::syntax @public;
+import c3sl, c3slc, c3slc::syntax @public;
 
 const ulong BARRIER_MEMORY_BITS = 0x40 | 0x100 | 0x800;
 
@@ -41,7 +41,8 @@ enum AtomicKind {
 
 <* A module variable (language, section 16). `constant` is the initializer of a `tlocal` variable, an index + 1
    into `Checker.constants`, or 0 for the zero value. The outputs of a MESH_OUTPUT variable are `parts_count`
-   entries of `Checker.mesh_parts` from `parts_start`. *>
+   entries of `Checker.mesh_parts` from `parts_start`. A binding has the access modes of its access attributes in
+   `access`, and `span` is its name. *>
 struct GlobalInfo {
     uint symbol;
     String name;
@@ -55,6 +56,8 @@ struct GlobalInfo {
     uint attachment_index;
     uint parts_start;
     uint parts_count;
+    c3sl::AccessFlags access;
+    SourceSpan span;
 }
 
 // --- Module variables ---
@@ -93,6 +96,10 @@ fn uint Checker.read_global(&self, uint symbol, Decl decl, SourceSpan span) {
         return 0;
     }
     if (binding) return self.read_resource_global(symbol, decl, attributes, span);
+    if ((uint)self.access_flags(attributes) != 0) {
+        self.error(span, "an access attribute is for a struct member or a variable with '@Binding(set, binding)'");
+        return 0;
+    }
     if (self.find_tag(attributes, "c3sl.format")) {
         self.error(span, "'@Format' is for a storage image with '@Binding(set, binding)'");
         return 0;

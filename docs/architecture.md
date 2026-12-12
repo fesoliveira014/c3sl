@@ -245,6 +245,8 @@ flowchart TD
    `workgroup_barrier` call that a varying condition controls (language,
    section 17.4), and the access analysis finds the resources and the
    memory that each entry point uses (section "The access analysis" below).
+   The access check then reports each access that the access attributes do
+   not allow (language, section 7).
    `c3slc --check` runs the stages up to this one and writes no file.
 5. **Optimize.** The optimizer changes the IR of each function into a
    smaller IR with the same behavior. It runs after every check, so the
@@ -422,6 +424,21 @@ statement that can leave the block, is *conditional*.
 such as `access RESOURCE texture_heap sampled push.root->BloomInputs.source`.
 The path after `->` is the member that the address selects in the pointee.
 `[]` marks a run-time index, and `...` a repeated chain.
+
+The access check (`compiler/ir/access_check.c3`) reads the accesses of each
+entry point. For each access, it finds the deepest struct member on the
+path of the origin: the member that holds the index, or the member that
+holds the pointer of a memory access. It compares the modes of the access
+with the modes that this member declares, and with the modes that the
+binding declares. A member or a binding that declares no mode is not
+checked. A mode that is missing is an error at the access, with a note at
+the declaration and a note that names the mode. The same error at the same
+place in a second entry point is reported one time. `query` and `indirect`
+are not checked: a query reads no contents, and `indirect` is not a mode.
+With `--strict-access`, a resource access whose origin is unknown run-time
+data is an error, unless the binding, or a member that selects the same
+binding in the same entry point, declares `@IndirectAccess`. Memory at an
+unknown address is not an error, because a GPU address needs no binding.
 
 ### The optimizer
 
@@ -1325,8 +1342,11 @@ when it has code.
   pointers with run-time indexes, a walk through a linked list that ends, a
   varying index that stays unknown, a local variable that two branches set,
   an index that mixes a member and run-time data, buffer bindings, and
-  atomic operations. A copy of the texture heap of `gpu.c3l` in the test
-  text stands for the real library.
+  atomic operations. It also checks the resource usages of the reflection
+  data, the same with and without the optimizer, and the access check: each
+  missing mode on a member, a pointer member, and a binding, with its notes,
+  and `--strict-access` with and without `@IndirectAccess`. A copy of the
+  texture heap of `gpu.c3l` in the test text stands for the real library.
 - **Limits.** `test/unit/test_limits.c3` checks the error for code that
   nests too deep and for a type with 300000 suffixes, a compile of a chain of 4000 operators, of 4000 nested
   blocks, and of 1023 nested `if` statements, the error for 1024 nested `if`

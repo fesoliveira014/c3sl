@@ -162,6 +162,8 @@ fn uint Checker.read_resource_global(&self, uint symbol, Decl decl, AttributeSet
         .attachment_index = attachment_index,
         .set     = numbers[0],
         .binding = numbers[1],
+        .access  = self.access_flags(attributes),
+        .span    = span,
     });
     return (uint)self.globals.len();
 }
@@ -272,6 +274,8 @@ fn uint Checker.read_buffer_global(&self, uint symbol, Decl decl, AttributeSet a
         .dynamic = self.find_tag(attributes, "c3sl.offset") != null,
         .set     = numbers[0],
         .binding = numbers[1],
+        .access  = self.access_flags(attributes),
+        .span    = span,
     });
     return (uint)self.globals.len();
 }

@@ -870,12 +870,15 @@ C3 requires that the name of a user attribute starts with an uppercase letter.
 | `@Workgroup` | A global variable | One copy of the variable for each workgroup. Its invocations share it (section 16.2). |
 | `@Std430` | A struct | Always check this struct with the `std430` rules |
 
-### Access attributes (on a struct member)
+### Access attributes (on a struct member or a binding)
 
 An access attribute states how an entry point uses the resource or the memory
 that a struct member selects. The member holds the index of a resource in a
 resource array, or a `GpuPtr`. So its type is an integer, an enum, a
-bitstruct, a `GpuPtr`, or an array of them. Another type is an error.
+bitstruct, a `GpuPtr`, or an array of them. Another type is an error. A
+variable with `@Binding(set, binding)` can also have access attributes: they
+apply to each access of the binding. On another module variable, an access
+attribute is an error.
 
 | Attribute | Mode | Meaning |
 |---|---|---|
@@ -905,8 +908,6 @@ key. So a host reads each mode with `$reflect`:
 bool sampled = $reflect(BloomInputs.source).has_tag("c3sl.access.sampled");
 ```
 
-`c3slc` reads the access attributes on struct members only.
-
 `c3slc` also infers the accesses of each entry point, so the attributes
 are optional. It follows the value of each member through local variables,
 helper functions, returns, nested structs, array indexes, conditions, and
@@ -930,6 +931,28 @@ fn void blend(ComputePush{BloomInputs} push @Push) @Compute @LocalSize(8, 8, 1) 
 This example is not checked here, because it needs the types and the texture
 heap of `gpu.c3l`. `test/unit/test_access.c3` compiles the same code with a
 copy of that heap.
+
+When a member or a binding declares a mode, `c3slc` checks each access of
+it. An access that needs a mode that is not declared is an error. If
+`target` above is `@StorageWrite`, the `load_storage` call is an error:
+
+```
+bloom.c3sl:23:5: error: read from a write-only resource
+bloom.c3sl:18:56: note: 'BloomInputs.target' is declared @StorageWrite
+bloom.c3sl:23:5: note: this operation requires storage read access
+```
+
+The error points at the access, or at the call that passes the member to the
+function of the access. A member or a binding without a mode is not checked.
+`@IndirectAccess` is not a mode, and a query of the size needs no mode.
+
+With `--strict-access` (`CompileOptions.strict_access` in the run-time
+compile), an access of a resource that run-time data selects is an error.
+Examples are an index that comes from a built-in input, or an index that
+adds a member and a varying value. The compiler cannot list such a
+resource, so the host must make every element of the binding ready. The
+author accepts this with `@IndirectAccess` on the binding, or on a member
+that selects an element of the same binding in the same entry point.
 
 ## 8. Entry points
 

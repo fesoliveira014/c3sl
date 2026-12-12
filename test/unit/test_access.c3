@@ -319,3 +319,141 @@ fn void compute(ScenePush push @Push, uint[<3>] id @GlobalInvocationId) @Compute
         assert(lines[index] == line, "usage %d is '%s', not '%s':%s", index, lines[index], line, all.str_view());
     }
 }
+
+const String BLOOM_BODY = `
+struct BloomInputs { TextureIndex source %s; TextureIndex target %s; SamplerIndex sampler %s; float scatter; }
+struct BloomPush { GpuPtr{BloomInputs} root %s; }
+fn void blend(BloomPush push @Push) @Compute @LocalSize(8, 8, 1) {
+    BloomInputs inputs = push.root.load();
+    float[<4>] coarse = sample_2d(inputs.source, inputs.sampler, { 0.5f, 0.5f });
+    float[<4>] fine = load_storage(inputs.target, { 0, 0 });
+    store_storage(inputs.target, { 0, 0 }, fine + (coarse - fine) * inputs.scatter);
+}`;
+
+<* Check and lower `CHECK_PREFIX` + `text`, and return its diagnostics as `<severity> <line>:<column> <message>`,
+   with the line in `text`, in the temporary allocator. *>
+fn String[] access_diagnostics(String text, bool strict = false) {
+    Compilation compilation = check_text(string::tformat("%s%s", CHECK_PREFIX, text));
+    defer c3slc::destroy_compilation(&compilation);
+    assert_no_check_errors(&compilation);
+    compilation.checker.diagnostics = &compilation.diagnostics;
+    compilation.checker.sources = &compilation.sources;
+    compilation.strict_access = strict;
+    (void)c3slc::lower_modules(&compilation);
+    List{String} found;
+    found.tinit();
+    foreach (diagnostic : compilation.diagnostics.items) {
+        SourcePosition at = c3slc::position_of(&compilation.sources, diagnostic.span.source, diagnostic.span.offset);
+        String severity = diagnostic.severity == ERROR ? "error" : diagnostic.severity == NOTE ? "note" : "warning";
+        found.push(string::tformat("%s %d:%d %s", severity, at.line - 2, at.column, diagnostic.message));
+    }
+    return found.array_view();
+}
+
+fn void expect_access_diagnostics(String text, String[] expected, bool strict = false) {
+    String[] found = access_diagnostics(text, strict);
+    DString all;
+    all.tinit();
+    foreach (line : found) all.appendf("\n  %s", line);
+    assert(found.len == expected.len, "%d diagnostics, not %d:%s", found.len, expected.len, all.str_view());
+    foreach (index, line : expected) {
+        assert(found[index] == line, "diagnostic %d is '%s', not '%s':%s", index, found[index], line, all.str_view());
+    }
+}
+
+fn String bloom_text(String source, String target, String sampler, String root, String heap = ACCESS_HEAP) {
+    return string::tformat("%s%s", heap, string::tformat(BLOOM_BODY, source, target, sampler, root));
+}
+
+fn void test_access_check_accepts_the_declared_modes() @test {
+    expect_access_diagnostics(bloom_text("@Sampled", "@StorageReadWrite", "@Sampled", "@StorageRead"), {});
+    expect_access_diagnostics(bloom_text("@IndirectAccess", "", "", ""), {});
+}
+
+fn void test_access_check_reports_a_mode_that_is_not_declared() @test {
+    expect_access_diagnostics(bloom_text("@Sampled", "@StorageWrite", "@Sampled", ""), {
+        "error 21:5 read from a write-only resource",
+        "note 16:65 'BloomInputs.target' is declared @StorageWrite",
+        "note 21:5 this operation requires storage read access",
+    });
+    expect_access_diagnostics(bloom_text("@Sampled", "@StorageRead", "@Sampled", ""), {
+        "error 22:5 write to a read-only resource",
+        "note 16:65 'BloomInputs.target' is declared @StorageRead",
+        "note 22:5 this operation requires storage write access",
+    });
+    expect_access_diagnostics(bloom_text("@StorageRead", "@Sampled @Atomic", "@Sampled", ""), {
+        "error 20:5 sample a resource that is not declared @Sampled",
+        "note 16:35 'BloomInputs.source' is declared @StorageRead",
+        "note 20:5 this operation requires sampled access",
+        "error 21:5 read from a resource that is not declared for storage reads",
+        "note 16:69 'BloomInputs.target' is declared @Sampled, @Atomic",
+        "note 21:5 this operation requires storage read access",
+        "error 22:5 write to a resource that is not declared for storage writes",
+        "note 16:69 'BloomInputs.target' is declared @Sampled, @Atomic",
+        "note 22:5 this operation requires storage write access",
+    });
+}
+
+fn void test_access_check_covers_pointers_and_bindings() @test {
+    expect_access_diagnostics(bloom_text("", "", "", "@StorageWrite"), {
+        "error 19:5 read from write-only GPU memory",
+        "note 17:40 'BloomPush.root' is declared @StorageWrite",
+        "note 19:5 this operation requires storage read access",
+    });
+    String heap = ACCESS_HEAP.replace(
+        tmem, "storage_heap @Binding(0, 1);", "storage_heap @Binding(0, 1) @StorageRead;");
+    expect_access_diagnostics(bloom_text("", "", "", "", heap), {
+        "error 22:5 write to a read-only resource",
+        "note 3:18 'storage_heap' is declared @StorageRead",
+        "note 22:5 this operation requires storage write access",
+    });
+    expect_check_error(
+        "uint counter @StorageRead;", "an access attribute is for a struct member or a variable with '@Binding",
+        "counter");
+}
+
+const String STRICT_CASE = `
+struct Inputs { TextureIndex base %s; SamplerIndex sampler; }
+struct StrictPush { GpuPtr{Inputs} root; }
+fn void compute(StrictPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(1, 1, 1) {
+    Inputs inputs = push.root.load();
+    TextureIndex mixed = { .value = inputs.base.value + id.x };
+    float[<4>] c = sample_2d(mixed, inputs.sampler, { 0.5f, 0.5f });
+    store_storage(inputs.base, { 0, 0 }, c);
+}`;
+
+fn void test_strict_access_needs_indirect_access_for_run_time_data() @test {
+    String text = string::tformat("%s%s", ACCESS_HEAP, string::tformat(STRICT_CASE, ""));
+    expect_access_diagnostics(text, {});
+    expect_access_diagnostics(text, {
+        "error 21:5 run-time data that the compiler cannot follow selects the element of 'texture_heap' "
+        "('--strict-access')",
+        "note 2:20 declare 'texture_heap', or a member that selects its element, with '@IndirectAccess'",
+    }, strict: true);
+    String indirect = string::tformat("%s%s", ACCESS_HEAP, string::tformat(STRICT_CASE, "@IndirectAccess"));
+    expect_access_diagnostics(indirect, {}, strict: true);
+    String heap = ACCESS_HEAP.replace(
+        tmem, "texture_heap @Binding(0, 0);", "texture_heap @Binding(0, 0) @IndirectAccess;");
+    expect_access_diagnostics(string::tformat("%s%s", heap, string::tformat(STRICT_CASE, "")), {}, strict: true);
+}
+
+fn void test_compile_shaders_with_strict_access() @test {
+    @pool() {
+        DString messages;
+        messages.tinit();
+        String text = string::tformat(
+            "module strict_case;\nimport c3sl;\n%s%s", ACCESS_HEAP, string::tformat(STRICT_CASE, ""));
+        SourceText[1] texts = { { .path = "memory/strict_case.c3sl", .text = text } };
+        String[1] dirs = { "lib/c3sl.c3l" };
+        CompileOptions options = { .texts = texts[..], .search_dirs = dirs[..] };
+        CompiledShaders shaders = c3slc::compile_shaders(mem, &options, &messages)!!;
+        c3slc::destroy_compiled_shaders(&shaders);
+        options.strict_access = true;
+        if (catch err = c3slc::compile_shaders(mem, &options, &messages)) {
+            assert(err == c3slc::SOURCE_ERRORS);
+            assert(messages.str_view().contains("('--strict-access')"), "%s", messages);
+        } else {
+            unreachable("strict access accepted an index from run-time data");
+        }
+    };
+}

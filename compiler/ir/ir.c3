@@ -1,6 +1,6 @@
 module c3slc::ir;
 import std::collections::list;
-import c3slc, c3slc::check @public;
+import c3sl, c3slc, c3slc::check @public;
 
 typedef ValueId = uint;
 typedef SlotId = uint;
@@ -187,7 +187,8 @@ struct Slot {
 }
 
 <* A module variable. `constant` is the first value of a `tlocal` variable, an index + 1 into
-   `Module.constants`, or 0 for zero. `noinit` is set for a workgroup variable without a first value. *>
+   `Module.constants`, or 0 for zero. `noinit` is set for a workgroup variable without a first value. A binding
+   has the access modes of its access attributes in `access`, and `span` is its name. *>
 struct Global {
     String name;
     TypeId type;
@@ -200,6 +201,8 @@ struct Global {
     uint attachment_index;
     uint parts_start;
     uint parts_count;
+    c3sl::AccessFlags access;
+    SourceSpan span;
 }
 
 <* A parameter. With `by_pointer`, the caller passes the memory of one of its slots of the type `type`. The
