@@ -56,6 +56,21 @@ bitstruct DeviceFeatures : ulong {
     bool fragment_shader_barycentric;
 }
 
+<* A set of access modes of a resource or of GPU memory (language, section 7). A struct member declares them with
+   the access attributes, and c3slc infers them from the operations of an entry point. `sampled` is a read through
+   a texture, a uniform texel buffer, or an input attachment, or the use of a sampler. `read`, `write`, and
+   `atomic` are operations on a storage image, a storage texel buffer, or memory. `indirect` is only declared:
+   run-time data selects the resource. `query` is only inferred: the entry point reads only the size, the levels,
+   or the samples of the resource. *>
+bitstruct AccessFlags : uint {
+    bool sampled;
+    bool read;
+    bool write;
+    bool atomic;
+    bool indirect;
+    bool query;
+}
+
 <* One `@Binding` variable that an entry point uses. `count` is the length of a resource array, 1 for one
    resource, and 0 for an array without a length. `descriptor_type` is a VkDescriptorType value. *>
 struct ReflectedBinding {

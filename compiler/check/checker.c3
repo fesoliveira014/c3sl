@@ -1,6 +1,6 @@
 module c3slc::check @private;
 import std::collections::list, std::collections::map;
-import c3slc, c3slc::syntax @public;
+import c3sl, c3slc, c3slc::syntax @public;
 
 const uint NO_SYMBOL = uint::max;
 const uint MAX_ATTRIBUTE_DEPTH = 8;
@@ -809,7 +809,8 @@ fn bool Checker.layout_struct(&self, TypeId id) {
                 ok = false;
             }
         }
-        members.push({ .name = name, .type = type, .offset = offset, .span = span });
+        c3sl::AccessFlags access = self.member_access(member_attributes, type);
+        members.push({ .name = name, .type = type, .offset = offset, .span = span, .access = access });
         offset += member_type.size;
         if (member_alignment > alignment) alignment = member_alignment;
     }
@@ -950,6 +951,37 @@ fn void Checker.read_attribute(
             site:      site,
         );
     }
+}
+
+<* The access modes of the access attributes in `set` (language, section 7). *>
+fn c3sl::AccessFlags Checker.access_flags(&self, AttributeSet set) {
+    c3sl::AccessFlags flags;
+    for (uint i = set.tags_start; i < set.tags_start + set.tags_count; i++) {
+        switch (self.tags[i].key) {
+            case "c3sl.access.sampled": flags.sampled = true;
+            case "c3sl.access.read": flags.read = true;
+            case "c3sl.access.write": flags.write = true;
+            case "c3sl.access.atomic": flags.atomic = true;
+            case "c3sl.access.indirect": flags.indirect = true;
+            default: break;
+        }
+    }
+    return flags;
+}
+
+<* The access modes of a struct member of the type `type` with the attributes `set`. A member with an access
+   attribute holds a resource index or a GPU pointer, so its type must be able to hold one. *>
+fn c3sl::AccessFlags Checker.member_access(&self, AttributeSet set, TypeId type) {
+    c3sl::AccessFlags flags = self.access_flags(set);
+    if ((uint)flags == 0 || self.types.can_select(type)) return flags;
+    for (uint i = set.tags_start; i < set.tags_start + set.tags_count; i++) {
+        if (!self.tags[i].key.starts_with("c3sl.access.")) continue;
+        self.error(
+            self.tags[i].span, "an access attribute needs a member that holds a resource index or a GPU pointer: an "
+            "integer, an enum, a bitstruct, a 'GpuPtr', or an array of them");
+        break;
+    }
+    return {};
 }
 
 <* The value of an argument in an attribute. Inside an attribute definition, a parameter name stands for

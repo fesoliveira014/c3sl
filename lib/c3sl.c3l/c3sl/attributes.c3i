@@ -87,3 +87,10 @@ attrdef @Format(format)        = @tag("c3sl.format", format);
 attrdef @AttachmentIndex(index) = @tag("c3sl.attachment_index", index);
 attrdef @Workgroup             = @tag("c3sl.storage", "workgroup");
 attrdef @Std430                = @tag("c3sl.layout", "std430");
+
+attrdef @Sampled          = @tag("c3sl.access.sampled", true);
+attrdef @StorageRead      = @tag("c3sl.access.read", true);
+attrdef @StorageWrite     = @tag("c3sl.access.write", true);
+attrdef @StorageReadWrite = @StorageRead, @StorageWrite;
+attrdef @Atomic           = @tag("c3sl.access.atomic", true);
+attrdef @IndirectAccess   = @tag("c3sl.access.indirect", true);

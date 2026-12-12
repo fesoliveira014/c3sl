@@ -870,6 +870,43 @@ C3 requires that the name of a user attribute starts with an uppercase letter.
 | `@Workgroup` | A global variable | One copy of the variable for each workgroup. Its invocations share it (section 16.2). |
 | `@Std430` | A struct | Always check this struct with the `std430` rules |
 
+### Access attributes (on a struct member)
+
+An access attribute states how an entry point uses the resource or the memory
+that a struct member selects. The member holds the index of a resource in a
+resource array, or a `GpuPtr`. So its type is an integer, an enum, a
+bitstruct, a `GpuPtr`, or an array of them. Another type is an error.
+
+| Attribute | Mode | Meaning |
+|---|---|---|
+| `@Sampled` | `sampled` | A read through a texture, a uniform texel buffer, or an input attachment |
+| `@StorageRead` | `read` | A read of a storage image, a storage texel buffer, or memory |
+| `@StorageWrite` | `write` | A write of a storage image, a storage texel buffer, or memory |
+| `@StorageReadWrite` | `read`, `write` | The shader reads the contents and changes them |
+| `@Atomic` | `atomic` | An atomic operation |
+| `@IndirectAccess` | `indirect` | Run-time data selects the resource, so the compiler cannot find it |
+
+```c3
+struct BloomInputs {
+    uint source @Sampled;
+    uint target @StorageReadWrite;
+    uint sampler;
+    float scatter;
+}
+```
+
+The attributes are optional. A member can have more than one, so the modes
+form a set: `c3sl::AccessFlags`. Each mode has its own tag key, from
+`c3sl.access.sampled` to `c3sl.access.indirect`, with the value `true`. One
+key for each mode is necessary, because `c3c` keeps only the last tag of a
+key. So a host reads each mode with `$reflect`:
+
+```c3
+bool sampled = $reflect(BloomInputs.source).has_tag("c3sl.access.sampled");
+```
+
+`c3slc` reads the access attributes on struct members only.
+
 ## 8. Entry points
 
 ### 8.1 General rules
