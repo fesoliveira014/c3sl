@@ -176,6 +176,18 @@ fn void append_usage(DString* text, c3sl::ResourceUsage* usage) {
     if (usage.multisampled) text.append("            .multisampled = true,\n");
     if (usage.format.len > 0) text.appendf("            .format = \"%s\",\n", usage.format);
     text.appendf("            .resolution = %s,\n", usage.resolution);
+    if ((char)usage.reach != 0) {
+        text.append("            .reach = {");
+        String reach_separator = " ";
+        char reach_bits = (char)usage.reach;
+        $foreach $i, $member : c3sl::AccessReach::members:
+            if (reach_bits & 1 << $i) {
+                text.appendf("%s.%s = true", reach_separator, $member.name);
+                reach_separator = ", ";
+            }
+        $endforeach
+        text.append(" },\n");
+    }
     text.appendf("            .array_count = %d,\n        },\n", usage.array_count);
 }
 

@@ -914,7 +914,12 @@ helper functions, returns, nested structs, array indexes, conditions, and
 chains of GPU pointers. It does not depend on the optimizer, so the result
 is the same with `-O0`. The reflection data lists each member that selects
 a resource or holds a pointer, with the modes of its accesses (architecture,
-section 8). For this entry point, with `TextureIndex` and `SamplerIndex`
+section 8). Each element says how sure the compiler is: exact,
+conservative, or unresolved. It also says whether the accesses are
+conditional, whether a run-time index selects in an array of known length
+(bounded), and whether a chain of pointers with run-time indexes reaches the
+member (indirect). An access that the compiler cannot follow is never left
+out: it marks every resource of its binding as used. For this entry point, with `TextureIndex` and `SamplerIndex`
 indexes into resource arrays, `source` is `sampled`, `target` is `read` and
 `write`, and `sampler` is `sampled`. `scatter` selects nothing, so it is not
 in the list.

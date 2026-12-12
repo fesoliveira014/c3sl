@@ -919,6 +919,7 @@ their modes to one element. The elements are in the order of `origin`,
 | `access` | The modes of all the accesses, as `c3sl::AccessFlags` |
 | `dimension`, `multisampled`, `format` | The image of a resource. `format` is the `@Format` name of a storage image. |
 | `resolution` | `EXACT`, `CONSERVATIVE`, or `UNRESOLVED` |
+| `reach` | `conditional`, `bounded`, and `indirect`, as `c3sl::AccessReach` |
 | `array_count` | The length of the array that a run-time index selects in, or 1. For a binding without a path: its count, 0 for an array without a length. |
 
 A member that holds a pointer gets a `BUFFER` element for the memory that
@@ -937,6 +938,25 @@ the compiler cannot follow selects the resource, such as a varying input or
 an index that mixes a member and other data. Such an element has the
 binding and no path. The host must then treat every resource of that
 binding as used: uncertainty never means that a resource is unused.
+
+`reach` says how an element reaches its resource. It adds to the
+resolution, and it never removes an element:
+
+- `conditional`: each access of the element runs only under a condition,
+  in an `if`, a `switch`, or a loop, or after a statement that can leave the
+  block. The entry point can use the resource, but it may not. One access
+  without a condition makes the element unconditional.
+- `bounded`: a run-time index selects in an array of `array_count`
+  members, as `cascades[]` in a `uint[4]`. The element stands for each of
+  the 4 members.
+- `indirect`: a chain of GPU pointers with a run-time index, or a chain that
+  repeats a type, reaches the struct, as
+  `scene->instances[]->materials[]`. The element stands for the member in
+  each struct that the chain can reach, so the host must look at the data to
+  find the resources.
+
+An element without a reach flag and with the resolution `EXACT` is exact:
+one member, always used, at one place.
 
 The run-time compile returns the same list, and
 `destroy_compiled_shaders` frees its strings.
@@ -1343,7 +1363,8 @@ when it has code.
   varying index that stays unknown, a local variable that two branches set,
   an index that mixes a member and run-time data, buffer bindings, and
   atomic operations. It also checks the resource usages of the reflection
-  data, the same with and without the optimizer, and the access check: each
+  data, with their resolution and reach flags, the same with and without
+  the optimizer, and the access check: each
   missing mode on a member, a pointer member, and a binding, with its notes,
   and `--strict-access` with and without `@IndirectAccess`. A copy of the
   texture heap of `gpu.c3l` in the test text stands for the real library.

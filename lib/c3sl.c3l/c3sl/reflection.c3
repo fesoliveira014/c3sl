@@ -114,6 +114,17 @@ enum AccessResolution : char {
     UNRESOLVED,
 }
 
+<* How a resource usage reaches its resource or memory (language, section 7). `conditional`: every access runs
+   only under a condition, so the entry point may not use it. `bounded`: a run-time index selects in an array of
+   `array_count` elements, so the usage stands for each of them. `indirect`: a chain of GPU pointers with a
+   run-time index, or a chain that repeats a type, reaches the struct, so the usage stands for each struct that
+   the chain can reach. *>
+bitstruct AccessReach : char {
+    bool conditional;
+    bool bounded;
+    bool indirect;
+}
+
 <* One resource or memory that an entry point uses, and the member that selects it (language, section 7).
    `origin` says where the member is. A DESCRIPTOR usage with an empty `member_path` is the binding
    `origin_set`, `origin_binding` itself; with a path, it is a member of that buffer binding. A PUSH_CONSTANT
@@ -123,7 +134,7 @@ enum AccessResolution : char {
    `struct_name` is the full name of the type that `member_path` starts in, and `offset` the offset of the member
    in it. `[]` in a path marks a run-time index. `kind` is what the usage reads or writes; a resource has its
    binding in `set` and `binding`. `dimension`, `multisampled`, and `format` describe an image; `format` is the
-   `@Format` name of a storage image, or empty. `array_count` is the length of the array that a run-time index
+   `@Format` name of a storage image, or empty. `reach` says how the usage reaches the resource. `array_count` is the length of the array that a run-time index
    selects in, or 1, or for a DESCRIPTOR usage without a path the count of the binding (0 for an array without a
    length). *>
 struct ResourceUsage {
@@ -143,6 +154,7 @@ struct ResourceUsage {
     bool multisampled;
     String format;
     AccessResolution resolution;
+    AccessReach reach;
     uint array_count;
 }
 

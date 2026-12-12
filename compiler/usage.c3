@@ -42,6 +42,9 @@ fn void add_usage(List{c3sl::ResourceUsage}* usages, c3sl::ResourceUsage usage) 
         if (!same_usage(other, &usage)) continue;
         other.access = (c3sl::AccessFlags)((uint)other.access | (uint)usage.access);
         if (usage.resolution.ordinal > other.resolution.ordinal) other.resolution = usage.resolution;
+        other.reach.conditional &= usage.reach.conditional;
+        other.reach.bounded |= usage.reach.bounded;
+        other.reach.indirect |= usage.reach.indirect;
         return;
     }
     usages.push(usage);
@@ -70,7 +73,7 @@ fn int compare_usages(c3sl::ResourceUsage* a, c3sl::ResourceUsage* b) {
 <* The usage of one access, with its strings in the temporary allocator. *>
 fn c3sl::ResourceUsage usage_of(BindingWriter* writer, ir::AccessUse use) {
     ir::Module* program = &writer.compilation.program;
-    c3sl::ResourceUsage usage = { .access = use.access, .array_count = 1 };
+    c3sl::ResourceUsage usage = { .access = use.access, .array_count = 1, .reach.conditional = use.conditional };
     switch (use.kind) {
         case RESOURCE:
             ir::Global* global = program.globals.get_ref((sz)use.global);
@@ -95,6 +98,9 @@ fn c3sl::ResourceUsage usage_of(BindingWriter* writer, ir::AccessUse use) {
             descriptor_usage(program.types, global, &usage);
             usage.set = global.set;
             usage.binding = global.binding;
+    }
+    if (usage.origin == GPU_POINTER) {
+        usage.reach.indirect = usage.pointer_path.contains("[]") || usage.pointer_path.contains("...");
     }
     return usage;
 }
@@ -219,6 +225,7 @@ fn void place_member(BindingWriter* writer, TypeId type, uint[] steps, c3sl::Res
             offset += types.members_of(flat)[step].offset;
         } else if ((info.kind == ARRAY || info.kind == VECTOR) && step == ir::DYNAMIC_STEP) {
             usage.array_count = info.length;
+            usage.reach.bounded = info.length > 0;
         } else if (info.kind == ARRAY || info.kind == VECTOR) {
             offset += step * types.get(info.element).size;
         }
