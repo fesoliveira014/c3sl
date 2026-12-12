@@ -1686,6 +1686,7 @@ fn TypeId Checker.check_index(&self, Context context, ExprId id, Expr expr) {
         if (!self.convert(context, expr.b, UINT_TYPE)) return POISON_TYPE;
         TypeId pointee = self.types.args_of(base)[0];
         if (!self.check_gpu_type(pointee, span)) return POISON_TYPE;
+        if (!self.check_pointer_alignment(pointee, span)) return POISON_TYPE;
         facts = self.facts(context.file, id);
         facts.ref = GPU_ELEMENT;
         facts.assignable = !info.is_read_only;
@@ -2293,6 +2294,9 @@ fn TypeId Checker.check_method_call(&self, Context context, ExprId id, Expr expr
     }
     TypeId pointee = self.types.args_of(receiver)[0];
     if (!self.check_gpu_type(pointee, span)) return POISON_TYPE;
+    if ((operation == GPU_LOAD || operation == GPU_STORE) && !self.check_pointer_alignment(pointee, span)) {
+        return POISON_TYPE;
+    }
     uint function = self.function_of(symbol, receiver);
     bool args_valid = self.check_args(
         context:     context,
@@ -2313,10 +2317,12 @@ fn TypeId Checker.check_method_call(&self, Context context, ExprId id, Expr expr
 fn bool Checker.check_args(&self, Context context, ExprId call, uint function, uint[] args, uint first_param) {
     SyntaxTree* tree = self.tree(context.file);
     FunctionInfo info = self.functions[function];
-    ParamInfo[] params = self.params.array_view()[info.params_start + first_param:info.params_count - first_param];
+    // A nested call can add a signature and grow self.params while an argument is checked.
+    uint start = info.params_start + first_param;
+    uint count = info.params_count - first_param;
     bool[32] given;
     SourceSpan call_span = self.expr_span(context.file, call);
-    if (params.len > given.len) {
+    if (count > given.len) {
         self.error(call_span, "c3sl supports at most %d parameters", given.len);
         return false;
     }
@@ -2336,11 +2342,11 @@ fn bool Checker.check_args(&self, Context context, ExprId call, uint function, u
         }
         if (item.kind == NAMED_ARG) {
             String name = tree.text(item.token);
-            param = params.len;
-            foreach (index, &candidate : params) {
+            param = count;
+            foreach (index, &candidate : self.params.array_view()[start:count]) {
                 if (candidate.name == name) param = (usz)index;
             }
-            if (param == params.len) {
+            if (param == count) {
                 self.error(span, "the function has no parameter '%s'", name);
                 self.current.pointer_allowed = true;
                 self.check_expr(context, item.a);
@@ -2362,49 +2368,51 @@ fn bool Checker.check_args(&self, Context context, ExprId call, uint function, u
         } else {
             position++;
         }
-        if (param >= params.len) {
-            self.error(span, "too many arguments: the function takes %d", params.len);
+        if (param >= count) {
+            self.error(span, "too many arguments: the function takes %d", count);
             ok = false;
             break;
         }
+        TypeId expected = self.params[(sz)(start + param)].type;
         if (given[param]) {
-            self.error(span, "the parameter '%s' already has an argument", params[param].name);
+            self.error(span, "the parameter '%s' already has an argument", self.params[(sz)(start + param)].name);
             ok = false;
         }
         given[param] = true;
-        self.current.pointer_allowed = self.types.kind(params[param].type) == POINTER;
-        self.current.resource_allowed = self.types.kind(params[param].type) == RESOURCE;
-        TypeId type = self.check_expr(context, value, params[param].type);
+        self.current.pointer_allowed = self.types.kind(expected) == POINTER;
+        self.current.resource_allowed = self.types.kind(expected) == RESOURCE;
+        TypeId type = self.check_expr(context, value, expected);
         // A `void*` parameter of a built-in function takes any local pointer (language, section 8.5).
-        bool any_pointer = info.is_builtin && params[param].type == self.types.pointer(VOID_TYPE) &&
+        bool any_pointer = info.is_builtin && expected == self.types.pointer(VOID_TYPE) &&
             self.types.kind(type) == POINTER;
         if (any_pointer) {
             self.facts(context.file, value).target = type;
-        } else if (type == POISON_TYPE || !self.convert(context, value, params[param].type)) {
+        } else if (type == POISON_TYPE || !self.convert(context, value, expected)) {
             ok = false;
         }
-        if (ok && self.current.active && self.types.kind(params[param].type) == POINTER) {
+        if (ok && self.current.active && self.types.kind(expected) == POINTER) {
             self.pointer_args.push({
                 .caller = self.current.function,
                 .file   = context.file,
                 .value  = value,
-                .param  = info.params_start + first_param + (uint)param,
+                .param  = start + (uint)param,
             });
         }
         if (item.kind == NAMED_ARG) {
             ExprFacts* facts = self.facts(context.file, (ExprId)arg);
             facts.type = type;
-            facts.target = params[param].type;
+            facts.target = expected;
         }
     }
-    foreach (index, &param : params) {
+    for (uint index = 0; index < count; index++) {
         if (given[index]) continue;
+        ParamInfo param = self.params[(sz)(start + index)];
         if (param.default_value == syntax::NO_EXPR) {
             self.error(call_span, "the argument for '%s' is missing", param.name);
             ok = false;
             continue;
         }
-        if (!self.check_default(function, first_param + (uint)index)) ok = false;
+        if (!self.check_default(function, first_param + index)) ok = false;
     }
     return ok;
 }
