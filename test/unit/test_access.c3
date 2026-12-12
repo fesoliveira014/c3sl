@@ -462,3 +462,46 @@ fn void test_compile_shaders_with_strict_access() @test {
         }
     };
 }
+
+<* The reflection of the entry point `blend` of the module `bloom_case` with the body `text`, compiled from
+   memory with `options`. *>
+fn EntryReflection bloom_reflection(String text, bool no_optimize = false, bool debug_lines = false) {
+    DString messages;
+    messages.tinit();
+    String[1] dirs = { "lib/c3sl.c3l" };
+    String source = string::tformat("module bloom_case;\nimport c3sl;\n%s", text);
+    SourceText[1] texts = { { .path = "memory/bloom_case.c3sl", .text = source } };
+    CompileOptions options = {
+        .texts       = texts[..],
+        .search_dirs = dirs[..],
+        .no_optimize = no_optimize,
+        .debug_lines = debug_lines,
+    };
+    CompiledShaders shaders = c3slc::compile_shaders(mem, &options, &messages)!!;
+    defer c3slc::destroy_compiled_shaders(&shaders);
+    EntryReflection reflection = shaders.entry("blend").reflection;
+    reflection.resources = {};
+    reflection.bindings = {};
+    reflection.push_pointers = {};
+    return reflection;
+}
+
+fn void test_access_hash_follows_the_accesses() @test {
+    @pool() {
+        String text = bloom_text("", "", "", "");
+        EntryReflection first = bloom_reflection(text);
+        assert(first.access_hash == bloom_reflection(text, no_optimize: true).access_hash, "-O0 changed the hash");
+        assert(first.access_hash == bloom_reflection(text, debug_lines: true).access_hash, "-g changed the hash");
+        String body = text.treplace("(coarse - fine) * inputs.scatter", "(coarse - fine) * inputs.scatter * 2.0f");
+        assert(first.access_hash == bloom_reflection(body).access_hash, "a change of the arithmetic changed the hash");
+        String moved = text.treplace("float scatter; }", "}").treplace("struct BloomInputs { ",
+            "struct BloomInputs { float scatter; ");
+        EntryReflection reordered = bloom_reflection(moved);
+        assert(first.access_hash == reordered.access_hash, "a change of the offsets changed the access hash");
+        String no_store = text.treplace(
+            "store_storage(inputs.target, { 0, 0 }, fine + (coarse - fine) * inputs.scatter);", "");
+        assert(first.access_hash != bloom_reflection(no_store).access_hash, "a removed store kept the hash");
+        String other = text.treplace("load_storage(inputs.target,", "load_storage(inputs.source,");
+        assert(first.access_hash != bloom_reflection(other).access_hash, "another member kept the hash");
+    };
+}

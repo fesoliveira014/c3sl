@@ -125,6 +125,7 @@ fn void append_reflection(DString* text, String name, c3sl::EntryReflection* ref
     }
     text.appendf("    .needs_scalar_block_layout = %s,\n", reflection.needs_scalar_block_layout);
     text.appendf("    .layout_hash               = 0x%016x,\n", reflection.layout_hash);
+    text.appendf("    .access_hash               = 0x%016x,\n", reflection.access_hash);
     if (reflection.bindings.len > 0) {
         text.append("    .bindings                  = {\n");
         foreach (binding : reflection.bindings) {

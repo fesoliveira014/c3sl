@@ -34,6 +34,26 @@ fn void free_usages(c3sl::ResourceUsage[] usages, Allocator allocator) {
     if (usages.len > 0) alloc::free(allocator, usages.ptr);
 }
 
+<* The access hash of the sorted `usages`: the 64-bit FNV-1a hash of a text with one line for each usage, with
+   every field but `offset` and `push_offset`, which belong to the layout hash. *>
+fn ulong access_hash(c3sl::ResourceUsage[] usages) {
+    ulong hash = FNV_OFFSET_BASIS;
+    @pool() {
+        foreach (usage : usages) {
+            String line = string::tformat(
+                "%s %d.%d %s|%s|%s %s %d.%d %x %s %s %s %s %x %d\n", usage.origin, usage.origin_set,
+                usage.origin_binding, usage.pointer_path, usage.struct_name, usage.member_path, usage.kind, usage.set,
+                usage.binding, (uint)usage.access, usage.dimension, usage.multisampled, usage.format, usage.resolution,
+                (char)usage.reach, usage.array_count);
+            foreach (c : line) {
+                hash ^= c;
+                hash *= FNV_PRIME;
+            }
+        }
+    };
+    return hash;
+}
+
 fn String copy_text(String text, Allocator allocator) => text.len == 0 ? "" : text.copy(allocator);
 
 <* Add `usage` to `usages`, or add its modes to the usage of the same place and the same resource. *>

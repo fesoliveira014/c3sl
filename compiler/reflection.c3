@@ -98,6 +98,7 @@ fn c3sl::EntryReflection entry_reflection(Compilation* compilation, uint entry, 
     };
     reflection.layout_hash = writer.layout_hash();
     reflection.resources = entry_usages(&writer, entry, allocator);
+    reflection.access_hash = access_hash(reflection.resources);
     reflection.features.uniform_buffer_standard_layout = needs_uniform_standard_layout(program, entry);
     return reflection;
 }

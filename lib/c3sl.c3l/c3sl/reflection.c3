@@ -186,7 +186,8 @@ struct ReflectedPointer {
    uses in GPU memory. `bindings` is in the order of the set and then the binding.
    `push_pointers` has one element for each pointer in the push block, in the order of the offset. `resources`
    lists the resources and the memory that the entry point uses, with the member that selects each one
-   (language, section 7). *>
+   (language, section 7). `access_hash` identifies `resources` without the offsets: it changes when the accesses
+   change, and `layout_hash` changes when the layout changes. *>
 struct EntryReflection {
     uint stage;
     uint[3] local_size;
@@ -196,6 +197,7 @@ struct EntryReflection {
     DeviceFeatures features;
     bool needs_scalar_block_layout;
     ulong layout_hash;
+    ulong access_hash;
     ReflectedBinding[] bindings;
     ReflectedPointer[] push_pointers;
     ResourceUsage[] resources;

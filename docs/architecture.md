@@ -839,6 +839,7 @@ struct EntryReflection {
     DeviceFeatures features;
     bool needs_scalar_block_layout;
     ulong layout_hash;
+    ulong access_hash;
     ReflectedBinding[] bindings;
     ReflectedPointer[] push_pointers;
     ResourceUsage[] resources;
@@ -895,6 +896,14 @@ fn bool EntryReflection.push_is_aligned(&self, char[] push);
   struct and its size, then a line for each member with its offset, its
   type, and its name. A struct of a shader file is not in the text, because
   the host cannot see it.
+- `access_hash` identifies `resources`. It is the 64-bit FNV-1a hash of a
+  text with one line for each element, in their order, with every field but
+  `offset` and `push_offset`. So it changes when an access changes: a new
+  mode, another member, another resource, or another resolution or reach.
+  It does not change when only a function body or an offset changes, and it
+  is the same with `-O0` and `-g`. A layout change shows in `layout_hash`.
+  A host can compare the two hashes with the values that it saw before, to
+  know what to check again.
 - `resources` lists the resources and the memory that the entry point uses,
   and the member that selects each one (language, section 7). The access
   analysis finds them (section 5). The binding leaves out the field when
@@ -1084,6 +1093,7 @@ const c3sl::EntryReflection COMPUTE_REFLECTION = {
     .features                  = { .shader_int64 = true },
     .needs_scalar_block_layout = false,
     .layout_hash               = 0x8c3f6a1d02b47e95,
+    .access_hash               = 0x51d7e0a93c2b46f8,
     .bindings                  = {
         { .set = 0, .binding = 0, .count = 0, .descriptor_type = 2 },
     },
@@ -1105,7 +1115,7 @@ compute entry point reads only `AnimateRoot` and `Light`. Both pass the
 `std430` rules, so its constant is `false`. The last two `$assert` lines guard
 the storage order of the standard matrix type. Each entry point has a
 `<ENTRY>_REFLECTION` constant; the example shows only the one of `compute`,
-and its layout hash is an example value.
+and its layout hash and access hash are example values.
 
 `c3slc` writes the binding with these rules:
 
