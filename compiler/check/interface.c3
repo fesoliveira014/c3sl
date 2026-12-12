@@ -347,6 +347,13 @@ fn void Checker.check_entry_point(&self, uint function) {
     }
     FunctionInfo* done = self.functions.get_ref(function);
     done.io_count = (uint)self.io_vars.len() - done.io_start;
+    Tag* less = self.find_tag(info.attributes, "c3sl.depth_less");
+    if (less && info.stage == FRAGMENT) {
+        foreach (&output : self.io_vars.array_view()[done.io_start:done.io_count]) {
+            if (output.output && output.builtin == FRAG_DEPTH) done.depth_less = true;
+        }
+        if (!done.depth_less) self.error(less.span, "'@DepthLess' needs an '@FragDepth' output");
+    }
 }
 
 fn void Checker.read_local_size(&self, uint function, Tag* local_size, SourceSpan name_span) {

@@ -60,6 +60,20 @@ fn float[<4>] fragment(float alpha @Location(0)) @Fragment @EarlyFragmentTests {
         index += count;
     }
     assert(early);
+
+    uint[] depth = optimized_spirv(`
+struct Pixel { float z @FragDepth; }
+fn Pixel fragment(Vec4f point @Position) @Fragment @DepthLess {
+    return { point.z * 0.5f };
+}`, "fragment");
+    bool replaces;
+    bool less;
+    for (usz i = 5; i < depth.len; i += (usz)(depth[i] >> 16)) {
+        if ((ushort)(depth[i] & 0xffff) != spirv::OP_EXECUTION_MODE) continue;
+        replaces |= depth[i + 2] == spirv::EXECUTION_MODE_DEPTH_REPLACING;
+        less |= depth[i + 2] == spirv::EXECUTION_MODE_DEPTH_LESS;
+    }
+    assert(replaces && less);
 }
 
 fn void test_fragment_control_errors() @test {
@@ -68,6 +82,12 @@ fn void test_fragment_control_errors() @test {
     expect_check_error(
         "fn float[<4>] vertex() @Vertex @EarlyFragmentTests { return { 0.0f, 0.0f, 0.0f, 1.0f }; }",
         "'@EarlyFragmentTests' is only for fragment entry points", "@EarlyFragmentTests");
+    expect_check_error(
+        "fn void compute() @Compute @LocalSize(1, 1, 1) @DepthLess {}",
+        "'@DepthLess' is only for fragment entry points", "@DepthLess");
+    expect_check_error(
+        "fn Vec4f fragment() @Fragment @DepthLess { return {}; }",
+        "'@DepthLess' needs an '@FragDepth' output", "@DepthLess");
 }
 
 fn void test_barycentric_built_ins() @test {

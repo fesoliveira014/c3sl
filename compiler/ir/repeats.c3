@@ -71,6 +71,7 @@ fn String Repeats.key_of(&self, Inst* inst) {
     DString key;
     key.tinit();
     key.appendf("%d:%d", inst.op.ordinal, inst.type);
+    if (inst.no_contraction) key.append(":exact");
     if (inst.op == CONSTANT) {
         ConstValue value = self.program.constants[(sz)inst.a];
         switch (value.kind) {

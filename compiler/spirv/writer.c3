@@ -1176,6 +1176,7 @@ fn void Writer.write_inst(&self, ValueId id) {
             }
             result = self.op(self.arithmetic_op(inst.op, inst.type), self.type_id(inst.type),
                 { self.value((ValueId)inst.a), self.value((ValueId)inst.b) });
+            if (inst.no_contraction && self.component_kind(inst.type) == FLOAT) self.forbid_contraction(result);
         case EQ:
         case NE:
         case LT:
@@ -1261,6 +1262,11 @@ fn void Writer.write_inst(&self, ValueId id) {
             unreachable("an empty instruction");
     }
     self.values.set((sz)id, result);
+}
+
+<* Mark the arithmetic result so the driver preserves its separate rounding. *>
+fn void Writer.forbid_contraction(&self, uint result) {
+    emit(&self.decorations, OP_DECORATE, { result, DECORATION_NO_CONTRACTION });
 }
 
 <* Emit an instruction with a result type and a result id; the result id goes after the type. *>
@@ -2066,6 +2072,7 @@ fn uint[] Writer.assemble(&self, uint entry) {
     if (f.stage == FRAGMENT) {
         emit(&words, OP_EXECUTION_MODE, { id, EXECUTION_MODE_ORIGIN_UPPER_LEFT });
         if (f.early_fragment_tests) emit(&words, OP_EXECUTION_MODE, { id, EXECUTION_MODE_EARLY_FRAGMENT_TESTS });
+        if (f.depth_less) emit(&words, OP_EXECUTION_MODE, { id, EXECUTION_MODE_DEPTH_LESS });
         foreach (&io : f.io) {
             if (io.builtin == FRAG_DEPTH) emit(&words, OP_EXECUTION_MODE, { id, EXECUTION_MODE_DEPTH_REPLACING });
         }

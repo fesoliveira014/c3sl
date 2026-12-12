@@ -132,6 +132,8 @@ struct Inst {
     uint args_start;
     uint args_count;
     bool uniform_index;
+    // Keep the source function's arithmetic rule when a call is inlined.
+    bool no_contraction;
     TypeId record;
 }
 
@@ -240,6 +242,7 @@ struct Function {
     uint[2] mesh_limits;
     uint mesh_index_count;
     bool early_fragment_tests;
+    bool depth_less;
     BlockId body;
     List{GpuUse} gpu_uses;
     List{IoVar} io;
