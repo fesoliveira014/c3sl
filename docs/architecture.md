@@ -1,6 +1,6 @@
 # c3sl architecture
 
-Status: implemented. c3sl v0.6.0 (2026-12-11) implements this design,
+Status: implemented. c3sl v0.7.0 (2026-12-11) implements this design,
 except phase 6 (section 13) and the open decision 17 (section 14).
 The companion document is the [language definition](language.md).
 
