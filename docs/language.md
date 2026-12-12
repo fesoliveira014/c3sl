@@ -1,6 +1,6 @@
 # c3sl language definition
 
-Status: implemented. c3sl v0.7.3 (2026-12-12) implements this definition,
+Status: implemented. c3sl v0.7.4 (2026-12-12) implements this definition,
 except the proposal at the end of section 5.2.
 The companion document is the [architecture](architecture.md).
 
@@ -837,6 +837,8 @@ C3 requires that the name of a user attribute starts with an uppercase letter.
 | Attribute | Stage | Phase |
 |---|---|---|
 | `@Vertex`, `@Fragment` | Graphics | 2 |
+| `@DepthLess`, with `@Fragment` | Fragment depth never exceeds the input depth (section 8.2) | Supported |
+| `@NoContraction` | Separate rounding of floating-point operators in a function (section 10) | Supported |
 | `@EarlyFragmentTests`, with `@Fragment` | Fragment: the depth and stencil tests run before the shader (section 8.2) | Done after phase 5 |
 | `@Compute`, with `@LocalSize(x, y, z)` | Compute | 1 |
 | `@Task`, `@Mesh`, with `@LocalSize` and `@MeshLimits(vertices, primitives)` | Mesh shading | 4 |
@@ -1095,6 +1097,11 @@ is a helper invocation now, also after `demote()`. It is
 `OpIsHelperInvocationEXT`, with the extension
 `SPV_EXT_demote_to_helper_invocation`. A `@HelperInvocation` input has the
 value at the start of the entry point.
+
+`@DepthLess` requires a fragment entry point with an `@FragDepth` output.
+It adds the SPIR-V execution mode `DepthLess` alongside `DepthReplacing`.
+The shader author guarantees that the written value is at most the
+fragment's original depth. The attribute leaves the value unchanged.
 
 `@EarlyFragmentTests` gives the fragment entry point the execution mode
 `EarlyFragmentTests`. The depth and stencil tests then run before the
@@ -1964,6 +1971,14 @@ buffer, needs nothing. The reflection data lists the feature as
 - **Contracts** (`<* @require ... *>`) are parsed. They are not checked at run
   time, because a shader cannot stop with an error.
 - `@inline` and `@noinline` become hints in SPIR-V.
+
+**Separate rounding.** `@NoContraction` on a function marks the SPIR-V
+results of its floating-point `+`, `-`, `*`, `/` and `%` binary operators
+with `NoContraction`. Use it when an intermediate rounding is part of an
+algorithm, such as a compensated product. The rule follows these operations
+through inlining. Each called function has its own rule. An explicit
+`math::fma` keeps its own instruction. This attribute does not change
+integer arithmetic or request a particular floating-point rounding mode.
 
 **Shared functions.** A function that both sides use is written in an
 ordinary `.c3` file, because a `.c3i` file cannot have a body. The command
