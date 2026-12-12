@@ -52,10 +52,19 @@ fn c3sl::EntryReflection entry_reflection(Compilation* compilation, uint entry, 
     }
     List{c3sl::ReflectedPointer} pointers;
     pointers.tinit();
-    foreach (&param : function.params) {
+    // The writer declares the block on INPUT. An unused parameter can survive without that instruction.
+    foreach (&inst : function.insts) {
+        if (inst.op != INPUT) continue;
+        ir::Param* param = function.params.get_ref(inst.a);
         if (param.role != PUSH) continue;
         reflection.push_size = push_block_end(program.types, param.type, 0);
-        add_push_pointers(&pointers, program.types, param.type, 0);
+        add_push_pointers(
+            pointers: &pointers,
+            types:    program.types,
+            type:     param.type,
+            offset:   0,
+        );
+        break;
     }
     if (pointers.len() > 0) {
         reflection.push_pointers = alloc::alloc_array(allocator, c3sl::ReflectedPointer, pointers.len());

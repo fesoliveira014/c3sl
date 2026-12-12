@@ -64,11 +64,12 @@ fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compu
 }
 
 <* The reflection data of the first entry point of `body`, a shader text after CHECK_PREFIX. *>
-fn c3sl::EntryReflection reflect_shader(String body) {
+fn c3sl::EntryReflection reflect_shader(String body, bool optimize = false) {
     Compilation compilation = check_text(string::tformat("%s%s", CHECK_PREFIX, body));
     defer c3slc::destroy_compilation(&compilation);
     assert_no_check_errors(&compilation);
     c3slc::lower_modules(&compilation)!!;
+    if (optimize) c3slc::optimize_modules(&compilation);
     foreach (index, &function : compilation.program.functions) {
         if (function.stage != NONE) return c3slc::entry_reflection(&compilation, (uint)index, tmem);
     }
@@ -136,6 +137,12 @@ fn float[<4>] fragment(HeaderPush push @Push) @Fragment {
 }
 
 fn void test_push_pointers_have_the_alignment_of_their_type() @test {
+    const String UNUSED = "fn void compute(DoublerPush push @Push) @Compute @LocalSize(1, 1, 1) {}";
+    c3sl::EntryReflection emitted = reflect_shader(UNUSED);
+    assert(emitted.push_size == 8 && emitted.push_pointers.len == 1);
+    c3sl::EntryReflection removed = reflect_shader(UNUSED, optimize: true);
+    assert(removed.push_size == 0 && removed.push_pointers.len == 0);
+
     c3sl::EntryReflection none = reflect_shader(`
 struct CountPush {
     uint count;

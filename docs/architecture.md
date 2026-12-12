@@ -1,6 +1,6 @@
 # c3sl architecture
 
-Status: implemented. c3sl v0.7.2 (2026-12-12) implements this design,
+Status: implemented. c3sl v0.7.3 (2026-12-12) implements this design,
 except phase 6 (section 13) and the open decision 17 (section 14).
 The companion document is the [language definition](language.md).
 
@@ -867,8 +867,9 @@ fn bool EntryReflection.push_is_aligned(&self, char[] push);
   last member, or 0 when the entry point has none. The block holds the leaf
   members of the push struct (language, section 8.1), so it has no tail
   padding, and `push_size` can be smaller than the C3 size of the push
-  struct. A host can compare it with the size that it reflects from the
-  SPIR-V.
+  struct. When the optimizer removes an unused `@Push` input, the emitted
+  module has no push block. Its `push_size` is 0 and `push_pointers` is empty.
+  A build with `-O0` reports the block if it emits one.
 - `workgroup_memory_size` is the sum of the sizes of the workgroup
   variables that the entry point uses.
 - `subgroup_operations` and `needs_scalar_block_layout` have the values of
