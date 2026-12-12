@@ -3,7 +3,7 @@ import std::io, std::io::file, std::collections::list;
 import c3slc::driver @public, c3slc::syntax @public, c3slc::check @public, c3slc::ir @public;
 import c3slc::spirv;
 
-const String VERSION = "0.7.3";
+const String VERSION = "0.7.4";
 
 faultdef SEARCH_DIR_NOT_FOUND, SOURCE_ERRORS, UNKNOWN_SOURCE_KIND, DUPLICATE_SOURCE;
 

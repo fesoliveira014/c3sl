@@ -178,7 +178,21 @@ fn SyntaxTree* Lowerer.tree(&self) => self.checker.tree(self.file);
 
 fn ExprFacts* Lowerer.facts(&self, ExprId id) => self.checker.facts(self.file, id);
 
-fn ValueId Lowerer.emit(&self, Inst inst, uint[] args = {}) => self.current().emit(self.block, inst, args);
+fn ValueId Lowerer.emit(&self, Inst inst, uint[] args = {}) {
+    if (self.info.no_contraction) {
+        switch (inst.op) {
+            case ADD:
+            case SUB:
+            case MUL:
+            case DIV:
+            case REM:
+                inst.no_contraction = true;
+            default:
+                break;
+        }
+    }
+    return self.current().emit(self.block, inst, args);
+}
 
 fn ItemId Lowerer.add_item(&self, Item item) => self.current().add_item(self.block, item);
 
@@ -207,6 +221,7 @@ fn void Lowerer.lower_function(&self, uint function, uint target, uint forms_sta
     ir.mesh_limits = self.info.mesh_limits;
     ir.mesh_index_count = self.info.mesh_index_count;
     ir.early_fragment_tests = self.info.early_fragment_tests;
+    ir.depth_less = self.info.depth_less;
     foreach (io : self.checker.io_vars.array_view()[self.info.io_start:self.info.io_count]) ir.io.push(io);
     self.block = ir.body;
     self.terminated = false;

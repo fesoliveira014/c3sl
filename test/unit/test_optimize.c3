@@ -282,7 +282,7 @@ fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compu
 fn void test_optimizer_inlines_calls() @test {
     @pool() {
         const String TEXT = `
-fn float twice(float x) => x * 2.0f;
+fn float twice(float x) @NoContraction => x * 2.0f;
 fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {
     float total = twice((float)id.x);
     for (uint i = 0; i < id.y; i++) total += twice(total);
@@ -290,7 +290,14 @@ fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compu
 }`;
         String dump = function_text(optimized_text(TEXT), "compute");
         assert(!dump.contains("CALL"), "%s", dump);
-        assert(count_instructions(optimized_spirv(TEXT), spirv::OP_FUNCTION_CALL) == 0);
+        uint[] words = optimized_spirv(TEXT);
+        assert(count_instructions(words, spirv::OP_FUNCTION_CALL) == 0);
+        uint exact;
+        for (usz i = 5; i < words.len; i += (usz)(words[i] >> 16)) {
+            if ((ushort)(words[i] & 0xffff) == spirv::OP_DECORATE && words[i + 2] == spirv::DECORATION_NO_CONTRACTION) exact++;
+        }
+        // Both multiplies keep their rounding rule. The caller's addition is ordinary.
+        assert(exact == 2);
     };
 }
 

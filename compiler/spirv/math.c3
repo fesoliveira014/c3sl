@@ -112,7 +112,9 @@ fn uint Writer.matrix_arithmetic(&self, Inst* inst) {
         TypeKind kind = self.types.kind(self.flat(f.type_of((ValueId)inst.b)));
         ushort op = kind == MATRIX ? OP_MATRIX_TIMES_MATRIX : kind == VECTOR ? OP_MATRIX_TIMES_VECTOR
             : OP_MATRIX_TIMES_SCALAR;
-        return self.op(op, result, { a, self.value((ValueId)inst.b) });
+        uint product = self.op(op, result, { a, self.value((ValueId)inst.b) });
+        if (inst.no_contraction) self.forbid_contraction(product);
+        return product;
     }
     TypeInfo info = *self.types.get(matrix);
     uint column_type = self.type_id(info.element);
@@ -125,6 +127,7 @@ fn uint Writer.matrix_arithmetic(&self, Inst* inst) {
         }
         uint right = self.op(OP_COMPOSITE_EXTRACT, column_type, { self.value((ValueId)inst.b), column });
         columns[column] = self.op(inst.op == ADD ? OP_F_ADD : OP_F_SUB, column_type, { left, right });
+        if (inst.no_contraction) self.forbid_contraction(columns[column]);
     }
     return self.op(OP_COMPOSITE_CONSTRUCT, result, columns[:info.length]);
 }

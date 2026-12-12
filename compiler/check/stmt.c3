@@ -138,6 +138,8 @@ struct FunctionInfo {
     uint mesh_index_count;
     uint mesh_parts_start;
     bool early_fragment_tests;
+    bool depth_less;
+    bool no_contraction;
     bool far_exits;
     bool is_builtin;
     bool checked;
@@ -264,9 +266,14 @@ fn uint Checker.function_of(&self, uint symbol, TypeId instance) {
     }
     info.attributes = self.read_attributes(context, decl.attributes);
     self.reject_access(info.attributes, "a function");
+    info.no_contraction = self.find_tag(info.attributes, "c3sl.no_contraction") != null;
     self.functions.push(info);
     uint function = (uint)self.functions.len() - 1;
     self.read_stage(function);
+    Tag* less = self.find_tag(info.attributes, "c3sl.depth_less");
+    if (less && self.functions[function].stage != FRAGMENT) {
+        self.error(less.span, "'@DepthLess' is only for fragment entry points");
+    }
     if (self.functions[function].stage != NONE) return function;
     foreach (&param : self.params.array_view()[info.params_start:info.params_count]) {
         Tag* tag = self.find_tag(param.attributes, "c3sl.io");
