@@ -10,6 +10,8 @@ const uint DYNAMIC_STEP = uint::max;
 const uint NO_ORIGIN = uint::max;
 <* Origin 0 of each table: run-time data that the analysis does not follow. *>
 const uint UNKNOWN_ORIGIN = 0;
+<* Origin 1 of each table: a literal. It keeps a constant alternative of a variable or a ternary in view. *>
+const uint CONSTANT_ORIGIN = 1;
 <* Sequence 0 of each table: the empty path. *>
 const uint EMPTY_PATH = 0;
 <* A value with more parts gets the one part UNKNOWN_ORIGIN. *>
@@ -29,6 +31,7 @@ enum OriginKind : char {
     BUFFER,
     ADDRESS,
     MEMORY,
+    CONSTANT,
 }
 
 enum UseKind : char {
@@ -149,6 +152,7 @@ fn void infer_access(Module* program) {
     table.sequences.clear();
     table.words.clear();
     (void)analysis.origin({ .kind = UNKNOWN });
+    (void)analysis.origin({ .kind = CONSTANT });
     (void)analysis.sequence({});
     @pool() {
         List{uint} order;
@@ -330,7 +334,7 @@ fn bool AccessAnalysis.walk_inst(&self, Item item, bool conditional) {
     switch (inst.op) {
         case CONSTANT:
         case ZERO:
-            break;
+            out.push({ EMPTY_PATH, CONSTANT_ORIGIN });
         case RESOURCE:
             self.resource_spans[(sz)id] = item.span;
             self.resource_conditions[(sz)id] = conditional;
@@ -426,11 +430,12 @@ fn bool AccessAnalysis.walk_inst(&self, Item item, bool conditional) {
             if (!self.address_arithmetic(inst, out)) self.combine(inst, args, out);
         case SHUFFLE:
         case MERGE:
-            self.add_parts(out, self.flatten(self.values[(sz)inst.a]));
-            if (inst.op == SHUFFLE) self.add_parts(out, self.flatten(self.values[(sz)inst.b]));
-            foreach (arg : args) {
-                if (inst.op == MERGE && arg != (uint)NO_VALUE) self.add_parts(out, self.flatten(self.values[arg]));
-            }
+            List{uint} operands;
+            operands.tinit();
+            operands.push(inst.a);
+            if (inst.op == SHUFFLE) operands.push(inst.b);
+            if (inst.op == MERGE) operands.push_all(args);
+            self.add_operands(operands.array_view(), out);
         default:
             self.combine(inst, args, out);
     }
@@ -456,25 +461,37 @@ fn void AccessAnalysis.combine(&self, Inst inst, uint[] args, List{Part}* out) {
     if (fields.args) {
         foreach (arg : args) operands.push(arg);
     }
+    if (self.add_operands(operands.array_view(), out) > 1) self.add_part(out, { EMPTY_PATH, UNKNOWN_ORIGIN });
+}
+
+<* Add the flat parts of `operands` to `out`, and return how many operands add parts. A literal operand adds
+   nothing, so `index - 1` has the parts of `index`; only operands that are all literals give CONSTANT_ORIGIN. *>
+fn uint AccessAnalysis.add_operands(&self, uint[] operands, List{Part}* out) {
     uint with_parts = 0;
+    bool literal = false;
     foreach (operand : operands) {
         if (operand == (uint)NO_VALUE || self.values[operand].len() == 0) continue;
+        if (is_literal(self.values[operand])) {
+            literal = true;
+            continue;
+        }
         with_parts++;
         self.add_parts(out, self.flatten(self.values[operand]));
     }
-    if (with_parts > 1) self.add_part(out, { EMPTY_PATH, UNKNOWN_ORIGIN });
+    if (with_parts == 0 && literal) self.add_part(out, { EMPTY_PATH, CONSTANT_ORIGIN });
+    return with_parts;
 }
 
 fn void AccessAnalysis.construct(&self, Inst inst, uint[] args, List{Part}* out) {
     TypeInfo* info = self.program.types.get(self.program.types.flat(inst.type));
     bool by_position = info.kind == STRUCT || info.kind == ARRAY || (info.kind == VECTOR && info.length == args.len);
+    if (!by_position) {
+        self.add_operands(args, out);
+        return;
+    }
     foreach (position, arg : args) {
-        if (by_position) {
-            uint[1] step = { (uint)position };
-            self.add_parts(out, self.embed(self.values[arg], self.sequence(step[..])));
-        } else {
-            self.add_parts(out, self.flatten(self.values[arg]));
-        }
+        uint[1] step = { (uint)position };
+        self.add_parts(out, self.embed(self.values[arg], self.sequence(step[..])));
     }
 }
 
@@ -543,7 +560,7 @@ fn List{Part} AccessAnalysis.project(&self, List{Part} parts, uint step) {
 <* The origin of the part `step` of the value of `origin`. An address and a `GpuPtr` have one part, the address. *>
 fn uint AccessAnalysis.child(&self, uint origin, uint step) {
     Origin value = self.table.get(origin);
-    if (value.kind == UNKNOWN || value.kind == ADDRESS) return origin;
+    if (value.kind == UNKNOWN || value.kind == ADDRESS || value.kind == CONSTANT) return origin;
     if (self.is_pointer(origin)) return origin;
     uint[] steps = self.table.words_of(value.steps);
     if (steps.len >= MAX_STEPS) return UNKNOWN_ORIGIN;
@@ -742,7 +759,7 @@ fn void AccessAnalysis.memory_access(
 ) {
     bool unknown = self.values[(sz)address].len() == 0;
     foreach (part : self.values[(sz)address]) {
-        if (part.origin == UNKNOWN_ORIGIN) {
+        if (part.origin == UNKNOWN_ORIGIN || part.origin == CONSTANT_ORIGIN) {
             unknown = true;
             continue;
         }
@@ -858,7 +875,7 @@ fn void AccessAnalysis.select(
         return;
     }
     List{Part} parts = self.flatten(self.values[(sz)index]);
-    if (parts.len() == 0) {
+    if (parts.len() == 0 || is_literal(parts)) {
         self.record(use);
         return;
     }
@@ -909,12 +926,12 @@ fn void AccessAnalysis.call(&self, Item item, Inst inst, uint[] args, bool condi
     foreach (use : callee.accesses) {
         AccessUse copy = use;
         if (conditional) copy.conditional = true;
-        if (use.origin == NO_ORIGIN || use.origin == UNKNOWN_ORIGIN) {
+        if (use.origin == NO_ORIGIN || use.origin == UNKNOWN_ORIGIN || use.origin == CONSTANT_ORIGIN) {
             self.record(copy);
             continue;
         }
         List{Part} parts = self.flatten(self.substitute(use.origin, inst.a, args));
-        if (parts.len() == 0) {
+        if (parts.len() == 0 || is_literal(parts)) {
             copy.origin = use.kind == RESOURCE ? NO_ORIGIN : UNKNOWN_ORIGIN;
             copy.span = item.span;
             self.record(copy);
@@ -923,6 +940,7 @@ fn void AccessAnalysis.call(&self, Item item, Inst inst, uint[] args, bool condi
         foreach (part : parts) {
             AccessUse each = copy;
             each.origin = part.origin;
+            if (use.kind == MEMORY && part.origin == CONSTANT_ORIGIN) each.origin = UNKNOWN_ORIGIN;
             if (use.kind == RESOURCE && parts.len() > 1) each.combined = true;
             if (part.origin != use.origin) each.span = item.span;
             self.record(each);
@@ -983,6 +1001,14 @@ fn uint AccessAnalysis.rebase(&self, uint pointer, Origin address) {
     result.repeated |= address.repeated;
     foreach (stride : self.table.words_of(address.strides)) self.add_stride(&result, (long)stride);
     return self.address(result);
+}
+
+<* True when every part of `parts` is a literal. *>
+fn bool is_literal(List{Part} parts) {
+    foreach (part : parts) {
+        if (part.origin != CONSTANT_ORIGIN) return false;
+    }
+    return parts.len() > 0;
 }
 
 <* The type of the value of `origin`, or check::POISON_TYPE when it is unknown. *>
@@ -1126,6 +1152,8 @@ fn void write_origin(Module* program, uint origin, DString* text) {
     switch (value.kind) {
         case UNKNOWN:
             text.append("?");
+        case CONSTANT:
+            text.append("constant");
         case PARAM:
             text.appendf("param %d", value.root);
             write_steps(program, program.functions[(sz)value.function].params[(sz)value.root].type, steps, text);

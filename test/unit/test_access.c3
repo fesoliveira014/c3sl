@@ -198,6 +198,7 @@ fn void compute(InputsPush push @Push, uint[<3>] id @GlobalInvocationId) @Comput
     if (id.x == 0) counters[0] = (uint)size.x;
 }`, {
         "MEMORY read push.inputs->Inputs",
+        "RESOURCE textures sampled constant combined",
         "RESOURCE textures sampled push.inputs->Inputs.a combined",
         "RESOURCE textures sampled push.inputs->Inputs.b combined",
         "RESOURCE samplers sampled push.inputs->Inputs.c",
@@ -576,4 +577,68 @@ fn void compute(ReusePush push @Push) @Compute @LocalSize(1, 1, 1) {
     t = inputs.target;
     store_storage(t, { 0, 0 }, c);
 }`, {});
+}
+
+const String FALLBACK_BODY = "Image2d{float}[4] images @Binding(0, 0);\n"
+    +++ "struct Inputs { uint target; uint use_backup; }\n"
+    +++ "fn uint pick(Inputs inputs) => inputs.use_backup != 0 ? 3 : inputs.target;\n"
+    +++ "fn void compute(Inputs inputs @Push) @Compute @LocalSize(1, 1, 1) {\n%s"
+    +++ "    images[index].store({ 0, 0 }, { 1.0f, 1.0f, 1.0f, 1.0f });\n}\n";
+
+<* The usage rows of the shader module with the body `body`, as `<origin> <member_path> <resolution>`, and its
+   access hash. *>
+fn String[] usage_rows(String body, ulong* hash) {
+    String shader = string::tformat("module case_shader;\nimport c3sl;\n%s", body);
+    EntryReflection reflection = reflect_texts("module case_shared;\n", shader);
+    *hash = reflection.access_hash;
+    List{String} found;
+    found.tinit();
+    foreach (usage : reflection.resources) {
+        found.push(string::tformat("%s %s %s", usage.origin, usage.member_path, usage.resolution));
+    }
+    return found.array_view();
+}
+
+fn void test_a_literal_alternative_covers_the_binding() @test {
+    ulong plain_hash;
+    String[] plain = usage_rows(string::tformat(FALLBACK_BODY, "    uint index = inputs.target;\n"), &plain_hash);
+    assert(plain.len == 1 && plain[0] == "PUSH_CONSTANT target EXACT", "%s", plain);
+    String[3] bodies = {
+        "    uint index = inputs.target;\n    if (inputs.use_backup != 0) index = 3;\n",
+        "    uint index = inputs.use_backup != 0 ? 3 : inputs.target;\n",
+        "    uint index = pick(inputs);\n",
+    };
+    foreach (body : bodies) {
+        ulong hash;
+        String[] rows = usage_rows(string::tformat(FALLBACK_BODY, body), &hash);
+        assert(rows.len == 2, "%s: %s", body, rows);
+        assert(rows[0] == "DESCRIPTOR  CONSERVATIVE" && rows[1] == "PUSH_CONSTANT target CONSERVATIVE", "%s", rows);
+        assert(hash != plain_hash, "a literal alternative kept the hash of the plain write");
+        expect_access_diagnostics(string::tformat(FALLBACK_BODY, body), {}, strict: true);
+    }
+}
+
+const String VIEWS_BODY = "Texture2d{float}[] single @Binding(0, 0);\nTexture2dMs{float}[] multi @Binding(0, 0);\n"
+    +++ "struct Inputs { uint source; float scatter; }\n"
+    +++ "fn void compute(Inputs inputs @Push) @Compute @LocalSize(1, 1, 1) {\n"
+    +++ "    float[<4>] color = %s;\n}\n";
+
+fn void test_two_image_shapes_of_one_binding_stay_apart() @test {
+    String single = "single[inputs.source].fetch({ 0, 0 }, 0)";
+    String multi = "multi[inputs.source].fetch({ 0, 0 }, 0)";
+    String[2] orders = {
+        string::tformat("inputs.scatter > 0.5f ? %s : %s", single, multi),
+        string::tformat("inputs.scatter <= 0.5f ? %s : %s", multi, single),
+    };
+    ulong[2] hashes;
+    foreach (index, order : orders) {
+        String shader = string::tformat("module case_shader;\nimport c3sl;\n%s", string::tformat(VIEWS_BODY, order));
+        EntryReflection reflection = reflect_texts("module case_shared;\n", shader);
+        hashes[index] = reflection.access_hash;
+        ResourceUsage[] usages = reflection.resources;
+        assert(usages.len == 2, "%s: %d usages", order, usages.len);
+        assert(!usages[0].multisampled && usages[1].multisampled, "%s: one view is missing", order);
+        assert(usages[0].member_path == "source" && usages[1].member_path == "source");
+    }
+    assert(hashes[0] == hashes[1], "the order of the branches changed the access hash");
 }

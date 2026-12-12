@@ -73,7 +73,8 @@ fn void add_usage(List{c3sl::ResourceUsage}* usages, c3sl::ResourceUsage usage) 
 fn bool same_usage(c3sl::ResourceUsage* a, c3sl::ResourceUsage* b) {
     return a.origin == b.origin && a.origin_set == b.origin_set && a.origin_binding == b.origin_binding
         && a.pointer_path == b.pointer_path && a.struct_name == b.struct_name && a.member_path == b.member_path
-        && a.kind == b.kind && a.set == b.set && a.binding == b.binding && a.format == b.format;
+        && a.kind == b.kind && a.set == b.set && a.binding == b.binding && a.format == b.format
+        && a.dimension == b.dimension && a.multisampled == b.multisampled;
 }
 
 fn int compare_usages(c3sl::ResourceUsage* a, c3sl::ResourceUsage* b) {
@@ -87,6 +88,8 @@ fn int compare_usages(c3sl::ResourceUsage* a, c3sl::ResourceUsage* b) {
     if (a.kind != b.kind) return a.kind.ordinal < b.kind.ordinal ? -1 : 1;
     if (a.set != b.set) return a.set < b.set ? -1 : 1;
     if (a.binding != b.binding) return a.binding < b.binding ? -1 : 1;
+    if (a.dimension != b.dimension) return a.dimension.ordinal < b.dimension.ordinal ? -1 : 1;
+    if (a.multisampled != b.multisampled) return a.multisampled ? 1 : -1;
     return a.format.compare_to(b.format);
 }
 
@@ -100,7 +103,11 @@ fn c3sl::ResourceUsage usage_of(BindingWriter* writer, ir::AccessUse use) {
             describe_resource(program.types, global, &usage);
             if (use.origin == ir::NO_ORIGIN || !place_usage(writer, use.origin, &usage)) {
                 descriptor_usage(program.types, global, &usage);
-                if (use.origin != ir::NO_ORIGIN) usage.resolution = UNRESOLVED;
+                if (use.origin == ir::CONSTANT_ORIGIN) {
+                    if (use.combined) usage.resolution = CONSERVATIVE;
+                } else if (use.origin != ir::NO_ORIGIN) {
+                    usage.resolution = UNRESOLVED;
+                }
             } else if (use.combined && usage.resolution == EXACT) {
                 usage.resolution = CONSERVATIVE;
             }

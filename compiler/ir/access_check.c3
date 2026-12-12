@@ -70,7 +70,8 @@ fn void AccessChecker.check_modes(&self, AccessUse use, Declaration declaration)
 <* With `--strict-access`: report a resource that run-time data selects, unless its binding or a member that
    selects it in the same entry point is declared with `@IndirectAccess`. *>
 fn void AccessChecker.check_resolved(&self, Function* function, AccessUse use) {
-    if (use.kind != RESOURCE || use.origin == NO_ORIGIN || self.is_member_origin(use.origin)) return;
+    if (use.kind != RESOURCE || use.origin == NO_ORIGIN || use.origin == CONSTANT_ORIGIN) return;
+    if (self.is_member_origin(use.origin)) return;
     Global* global = self.program.globals.get_ref((sz)use.global);
     if (global.access.indirect) return;
     foreach (other : function.accesses) {

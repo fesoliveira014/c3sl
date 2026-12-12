@@ -378,6 +378,7 @@ these:
 - a GPU address: a pointer origin, a constant offset, and run-time indexes;
 - a value in GPU memory: an address and the type that the load reads, with
   a path;
+- a literal;
 - unknown run-time data.
 
 The analysis follows values through these operations:
@@ -387,8 +388,15 @@ The analysis follows values through these operations:
 - A local variable has the parts of all its stores, in any order, so a
   variable that two branches set has the parts of both. The analysis walks a
   function again until no local variable gets a new part.
+- A constant has a literal part. So a variable that holds a member or a
+  literal keeps both alternatives, also through a ternary or the return of
+  a helper. A declaration without a value, as `uint chosen;`, stores a zero,
+  so it adds a literal part too, even when every path sets the variable
+  later.
 - An operation with one operand that has parts, such as `index - 1` or a
-  conversion, gives the parts of that operand.
+  conversion, gives the parts of that operand. A literal operand adds
+  nothing to them. An operation with only literal operands gives a literal
+  part. An index that is only a literal counts as a constant index.
 - An operation with two such operands also gives an unknown part, because
   the result is not one member.
 - `ADD` and `SUB` of an address and an offset give an address with a new
@@ -915,9 +923,12 @@ fn bool EntryReflection.push_is_aligned(&self, char[] push);
 
 **Resource usages.** One `c3sl::ResourceUsage` names one place and one
 resource that it selects. All accesses of the same place and resource add
-their modes to one element. The elements are in the order of `origin`,
+their modes to one element. Two views of one binding with another image
+shape, such as a `Texture2d` and a `Texture2dMs` alias, stay two elements,
+because each needs its own image. The elements are in the order of `origin`,
 `origin_set`, `origin_binding`, `pointer_path`, `struct_name`,
-`member_path`, `kind`, `set`, and `binding`.
+`member_path`, `kind`, `set`, `binding`, `dimension`, `multisampled`, and
+`format`.
 
 | Field | Meaning |
 |---|---|
@@ -946,7 +957,10 @@ point of the bloom example in language section 7 gets four elements:
 `EXACT` means that only this member selects the resource. `CONSERVATIVE`
 means that the member may select it, and other values may too: a local
 variable that two branches set, or a member at an offset that does not fall
-on a value of the loaded type. `UNRESOLVED` means that run-time data that
+on a value of the loaded type. A literal that can take the place of a member,
+as in `index = inputs.use_backup != 0 ? 3 : inputs.target`, adds an element
+for the binding without a path, also `CONSERVATIVE`: the table does not
+name one element of a resource array, so it covers the binding. `UNRESOLVED` means that run-time data that
 the compiler cannot follow selects the resource, such as a varying input or
 an index that mixes a member and other data. Such an element has the
 binding and no path. The host must then treat every resource of that
