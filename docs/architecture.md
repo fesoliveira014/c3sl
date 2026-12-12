@@ -1,6 +1,6 @@
 # c3sl architecture
 
-Status: implemented. c3sl v0.7.4 (2026-12-12) implements this design,
+Status: implemented. c3sl v0.7.5 (2026-12-12) implements this design,
 except phase 6 (section 13) and the open decision 17 (section 14).
 The companion document is the [language definition](language.md).
 
@@ -315,7 +315,9 @@ decisions, so the SPIR-V writer does not see them:
   swizzle of more than one component writes each component.
 - `&&`, `||`, and `?:` evaluate only the operands that C3 evaluates. Each
   becomes an `if` region that writes a slot.
-- A local without an initializer starts at zero, as in C3.
+- A local without an initializer starts at zero. For a local marked
+  `@noinit`, the checker records the attribute and lowering emits no
+  initial store (language, section 11).
 - Implicit conversions are explicit instructions.
 - A module variable is a *global* of the IR module. `GLOBAL_LOAD` and
   `GLOBAL_STORE` read and write it, with a path as for a slot.
@@ -392,7 +394,7 @@ The analysis follows values through these operations:
   literal keeps both alternatives, also through a ternary or the return of
   a helper. A declaration without a value, as `uint chosen;`, stores a zero,
   so it adds a literal part too, even when every path sets the variable
-  later.
+  later. An `@noinit` declaration adds no literal part.
 - An operation with one operand that has parts, such as `index - 1` or a
   conversion, gives the parts of that operand. A literal operand adds
   nothing to them. An operation with only literal operands gives a literal
@@ -510,8 +512,9 @@ after the functions that it calls.
    values of the continue block and of the exit. At a switch region, it
    walks each body and records the value of each slot at each `break` of
    the switch and at the end of each body. A slot that leaves the switch
-   with two values gets a merge value after the region. Before its first
-   store, a slot has the value zero, as in C3. Then a merge value whose
+   with two values gets a merge value after the region. The merger starts
+   each promoted slot at zero. For an `@noinit` local a read before the
+   first store has no defined value. Then a merge value whose
    edges bring one value, apart from itself, becomes that value. A slot
    that a switch region with a `nextcase` stores, because the start of
    the next body joins two edges, a slot whose address is taken, the

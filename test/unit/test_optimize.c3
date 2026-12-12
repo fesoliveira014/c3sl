@@ -196,6 +196,18 @@ fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compu
     push.root.load().output[id.x] = v.x + v.y;
 }`), "compute");
         assert(dump.contains("STORE slot 0, %7 path"), "%s", dump);
+
+        String scratch = `
+fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {
+    float[8] values @noinit;
+    uint slot = id.x & 7u;
+    values[slot] = push.root.load().input[id.x];
+    push.root.load().output[id.x] = values[slot];
+}`;
+        uint[] uninitialized = optimized_spirv(scratch);
+        uint[] zeroed = optimized_spirv(scratch.treplace(" @noinit", ""));
+        assert(count_instructions(uninitialized, spirv::OP_STORE) == 2, "only the element and the output");
+        assert(count_instructions(zeroed, spirv::OP_STORE) == 3, "the default also clears the array");
     };
 }
 

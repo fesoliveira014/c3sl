@@ -1,6 +1,6 @@
 # c3sl language definition
 
-Status: implemented. c3sl v0.7.4 (2026-12-12) implements this definition,
+Status: implemented. c3sl v0.7.5 (2026-12-12) implements this definition,
 except the proposal at the end of section 5.2.
 The companion document is the [architecture](architecture.md).
 
@@ -2001,7 +2001,7 @@ calls it.
 
 | Construct | Status |
 |---|---|
-| Local variable declaration; zero value by default, as in C3 | Phase 1 |
+| Local variable declaration, zero by default or uninitialized with `@noinit` | Phase 1 |
 | `if`, `else`, `for`, `while`, `do while`, `return`, `break`, `continue` | Phase 1 |
 | `switch` with the C3 rule that a case does not fall through; a plain `nextcase` as the last statement of a case | Done in phase 3 |
 | `foreach` and `foreach_r` over a fixed array or a vector | Done in phase 3 |
@@ -2014,6 +2014,13 @@ calls it.
 | Compile-time variables in a function body | Done after phase 5 |
 | `$switch`, `$for`, `$foreach`, the other `$` functions, and `@if` | Later |
 | `try`, `catch`, `!`, `!!`, `??`, `~` | Not available |
+
+A local variable without an initializer starts at zero. The C3 attribute
+`@noinit` skips that store. The invocation must write each part it reads
+before the first read of that part. This lets a shader fill the elements
+of a local array as it goes. The attribute takes no arguments and cannot
+accompany an initializer. For several names in one declaration, put the
+attribute after the last name. It applies to all of them.
 
 `switch`, `foreach`, and `defer` follow C3, with these limits:
 
