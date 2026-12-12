@@ -71,6 +71,81 @@ bitstruct AccessFlags : uint {
     bool query;
 }
 
+<* Where the member of a resource usage is (language, section 7). DESCRIPTOR: a descriptor binding, which is the
+   resource, or a buffer binding that holds the member. PUSH_CONSTANT: the push block. GPU_POINTER: a struct
+   that a GPU pointer reaches. *>
+enum UsageOrigin : char {
+    DESCRIPTOR,
+    PUSH_CONSTANT,
+    GPU_POINTER,
+}
+
+<* What a resource usage reads or writes. BUFFER is a buffer binding or GPU memory. The others are the
+   descriptor types of the same name. *>
+enum UsageKind : char {
+    BUFFER,
+    TEXTURE,
+    STORAGE_IMAGE,
+    SAMPLER,
+    ACCELERATION_STRUCTURE,
+    INPUT_ATTACHMENT,
+    UNIFORM_TEXEL_BUFFER,
+    STORAGE_TEXEL_BUFFER,
+}
+
+<* The dimension of an image of a resource usage, or NONE for another kind. *>
+enum ResourceDimension : char {
+    NONE,
+    IMAGE_2D,
+    IMAGE_3D,
+    IMAGE_CUBE,
+    IMAGE_2D_ARRAY,
+    IMAGE_CUBE_ARRAY,
+    TEXEL_BUFFER,
+    SUBPASS,
+}
+
+<* How well the compiler knows the member of a resource usage. EXACT: only this member selects the resource.
+   CONSERVATIVE: this member may select it, and other values may too. UNRESOLVED: run-time data that the compiler
+   cannot follow selects it, so the host must treat every resource of the binding as used. *>
+enum AccessResolution : char {
+    EXACT,
+    CONSERVATIVE,
+    UNRESOLVED,
+}
+
+<* One resource or memory that an entry point uses, and the member that selects it (language, section 7).
+   `origin` says where the member is. A DESCRIPTOR usage with an empty `member_path` is the binding
+   `origin_set`, `origin_binding` itself; with a path, it is a member of that buffer binding. A PUSH_CONSTANT
+   usage is a member of the push block, at `push_offset`. A GPU_POINTER usage is a member of the struct at the
+   end of `pointer_path`, the chain of pointer members from the push block or a buffer binding, as
+   `scene->instances[]`; `push_offset` is the offset of the first pointer when the chain starts in the push block.
+   `struct_name` is the full name of the type that `member_path` starts in, and `offset` the offset of the member
+   in it. `[]` in a path marks a run-time index. `kind` is what the usage reads or writes; a resource has its
+   binding in `set` and `binding`. `dimension`, `multisampled`, and `format` describe an image; `format` is the
+   `@Format` name of a storage image, or empty. `array_count` is the length of the array that a run-time index
+   selects in, or 1, or for a DESCRIPTOR usage without a path the count of the binding (0 for an array without a
+   length). *>
+struct ResourceUsage {
+    UsageOrigin origin;
+    uint origin_set;
+    uint origin_binding;
+    uint push_offset;
+    String pointer_path;
+    String struct_name;
+    String member_path;
+    uint offset;
+    UsageKind kind;
+    uint set;
+    uint binding;
+    AccessFlags access;
+    ResourceDimension dimension;
+    bool multisampled;
+    String format;
+    AccessResolution resolution;
+    uint array_count;
+}
+
 <* One `@Binding` variable that an entry point uses. `count` is the length of a resource array, 1 for one
    resource, and 0 for an array without a length. `descriptor_type` is a VkDescriptorType value. *>
 struct ReflectedBinding {
@@ -97,7 +172,9 @@ struct ReflectedPointer {
    VkSubgroupFeatureFlagBits. `features` holds the optional device features that the SPIR-V needs, apart from
    `scalarBlockLayout`, which is `needs_scalar_block_layout`. `layout_hash` identifies the layout of the shared structs that the entry point
    uses in GPU memory. `bindings` is in the order of the set and then the binding.
-   `push_pointers` has one element for each pointer in the push block, in the order of the offset. *>
+   `push_pointers` has one element for each pointer in the push block, in the order of the offset. `resources`
+   lists the resources and the memory that the entry point uses, with the member that selects each one
+   (language, section 7). *>
 struct EntryReflection {
     uint stage;
     uint[3] local_size;
@@ -109,6 +186,7 @@ struct EntryReflection {
     ulong layout_hash;
     ReflectedBinding[] bindings;
     ReflectedPointer[] push_pointers;
+    ResourceUsage[] resources;
 }
 
 <* True when each pointer of `push`, the bytes of a push block of this entry point, holds a multiple of its

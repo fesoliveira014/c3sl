@@ -824,6 +824,7 @@ struct EntryReflection {
     ulong layout_hash;
     ReflectedBinding[] bindings;
     ReflectedPointer[] push_pointers;
+    ResourceUsage[] resources;
 }
 
 fn bool EntryReflection.push_is_aligned(&self, char[] push);
@@ -877,6 +878,51 @@ fn bool EntryReflection.push_is_aligned(&self, char[] push);
   struct and its size, then a line for each member with its offset, its
   type, and its name. A struct of a shader file is not in the text, because
   the host cannot see it.
+- `resources` lists the resources and the memory that the entry point uses,
+  and the member that selects each one (language, section 7). The access
+  analysis finds them (section 5). The binding leaves out the field when
+  the list is empty. The next paragraphs describe one element.
+
+**Resource usages.** One `c3sl::ResourceUsage` names one place and one
+resource that it selects. All accesses of the same place and resource add
+their modes to one element. The elements are in the order of `origin`,
+`origin_set`, `origin_binding`, `pointer_path`, `struct_name`,
+`member_path`, `kind`, `set`, and `binding`.
+
+| Field | Meaning |
+|---|---|
+| `origin` | Where the place is: `DESCRIPTOR`, `PUSH_CONSTANT`, or `GPU_POINTER` |
+| `origin_set`, `origin_binding` | For `DESCRIPTOR`: the binding that is the resource, or the buffer binding that holds the member |
+| `push_offset` | The offset of the member in the push block, or of the first pointer of `pointer_path` |
+| `pointer_path` | For `GPU_POINTER`: the chain of pointer members from the push block or a buffer binding to the struct, as `scene->instances[]`. `[]` marks a run-time index, and `...` a chain that repeats a type. |
+| `struct_name` | The full name of the type that `member_path` starts in |
+| `member_path`, `offset` | The member in that type, as `cascades[]`, and its offset. An empty path is the binding itself. |
+| `kind` | `BUFFER` for memory and buffer bindings; `TEXTURE`, `STORAGE_IMAGE`, `SAMPLER`, `ACCELERATION_STRUCTURE`, `INPUT_ATTACHMENT`, `UNIFORM_TEXEL_BUFFER`, or `STORAGE_TEXEL_BUFFER` for a resource |
+| `set`, `binding` | The binding of the resource that the member selects |
+| `access` | The modes of all the accesses, as `c3sl::AccessFlags` |
+| `dimension`, `multisampled`, `format` | The image of a resource. `format` is the `@Format` name of a storage image. |
+| `resolution` | `EXACT`, `CONSERVATIVE`, or `UNRESOLVED` |
+| `array_count` | The length of the array that a run-time index selects in, or 1. For a binding without a path: its count, 0 for an array without a length. |
+
+A member that holds a pointer gets a `BUFFER` element for the memory that
+the entry point reads or writes through it. A member that holds an index
+gets an element for the resource that it selects. So the `blend` entry
+point of the bloom example in language section 7 gets four elements:
+`root` in the push block (`BUFFER`, `read`), and `source` (`TEXTURE`,
+`sampled`), `target` (`STORAGE_IMAGE`, `read` and `write`), and `sampler`
+(`SAMPLER`, `sampled`) in `BloomInputs` at the end of `root`.
+
+`EXACT` means that only this member selects the resource. `CONSERVATIVE`
+means that the member may select it, and other values may too: a local
+variable that two branches set, or a member at an offset that does not fall
+on a value of the loaded type. `UNRESOLVED` means that run-time data that
+the compiler cannot follow selects the resource, such as a varying input or
+an index that mixes a member and other data. Such an element has the
+binding and no path. The host must then treat every resource of that
+binding as used: uncertainty never means that a resource is unused.
+
+The run-time compile returns the same list, and
+`destroy_compiled_shaders` frees its strings.
 
 A host that parses the SPIR-V can find most features from its capabilities
 instead. The field is for a host that does not parse the SPIR-V, and it

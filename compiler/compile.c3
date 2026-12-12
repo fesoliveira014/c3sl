@@ -138,6 +138,7 @@ fn void destroy_compiled_shaders(CompiledShaders* shaders) {
         alloc::free(shaders.allocator, entry.spirv.ptr);
         alloc::free(shaders.allocator, entry.reflection.bindings.ptr);
         alloc::free(shaders.allocator, entry.reflection.push_pointers.ptr);
+        free_usages(entry.reflection.resources, shaders.allocator);
     }
     shaders.entries.free();
 }

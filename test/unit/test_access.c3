@@ -212,3 +212,110 @@ fn void compute(InputsPush push @Push, uint[<3>] id @GlobalInvocationId) @Comput
         "BUFFER counters write conditional",
     });
 }
+
+const String BLOOM_SHADER = "module bloom_case;\nimport c3sl;\n" +++ ACCESS_HEAP +++ `
+struct BloomInputs { TextureIndex source; TextureIndex target; SamplerIndex sampler; float scatter; }
+struct BloomPush { GpuPtr{BloomInputs} root; }
+fn void blend(BloomPush push @Push) @Compute @LocalSize(8, 8, 1) {
+    BloomInputs inputs = push.root.load();
+    float[<4>] coarse = sample_2d(inputs.source, inputs.sampler, { 0.5f, 0.5f });
+    float[<4>] fine = load_storage(inputs.target, { 0, 0 });
+    store_storage(inputs.target, { 0, 0 }, fine + (coarse - fine) * inputs.scatter);
+}`;
+
+fn bool usage_is(ResourceUsage usage, UsageOrigin origin, String pointer_path, String member_path, UsageKind kind) {
+    return usage.origin == origin && usage.pointer_path == pointer_path && usage.member_path == member_path
+        && usage.kind == kind;
+}
+
+fn bool usages_equal(ResourceUsage[] a, ResourceUsage[] b) {
+    if (a.len != b.len) return false;
+    foreach (index, usage : a) {
+        ResourceUsage other = b[index];
+        if (!c3slc::same_usage(&usage, &other) || usage.access != other.access) return false;
+        if (usage.resolution != other.resolution || usage.offset != other.offset) return false;
+        if (usage.array_count != other.array_count || usage.push_offset != other.push_offset) return false;
+    }
+    return true;
+}
+
+fn void test_reflection_lists_the_resource_usages() @test {
+    TrackingAllocator tracker;
+    tracker.init(mem);
+    defer tracker.free();
+    @pool() {
+        DString messages;
+        messages.tinit();
+        String[1] dirs = { "lib/c3sl.c3l" };
+        SourceText[1] texts = { { .path = "memory/bloom_case.c3sl", .text = BLOOM_SHADER } };
+        CompileOptions options = { .texts = texts[..], .search_dirs = dirs[..] };
+        CompiledShaders optimized = c3slc::compile_shaders(&tracker, &options, &messages)!!;
+        options.no_optimize = true;
+        CompiledShaders plain = c3slc::compile_shaders(&tracker, &options, &messages)!!;
+        assert(messages.len() == 0, "%s", messages);
+        ResourceUsage[] usages = optimized.entry("blend").reflection.resources;
+        assert(usages_equal(usages, plain.entry("blend").reflection.resources), "-O0 gives other usages");
+        assert(usages.len == 4, "%d usages", usages.len);
+        assert(usage_is(usages[0], PUSH_CONSTANT, "", "root", BUFFER));
+        assert(usages[0].struct_name == "bloom_case::BloomPush" && usages[0].access == (AccessFlags) { .read = true });
+        assert(usage_is(usages[1], GPU_POINTER, "root", "sampler", SAMPLER));
+        assert(usages[1].struct_name == "bloom_case::BloomInputs" && usages[1].offset == 8);
+        assert(usages[1].binding == 2 && usages[1].access == (AccessFlags) { .sampled = true });
+        assert(usage_is(usages[2], GPU_POINTER, "root", "source", TEXTURE));
+        assert(usages[2].access == (AccessFlags) { .sampled = true } && usages[2].dimension == IMAGE_2D);
+        assert(usages[2].resolution == EXACT && usages[2].array_count == 1);
+        assert(usage_is(usages[3], GPU_POINTER, "root", "target", STORAGE_IMAGE));
+        assert(usages[3].access == (AccessFlags) { .read = true, .write = true } && usages[3].offset == 4);
+        assert(usages[3].set == 0 && usages[3].binding == 1);
+        c3slc::destroy_compiled_shaders(&optimized);
+        c3slc::destroy_compiled_shaders(&plain);
+    };
+    assert(tracker.allocated() == 0, "%d bytes stay allocated", tracker.allocated());
+}
+
+fn void test_reflection_places_each_kind_of_member() @test {
+    ResourceUsage[] usages = reflect_texts("module case_shared;\n", "module case_shader;\nimport std::atomic, c3sl;\n"
+        +++ `
+Texture2d{float}[8] textures @Binding(0, 0);
+Image2d{uint}[] images @Binding(0, 1) @Format("r32ui");
+Sampler samplers @Binding(0, 2);
+TextureCube{float} sky @Binding(0, 3);
+struct Frame { uint[4] cascades; GpuPtr{uint} counter; }
+Frame frame @Binding(1, 0) @Uniform;
+struct Material { uint albedo; }
+struct Instance { GpuPtr{Material} materials; uint material; }
+struct ScenePush { GpuPtr{Instance} instances; uint id; uint image; }
+fn void compute(ScenePush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(1, 1, 1) {
+    Instance instance = push.instances[push.id];
+    float[<4>] a = textures[instance.materials[instance.material].albedo].sample_lod(samplers, { 0.5f, 0.5f }, 0.0f);
+    a += textures[frame.cascades[id.x & 3]].sample_lod(samplers, { 0.5f, 0.5f }, 0.0f);
+    a += textures[id.x].sample_lod(samplers, { 0.5f, 0.5f }, 0.0f);
+    a += sky.sample_lod(samplers, { 0.5f, 0.5f, 0.5f }, 0.0f);
+    images[push.image].atomic_add({ 0, 0 }, 1u);
+    atomic::fetch_add(&frame.counter[1], 1u);
+}`).resources;
+    DString all;
+    all.tinit();
+    foreach (usage : usages) {
+        all.appendf("\n  %s %d.%d %s|%s|%s @%d %s %d.%d %s n=%d", usage.origin, usage.origin_set, usage.origin_binding,
+            usage.pointer_path, usage.struct_name, usage.member_path, usage.offset, usage.kind, usage.set,
+            usage.binding, usage.resolution, usage.array_count);
+    }
+    String[] expected = {
+        "DESCRIPTOR 0.0 || @0 TEXTURE 0.0 UNRESOLVED n=8",
+        "DESCRIPTOR 0.2 || @0 SAMPLER 0.2 EXACT n=1",
+        "DESCRIPTOR 0.3 || @0 TEXTURE 0.3 EXACT n=1",
+        "DESCRIPTOR 1.0 || @0 BUFFER 1.0 EXACT n=1",
+        "DESCRIPTOR 1.0 |case_shader::Frame|cascades[] @0 TEXTURE 0.0 EXACT n=4",
+        "DESCRIPTOR 1.0 |case_shader::Frame|counter @16 BUFFER 0.0 EXACT n=1",
+        "PUSH_CONSTANT 0.0 |case_shader::ScenePush|image @12 STORAGE_IMAGE 0.1 EXACT n=1",
+        "PUSH_CONSTANT 0.0 |case_shader::ScenePush|instances @0 BUFFER 0.0 EXACT n=1",
+        "GPU_POINTER 0.0 instances[]|case_shader::Instance|materials @0 BUFFER 0.0 EXACT n=1",
+        "GPU_POINTER 0.0 instances[]->materials[]|case_shader::Material|albedo @0 TEXTURE 0.0 EXACT n=1",
+    };
+    String[] lines = all.str_view()[3..].tsplit("\n  ");
+    assert(lines.len == expected.len, "%d usages, not %d:%s", lines.len, expected.len, all.str_view());
+    foreach (index, line : expected) {
+        assert(lines[index] == line, "usage %d is '%s', not '%s':%s", index, lines[index], line, all.str_view());
+    }
+}

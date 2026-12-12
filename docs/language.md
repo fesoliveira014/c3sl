@@ -907,6 +907,30 @@ bool sampled = $reflect(BloomInputs.source).has_tag("c3sl.access.sampled");
 
 `c3slc` reads the access attributes on struct members only.
 
+`c3slc` also infers the accesses of each entry point, so the attributes
+are optional. It follows the value of each member through local variables,
+helper functions, returns, nested structs, array indexes, conditions, and
+chains of GPU pointers. It does not depend on the optimizer, so the result
+is the same with `-O0`. The reflection data lists each member that selects
+a resource or holds a pointer, with the modes of its accesses (architecture,
+section 8). For this entry point, with `TextureIndex` and `SamplerIndex`
+indexes into resource arrays, `source` is `sampled`, `target` is `read` and
+`write`, and `sampler` is `sampled`. `scatter` selects nothing, so it is not
+in the list.
+
+```c3
+fn void blend(ComputePush{BloomInputs} push @Push) @Compute @LocalSize(8, 8, 1) {
+    BloomInputs inputs = push.root.load();
+    float[<4>] coarse = shader::sample_2d(inputs.source, inputs.sampler, uv);
+    float[<4>] fine = shader::load_storage(inputs.target, texel);
+    shader::store_storage(inputs.target, texel, fine + (coarse - fine) * inputs.scatter);
+}
+```
+
+This example is not checked here, because it needs the types and the texture
+heap of `gpu.c3l`. `test/unit/test_access.c3` compiles the same code with a
+copy of that heap.
+
 ## 8. Entry points
 
 ### 8.1 General rules
