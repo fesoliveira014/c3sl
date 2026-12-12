@@ -127,3 +127,47 @@ fn void test_push_is_aligned_checks_each_pushed_pointer() @test {
     push[1] = 0;
     assert(reflection.push_is_aligned(bytes));
 }
+
+fn void test_resource_usage_reads_and_writes() @test {
+    c3sl::ResourceUsage usage = { .access = { .sampled = true } };
+    assert(usage.reads() && !usage.writes());
+    usage.access = { .read = true };
+    assert(usage.reads() && !usage.writes());
+    usage.access = { .write = true };
+    assert(!usage.reads() && usage.writes());
+    usage.access = { .atomic = true };
+    assert(usage.reads() && usage.writes(), "an atomic operation reads and writes");
+    usage.access = { .query = true };
+    assert(!usage.reads() && !usage.writes(), "a query of the size reads no contents");
+}
+
+fn void test_resource_usage_resolution_and_tracking() @test {
+    c3sl::AccessResolution[3] resolutions = { EXACT, CONSERVATIVE, UNRESOLVED };
+    c3sl::UsageOrigin[2] origins = { DESCRIPTOR, PUSH_CONSTANT };
+    String[2] paths = { "texture_index", "" };
+    uint[3] counts = { 1, 4, 0 };
+    foreach (resolution : resolutions) {
+        foreach (origin : origins) {
+            foreach (path : paths) {
+                foreach (count : counts) {
+                    for (char bits = 0; bits < 8; bits++) {
+                        c3sl::ResourceUsage usage = {
+                            .origin      = origin,
+                            .member_path = path,
+                            .resolution  = resolution,
+                            .reach       = (c3sl::AccessReach)bits,
+                            .array_count = count,
+                        };
+                        bool spread = usage.reach.bounded || usage.reach.indirect;
+                        bool whole_array = origin == DESCRIPTOR && path.len == 0 && count != 1;
+                        bool expected = resolution == UNRESOLVED || spread || whole_array;
+                        assert(usage.is_resolved() == (resolution != UNRESOLVED));
+                        assert(usage.requires_conservative_tracking() == expected,
+                            "%s %s '%s' count %d reach %d", resolution, origin, path, count, bits);
+                        assert(usage.is_resolved() || usage.requires_conservative_tracking());
+                    }
+                }
+            }
+        }
+    }
+}
