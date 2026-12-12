@@ -243,8 +243,9 @@ flowchart TD
    one pointer target (section 5), such as a read of a mesh output through a
    pointer. Then a uniformity analysis on the IR warns at a
    `workgroup_barrier` call that a varying condition controls (language,
-   section 17.4). `c3slc --check` runs the stages up to this one and writes
-   no file.
+   section 17.4), and the access analysis finds the resources and the
+   memory that each entry point uses (section "The access analysis" below).
+   `c3slc --check` runs the stages up to this one and writes no file.
 5. **Optimize.** The optimizer changes the IR of each function into a
    smaller IR with the same behavior. It runs after every check, so the
    diagnostics, the warnings, the resource bindings, and the layout checks
@@ -357,6 +358,70 @@ decisions, so the SPIR-V writer does not see them:
 
 `c3slc --dump-ir` writes the IR of each function, after the optimizer.
 `c3slc -O0 --dump-ir` writes the IR that the lowering stage makes.
+
+### The access analysis
+
+The access analysis (`compiler/ir/access.c3`) finds each use of a resource
+and of GPU memory, and the struct member that selects it (language,
+section 7). It runs on the IR before the optimizer. So the result is the
+same with `-O0`, and it does not depend on inlining.
+
+Each value of a function gets a set of *parts*. A part says that the value,
+or the part of it at a path, comes from an *origin*. An origin is one of
+these:
+
+- a parameter of the function, with a path;
+- the push block of the entry point, with a path;
+- a buffer binding, with a path;
+- a GPU address: a pointer origin, a constant offset, and run-time indexes;
+- a value in GPU memory: an address and the type that the load reads, with
+  a path;
+- unknown run-time data.
+
+The analysis follows values through these operations:
+
+- `EXTRACT` and a load with a path select a part.
+- `CONSTRUCT` and a store with a path put parts at a path.
+- A local variable has the parts of all its stores, in any order, so a
+  variable that two branches set has the parts of both. The analysis walks a
+  function again until no local variable gets a new part.
+- An operation with one operand that has parts, such as `index - 1` or a
+  conversion, gives the parts of that operand.
+- An operation with two such operands also gives an unknown part, because
+  the result is not one member.
+- `ADD` and `SUB` of an address and an offset give an address with a new
+  offset. A constant adds to the offset. `i * stride` adds a run-time index.
+  A stride that is a multiple of the size of the pointee selects another
+  element of the pointee, so the address is *indexed*.
+- An index of a resource array, a resource method, and a load, a store, or
+  an atomic operation in GPU memory or in a buffer binding record an access.
+  A resource that only a query uses, such as `size`, gets the mode `query`.
+
+The analysis walks the functions callees first, as the optimizer does. A
+function gets a summary: its accesses, the parts of its result, and the parts
+of its `by_pointer` parameters, all in terms of its parameters. A call puts
+the parts of its arguments in place of the parameters. So an access in a
+helper function counts at each call, with the member that the caller passes.
+The access then points at the call statement.
+
+These values are unknown: a built-in input, a `@Location` input, a module
+variable other than a buffer binding, the result of a resource method or an
+atomic operation, and a value that the analysis cannot follow. An unknown
+part never drops an access: the access is still recorded, with an unknown
+origin.
+
+Three limits make the walk end. A value with more than 32 parts gets one
+unknown part. A chain of pointers that reaches the pointee type of an
+earlier pointer moves to that pointer and is *repeated*, so a walk through a
+linked list ends. A chain of more than 16 pointers is unknown.
+
+An access in an `if`, a `switch`, or the body of a loop, or after a
+statement that can leave the block, is *conditional*.
+
+`c3slc --dump-ir` writes the accesses of each function as `access` lines,
+such as `access RESOURCE texture_heap sampled push.root->BloomInputs.source`.
+The path after `->` is the member that the address selects in the pointee.
+`[]` marks a run-time index, and `...` a repeated chain.
 
 ### The optimizer
 
@@ -1208,6 +1273,14 @@ when it has code.
   one path, and that the result frees its memory. It checks the list of
   used files and their origins, also after an error, and that each file of
   an imported module with two files is in the list.
+- **Resource access.** `test/unit/test_access.c3` checks the access
+  attributes on struct members, and the accesses that the analysis finds:
+  members that reach a resource through helper functions, a chain of
+  pointers with run-time indexes, a walk through a linked list that ends, a
+  varying index that stays unknown, a local variable that two branches set,
+  an index that mixes a member and run-time data, buffer bindings, and
+  atomic operations. A copy of the texture heap of `gpu.c3l` in the test
+  text stands for the real library.
 - **Limits.** `test/unit/test_limits.c3` checks the error for code that
   nests too deep and for a type with 300000 suffixes, a compile of a chain of 4000 operators, of 4000 nested
   blocks, and of 1023 nested `if` statements, the error for 1024 nested `if`

@@ -200,7 +200,7 @@ fn void? check_modules(Compilation* compilation) {
 <* Lower the checked functions to the c3sl IR. `compilation.program` holds the result. The lowering reports
    the errors that only show in the copy of a function for each pointer target, such as a read of a mesh output,
    and control flow that nests deeper than SPIR-V allows. Then the barrier check adds its warnings (language,
-   section 17.4).
+   section 17.4), and the access analysis finds the accesses of resources and memory (language, section 7).
    @param [&inout] compilation : "A compilation after check_modules, without errors."
    @return "Nothing; SOURCE_ERRORS when the lowering reports an error." *>
 fn void? lower_modules(Compilation* compilation) {
@@ -211,6 +211,7 @@ fn void? lower_modules(Compilation* compilation) {
     if (compilation.diagnostics.error_count > 0) return SOURCE_ERRORS~;
     ir::check_barriers(&compilation.program, &compilation.diagnostics);
     ir::mark_uniform_indexes(&compilation.program);
+    ir::infer_access(&compilation.program);
 }
 
 <* Optimize the c3sl IR (architecture, section 5). Run it after every check, so the diagnostics, the resource
