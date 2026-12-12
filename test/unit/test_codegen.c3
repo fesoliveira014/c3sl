@@ -344,6 +344,19 @@ fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compu
 }`);
     assert(dump.contains("CONSTANT float 2.0"), "%s", dump);
     assert(dump.contains("CALL float scale (%"), "%s", dump);
+
+    // Checking the inner arguments grows the parameter list before the outer named arguments and defaults.
+    String call = "1u";
+    DString helpers;
+    helpers.tinit();
+    for (uint i = 0; i < 24; i++) {
+        call = string::tformat("step%d(x: %s, bias: 3u)", i, call);
+        io::fprintfn(&helpers, "fn uint step%d(uint x, uint scale = 2, uint bias = 1) => x * scale + bias;", i)!!;
+    }
+    String nested = lower_text(string::tformat(
+        "fn void compute() @Compute @LocalSize(1, 1, 1) { uint value = %s; }\n%s", call, helpers.str_view()
+    ));
+    assert(nested.contains("CALL uint step23 (") && nested.contains("CALL uint step0 ("), "%s", nested);
 }
 
 fn void test_short_circuit_makes_a_region() @test {
