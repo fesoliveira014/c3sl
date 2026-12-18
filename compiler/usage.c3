@@ -41,10 +41,10 @@ fn ulong access_hash(c3sl::ResourceUsage[] usages) {
     @pool() {
         foreach (usage : usages) {
             String line = string::tformat(
-                "%s %d.%d %s|%s|%s %s %d.%d %x %s %s %s %s %x %d\n", usage.origin, usage.origin_set,
+                "%s %d.%d %s|%s|%s %s %d.%d %x %s %s %s %s %s %x %d\n", usage.origin, usage.origin_set,
                 usage.origin_binding, usage.pointer_path, usage.struct_name, usage.member_path, usage.kind, usage.set,
-                usage.binding, (uint)usage.access, usage.dimension, usage.multisampled, usage.format, usage.resolution,
-                (char)usage.reach, usage.array_count);
+                usage.binding, (uint)usage.access, usage.dimension, usage.texel_kind, usage.multisampled,
+                usage.format, usage.resolution, (char)usage.reach, usage.array_count);
             foreach (c : line) {
                 hash ^= c;
                 hash *= FNV_PRIME;
@@ -74,22 +74,26 @@ fn bool same_usage(c3sl::ResourceUsage* a, c3sl::ResourceUsage* b) {
     return a.origin == b.origin && a.origin_set == b.origin_set && a.origin_binding == b.origin_binding
         && a.pointer_path == b.pointer_path && a.struct_name == b.struct_name && a.member_path == b.member_path
         && a.kind == b.kind && a.set == b.set && a.binding == b.binding && a.format == b.format
-        && a.dimension == b.dimension && a.multisampled == b.multisampled;
+        && a.dimension == b.dimension && a.texel_kind == b.texel_kind && a.multisampled == b.multisampled;
 }
 
 fn int compare_usages(c3sl::ResourceUsage* a, c3sl::ResourceUsage* b) {
     if (a.origin != b.origin) return a.origin.ordinal < b.origin.ordinal ? -1 : 1;
     if (a.origin_set != b.origin_set) return a.origin_set < b.origin_set ? -1 : 1;
     if (a.origin_binding != b.origin_binding) return a.origin_binding < b.origin_binding ? -1 : 1;
+
     int order = a.pointer_path.compare_to(b.pointer_path);
     if (order == 0) order = a.struct_name.compare_to(b.struct_name);
     if (order == 0) order = a.member_path.compare_to(b.member_path);
     if (order != 0) return order;
+
     if (a.kind != b.kind) return a.kind.ordinal < b.kind.ordinal ? -1 : 1;
     if (a.set != b.set) return a.set < b.set ? -1 : 1;
     if (a.binding != b.binding) return a.binding < b.binding ? -1 : 1;
     if (a.dimension != b.dimension) return a.dimension.ordinal < b.dimension.ordinal ? -1 : 1;
+    if (a.texel_kind != b.texel_kind) return a.texel_kind.ordinal < b.texel_kind.ordinal ? -1 : 1;
     if (a.multisampled != b.multisampled) return a.multisampled ? 1 : -1;
+
     return a.format.compare_to(b.format);
 }
 
@@ -156,6 +160,7 @@ fn void describe_resource(TypeTable* types, ir::Global* global, c3sl::ResourceUs
     usage.binding = global.binding;
     TypeInfo* info = types.get(types.flat(global.type));
     if (info.kind == ARRAY) info = types.get(types.flat(info.element));
+
     switch (info.resource) {
         case SAMPLER:
             usage.kind = SAMPLER;
@@ -199,7 +204,18 @@ fn void describe_resource(TypeTable* types, ir::Global* global, c3sl::ResourceUs
         case NONE:
             unreachable("the binding '%s' is not a resource", global.name);
     }
+
+    if (usage.dimension != NONE) {
+        TypeId scalar = types.flat(info.element);
+        if (types.is_float(scalar)) {
+            usage.texel_kind = FLOAT;
+        } else {
+            usage.texel_kind = types.is_signed(scalar) ? c3sl::TexelKind.SINT : c3sl::TexelKind.UINT;
+        }
+    }
+
     usage.multisampled = info.resource == TEXTURE_2D_MS || info.resource == INPUT_ATTACHMENT_MS;
+
     foreach (entry : check::IMAGE_FORMATS) {
         if (info.format != check::NO_FORMAT && entry.value == info.format) usage.format = entry.name;
     }
