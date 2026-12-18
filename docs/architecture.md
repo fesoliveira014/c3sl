@@ -935,7 +935,7 @@ their modes to one element. Two views of one binding with another image
 shape, such as a `Texture2d` and a `Texture2dMs` alias, stay two elements,
 because each needs its own image. The elements are in the order of `origin`,
 `origin_set`, `origin_binding`, `pointer_path`, `struct_name`,
-`member_path`, `kind`, `set`, `binding`, `dimension`, `multisampled`, and
+`member_path`, `kind`, `set`, `binding`, `dimension`, `texel_kind`, `multisampled`, and
 `format`.
 
 | Field | Meaning |
@@ -949,6 +949,7 @@ because each needs its own image. The elements are in the order of `origin`,
 | `kind` | `BUFFER` for memory and buffer bindings; `TEXTURE`, `STORAGE_IMAGE`, `SAMPLER`, `ACCELERATION_STRUCTURE`, `INPUT_ATTACHMENT`, `UNIFORM_TEXEL_BUFFER`, or `STORAGE_TEXEL_BUFFER` for a resource |
 | `set`, `binding` | The binding of the resource that the member selects |
 | `access` | The modes of all the accesses, as `c3sl::AccessFlags` |
+| `texel_kind` | Numeric class of the texel (`FLOAT`, `UINT` or `SINT`). Other resources use `NONE`. Aliases with different classes stay distinct and affect the access hash. |
 | `dimension`, `multisampled`, `format` | The image of a resource. `format` is the `@Format` name of a storage image. |
 | `resolution` | `EXACT`, `CONSERVATIVE`, or `UNRESOLVED` |
 | `reach` | `conditional`, `bounded`, and `indirect`, as `c3sl::AccessReach` |

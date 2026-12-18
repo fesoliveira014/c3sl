@@ -174,6 +174,7 @@ fn void append_usage(DString* text, c3sl::ResourceUsage* usage) {
     $endforeach
     text.append(" },\n");
     if (usage.dimension != NONE) text.appendf("            .dimension = %s,\n", usage.dimension);
+    if (usage.texel_kind != NONE) text.appendf("            .texel_kind = %s,\n", usage.texel_kind);
     if (usage.multisampled) text.append("            .multisampled = true,\n");
     if (usage.format.len > 0) text.appendf("            .format = \"%s\",\n", usage.format);
     text.appendf("            .resolution = %s,\n", usage.resolution);

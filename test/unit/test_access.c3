@@ -532,7 +532,55 @@ const String INPUTS_SHADER = "module case_shader;\nimport c3sl, case_shared;\n"
     +++ "    Inputs inputs = push.inputs.load();\n"
     +++ "    float[<4>] c = textures[inputs.%s].sample_lod(samplers, { 0.5f, 0.5f }, 0.0f);\n}\n";
 
+const String ALIASED_HEAPS = `module case_shader;
+import c3sl, case_shared;
+Texture2d{float}[] colors @Binding(0, 0);
+Texture2d{uint}[] indices @Binding(0, 0);
+Texture2d{int}[] signed_values @Binding(0, 0);
+fn uint slot(Selector handle) => handle.value - 1;
+fn void compute(InputsPush push @Push) @Compute @LocalSize(1, 1, 1) {
+    Inputs inputs = push.inputs.load();
+    uint index = slot(inputs.source);
+    %s
+}
+`;
+
+fn void check_aliased_heaps() {
+    String shared = "module case_shared; import c3sl; struct Selector { uint value; } "
+        +++ "struct Inputs { uint count; Selector source; } struct InputsPush { GpuPtr{Inputs} inputs; }";
+    String colors = "float f = colors[index].fetch({ 0, 0 }, 0).x;";
+    String indices = "uint u = indices[index].fetch({ 0, 0 }, 0).x;";
+    String signed_values = "int i = signed_values[index].fetch({ 0, 0 }, 0).x;";
+    EntryReflection color = reflect_texts(shared, string::tformat(ALIASED_HEAPS, colors));
+    EntryReflection integer = reflect_texts(shared, string::tformat(ALIASED_HEAPS, indices));
+    assert(color.layout_hash == integer.layout_hash);
+    assert(color.access_hash != integer.access_hash, "one selector and binding can refer to different numeric classes");
+    String all = string::tformat("%s %s %s", indices, colors, signed_values);
+    EntryReflection both = reflect_texts(shared, string::tformat(ALIASED_HEAPS, all));
+    String reversed = string::tformat("%s %s %s", signed_values, colors, indices);
+    EntryReflection reordered = reflect_texts(shared, string::tformat(ALIASED_HEAPS, reversed));
+    assert(both.access_hash == reordered.access_hash && both.access_hash != color.access_hash);
+    uint count;
+    c3sl::TexelKind[3] kinds = { FLOAT, UINT, SINT };
+    foreach (usage : both.resources) {
+        if (usage.kind != TEXTURE) {
+            assert(usage.texel_kind == NONE);
+            continue;
+        }
+        assert(usage.texel_kind == kinds[count]);
+        DString binding;
+        binding.tinit();
+        c3slc::append_usage(&binding, &usage);
+        assert(binding.str_view().contains(string::tformat(".texel_kind = %s,", kinds[count])));
+        assert(usage.resolution == EXACT && usage.binding == 0 && usage.offset == 4);
+        assert(usage.member_path == "source.value", "selector path: %s", usage.member_path);
+        count++;
+    }
+    assert(count == 3);
+}
+
 fn void test_access_hash_and_layout_hash_are_separate() @test {
+    check_aliased_heaps();
     String shared = string::tformat(SHARED_INPUTS, "uint first; uint second; float scale;");
     String moved = string::tformat(SHARED_INPUTS, "float scale; uint first; uint second;");
     EntryReflection base = reflect_texts(shared, string::tformat(INPUTS_SHADER, "first"));

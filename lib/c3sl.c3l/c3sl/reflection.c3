@@ -105,6 +105,14 @@ enum ResourceDimension : char {
     SUBPASS,
 }
 
+<* The numeric class of a sampled texel, image or input attachment. *>
+enum TexelKind : char {
+    NONE,
+    FLOAT,
+    UINT,
+    SINT,
+}
+
 <* How well the compiler knows the member of a resource usage. EXACT: only this member selects the resource.
    CONSERVATIVE: this member may select it, and other values may too. UNRESOLVED: run-time data that the compiler
    cannot follow selects it, so the host must treat every resource of the binding as used. *>
@@ -151,6 +159,7 @@ struct ResourceUsage {
     uint binding;
     AccessFlags access;
     ResourceDimension dimension;
+    TexelKind texel_kind;
     bool multisampled;
     String format;
     AccessResolution resolution;
