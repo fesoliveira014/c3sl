@@ -105,7 +105,8 @@ enum ResourceDimension : char {
     SUBPASS,
 }
 
-<* The numeric class of a sampled texel, image or input attachment. *>
+<* The numeric class of a texture, storage image, texel buffer or input attachment.
+   It is NONE exactly when the resource dimension is NONE. *>
 enum TexelKind : char {
     NONE,
     FLOAT,
@@ -141,8 +142,9 @@ bitstruct AccessReach : char {
    `scene->instances[]`; `push_offset` is the offset of the first pointer when the chain starts in the push block.
    `struct_name` is the full name of the type that `member_path` starts in, and `offset` the offset of the member
    in it. `[]` in a path marks a run-time index. `kind` is what the usage reads or writes; a resource has its
-   binding in `set` and `binding`. `dimension`, `multisampled`, and `format` describe an image; `format` is the
-   `@Format` name of a storage image, or empty. `reach` says how the usage reaches the resource. `array_count` is the length of the array that a run-time index
+   binding in `set` and `binding`. `dimension`, `texel_kind`, `multisampled` and `format` describe an image or
+   texel buffer. `format` is the `@Format` name of a storage image or storage texel buffer, or empty.
+   `reach` says how the usage reaches the resource. `array_count` is the length of the array that a run-time index
    selects in, or 1, or for a DESCRIPTOR usage without a path the count of the binding (0 for an array without a
    length). *>
 struct ResourceUsage {

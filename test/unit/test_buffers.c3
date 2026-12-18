@@ -335,6 +335,13 @@ fn void test_texel_buffers_have_the_buffer_dim_and_descriptor_types() @test {
     assert(has_capability(words, spirv::CAPABILITY_IMAGE_BUFFER));
     assert(count_decorations(words, spirv::DECORATION_NON_UNIFORM) == 0);
     c3sl::EntryReflection reflection = reflect_shader(TEXEL_BUFFER_METHODS);
+    c3sl::TexelKind[4] classes = { FLOAT, UINT, FLOAT, SINT };
+    bool[4] seen;
+    foreach (usage : reflection.resources) {
+        assert(usage.dimension == TEXEL_BUFFER && usage.texel_kind == classes[usage.binding]);
+        seen[usage.binding] = true;
+    }
+    foreach (found : seen) assert(found);
     assert(reflection.bindings.len == 4, "%d", reflection.bindings.len);
     assert(binding_is(reflection.bindings[0], set: 0, binding: 0, count: 1, descriptor_type: 4));
     assert(binding_is(reflection.bindings[1], set: 0, binding: 1, count: 1, descriptor_type: 5));
@@ -372,6 +379,13 @@ fn void test_input_attachments_read_at_the_fragment_with_their_index() @test {
     assert(has_capability(words, spirv::CAPABILITY_INPUT_ATTACHMENT));
     assert(count_decorations(words, spirv::DECORATION_INPUT_ATTACHMENT_INDEX) == 3);
     c3sl::EntryReflection reflection = reflect_shader(INPUT_ATTACHMENTS);
+    c3sl::TexelKind[3] classes = { FLOAT, FLOAT, UINT };
+    bool[3] seen;
+    foreach (usage : reflection.resources) {
+        assert(usage.dimension == SUBPASS && usage.texel_kind == classes[usage.binding]);
+        seen[usage.binding] = true;
+    }
+    foreach (found : seen) assert(found);
     assert(reflection.bindings.len == 3, "%d", reflection.bindings.len);
     assert(binding_is(reflection.bindings[0], set: 0, binding: 0, count: 1, descriptor_type: 10));
     assert(binding_is(reflection.bindings[2], set: 0, binding: 2, count: 2, descriptor_type: 10));

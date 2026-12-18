@@ -258,6 +258,7 @@ fn void test_reflection_lists_the_resource_usages() @test {
         ResourceUsage[] usages = optimized.entry("blend").reflection.resources;
         assert(usages_equal(usages, plain.entry("blend").reflection.resources), "-O0 gives other usages");
         assert(usages.len == 4, "%d usages", usages.len);
+        foreach (usage : usages) assert((usage.dimension == NONE) == (usage.texel_kind == NONE));
         assert(usage_is(usages[0], "PUSH_CONSTANT |root BUFFER"));
         assert(usages[0].struct_name == "bloom_case::BloomPush" && usages[0].access == (AccessFlags) { .read = true });
         assert(usage_is(usages[1], "GPU_POINTER root|sampler SAMPLER"));
