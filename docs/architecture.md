@@ -950,7 +950,7 @@ because each needs its own image. The elements are in the order of `origin`,
 | `set`, `binding` | The binding of the resource that the member selects |
 | `access` | The modes of all the accesses, as `c3sl::AccessFlags` |
 | `texel_kind` | A texture, storage image, texel buffer or input attachment has a numeric class of `FLOAT`, `UINT` or `SINT`. Buffers, samplers and acceleration structures have dimension and class `NONE`. Aliases with different classes stay distinct and affect the access hash. |
-| `dimension`, `multisampled`, `format` | The image of a resource. `format` is the `@Format` name of a storage image. |
+| `dimension`, `multisampled`, `format` | These fields describe an image or a texel buffer. `format` is the `@Format` name of a storage image or storage texel buffer, or empty. |
 | `resolution` | `EXACT`, `CONSERVATIVE`, or `UNRESOLVED` |
 | `reach` | `conditional`, `bounded`, and `indirect`, as `c3sl::AccessReach` |
 | `array_count` | The length of the array that a run-time index selects in, or 1. For a binding without a path: its count, 0 for an array without a length. |

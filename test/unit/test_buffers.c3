@@ -339,6 +339,7 @@ fn void test_texel_buffers_have_the_buffer_dim_and_descriptor_types() @test {
     bool[4] seen;
     foreach (usage : reflection.resources) {
         assert(usage.dimension == TEXEL_BUFFER && usage.texel_kind == classes[usage.binding]);
+        assert(usage.format == (usage.binding == 1 ? "r32ui" : ""));
         seen[usage.binding] = true;
     }
     foreach (found : seen) assert(found);
