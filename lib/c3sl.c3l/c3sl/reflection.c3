@@ -61,7 +61,8 @@ bitstruct DeviceFeatures : ulong {
    a texture, a uniform texel buffer, or an input attachment, or the use of a sampler. `read`, `write`, and
    `atomic` are operations on a storage image, a storage texel buffer, or memory. `indirect` is only declared:
    run-time data selects the resource. `query` is only inferred: the entry point reads only the size, the levels,
-   or the samples of the resource. *>
+   or the samples of the resource. A depth comparison sets both `sampled` and `comparison` on the
+   texture and the sampler. The compiler infers `comparison` without a separate attribute. *>
 bitstruct AccessFlags : uint {
     bool sampled;
     bool read;
@@ -69,6 +70,7 @@ bitstruct AccessFlags : uint {
     bool atomic;
     bool indirect;
     bool query;
+    bool comparison;
 }
 
 <* Where the member of a resource usage is (language, section 7). DESCRIPTOR: a descriptor binding, which is the
@@ -105,7 +107,8 @@ enum ResourceDimension : char {
     SUBPASS,
 }
 
-<* The numeric class of a sampled texel, image or input attachment. *>
+<* The numeric class of a texture, storage image, texel buffer or input attachment.
+   It is NONE exactly when the resource dimension is NONE. *>
 enum TexelKind : char {
     NONE,
     FLOAT,
@@ -141,8 +144,9 @@ bitstruct AccessReach : char {
    `scene->instances[]`; `push_offset` is the offset of the first pointer when the chain starts in the push block.
    `struct_name` is the full name of the type that `member_path` starts in, and `offset` the offset of the member
    in it. `[]` in a path marks a run-time index. `kind` is what the usage reads or writes; a resource has its
-   binding in `set` and `binding`. `dimension`, `multisampled`, and `format` describe an image; `format` is the
-   `@Format` name of a storage image, or empty. `reach` says how the usage reaches the resource. `array_count` is the length of the array that a run-time index
+   binding in `set` and `binding`. `dimension`, `texel_kind`, `multisampled` and `format` describe an image or
+   texel buffer. `format` is the `@Format` name of a storage image or storage texel buffer, or empty.
+   `reach` says how the usage reaches the resource. `array_count` is the length of the array that a run-time index
    selects in, or 1, or for a DESCRIPTOR usage without a path the count of the binding (0 for an array without a
    length). *>
 struct ResourceUsage {

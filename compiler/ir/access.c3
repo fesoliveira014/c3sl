@@ -813,8 +813,11 @@ fn void AccessAnalysis.resource_method(&self, Inst inst, uint[] args, SourceSpan
     }
     foreach (position, arg : args) {
         if (arg == (uint)NO_VALUE) continue;
+
         c3sl::AccessFlags access = { .sampled = true };
         if (position == 0) access = self.method_access(method, self.current().inst((ValueId)arg).type);
+        access.comparison = method.is_comparison();
+
         self.use_resource((ValueId)arg, access, span, conditional);
     }
 }

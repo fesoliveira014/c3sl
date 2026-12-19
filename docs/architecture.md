@@ -1,6 +1,6 @@
 # c3sl architecture
 
-Status: implemented. c3sl v0.7.5 (2026-12-12) implements this design,
+Status: implemented. c3sl v0.8.0 (2026-12-19) implements this design,
 except phase 6 (section 13) and the open decision 17 (section 14).
 The companion document is the [language definition](language.md).
 
@@ -948,9 +948,9 @@ because each needs its own image. The elements are in the order of `origin`,
 | `member_path`, `offset` | The member in that type, as `cascades[]`, and its offset. An empty path is the binding itself. |
 | `kind` | `BUFFER` for memory and buffer bindings; `TEXTURE`, `STORAGE_IMAGE`, `SAMPLER`, `ACCELERATION_STRUCTURE`, `INPUT_ATTACHMENT`, `UNIFORM_TEXEL_BUFFER`, or `STORAGE_TEXEL_BUFFER` for a resource |
 | `set`, `binding` | The binding of the resource that the member selects |
-| `access` | The modes of all the accesses, as `c3sl::AccessFlags` |
-| `texel_kind` | Numeric class of the texel (`FLOAT`, `UINT` or `SINT`). Other resources use `NONE`. Aliases with different classes stay distinct and affect the access hash. |
-| `dimension`, `multisampled`, `format` | The image of a resource. `format` is the `@Format` name of a storage image. |
+| `access` | The union of all access flags. A depth comparison sets `sampled` and `comparison` on both the texture and sampler. The access hash includes both flags. |
+| `texel_kind` | A texture, storage image, texel buffer or input attachment has a numeric class of `FLOAT`, `UINT` or `SINT`. Buffers, samplers and acceleration structures have dimension and class `NONE`. Aliases with different classes stay distinct and affect the access hash. |
+| `dimension`, `multisampled`, `format` | These fields describe an image or a texel buffer. `format` is the `@Format` name of a storage image or storage texel buffer, or empty. |
 | `resolution` | `EXACT`, `CONSERVATIVE`, or `UNRESOLVED` |
 | `reach` | `conditional`, `bounded`, and `indirect`, as `c3sl::AccessReach` |
 | `array_count` | The length of the array that a run-time index selects in, or 1. For a binding without a path: its count, 0 for an array without a length. |
@@ -1254,7 +1254,10 @@ source while it runs. The source can come from files or from memory.
   and the files of the search directories.
 - `c3slc::VERSION` is the version of the compiler. A cache key can include
   it. It changes only at a release, so a build between two releases has the
-  version of the last release.
+  version of the last release. For builds between releases, include the exact
+  compiler revision or a digest of the compiler in the key. Rebuild stored
+  bindings and reflection data if their schema changes. Adding `texel_kind`
+  changes the access hash of each usage, including a usage with class `NONE`.
 - `compile_shaders` compiles on a new thread with a stack of 128 MB, and the
   call waits for it. The compiler recurses on the nesting of the source, and
   the large stack lets it accept 4096 levels of nesting (language, section
