@@ -599,6 +599,8 @@ fn void test_access_hash_and_layout_hash_are_separate() @test {
     assert(compared.layout_hash == base.layout_hash && compared.access_hash != base.access_hash);
     EntryReflection gathered = reflect_texts(shared, normal.treplace("sample_lod(", "gather_compare("));
     assert(gathered.access_hash == compared.access_hash);
+    String mixed = depth.treplace("    float c =", "    float[<4>] color = textures[inputs.first].sample_lod(samplers, { 0.5f, 0.5f }, 0.0f);\n    float c =");
+    assert(mixed != depth && reflect_texts(shared, mixed).access_hash == compared.access_hash);
     foreach (usage : base.resources) assert(!usage.access.comparison);
     uint mask;
     foreach (usage : compared.resources) {
