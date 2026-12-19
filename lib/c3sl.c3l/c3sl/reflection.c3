@@ -61,7 +61,8 @@ bitstruct DeviceFeatures : ulong {
    a texture, a uniform texel buffer, or an input attachment, or the use of a sampler. `read`, `write`, and
    `atomic` are operations on a storage image, a storage texel buffer, or memory. `indirect` is only declared:
    run-time data selects the resource. `query` is only inferred: the entry point reads only the size, the levels,
-   or the samples of the resource. *>
+   or the samples of the resource. A depth comparison sets both `sampled` and `comparison` on the
+   texture and the sampler. The compiler infers `comparison` without a separate attribute. *>
 bitstruct AccessFlags : uint {
     bool sampled;
     bool read;
@@ -69,6 +70,7 @@ bitstruct AccessFlags : uint {
     bool atomic;
     bool indirect;
     bool query;
+    bool comparison;
 }
 
 <* Where the member of a resource usage is (language, section 7). DESCRIPTOR: a descriptor binding, which is the

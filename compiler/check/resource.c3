@@ -26,6 +26,11 @@ enum ResourceMethod {
     QUERY_LOD,
 }
 
+<* Whether sampling compares a depth value with a reference. *>
+fn bool ResourceMethod.is_comparison(self) {
+    return self == SAMPLE_COMPARE || self == SAMPLE_COMPARE_LOD || self == GATHER_COMPARE;
+}
+
 <* The AtomicKind of an atomic method of an image, such as `atomic_add`. False for another name. *>
 fn bool image_atomic_named(String name, AtomicKind* kind) {
     switch (name) {
@@ -359,8 +364,8 @@ fn TypeId Checker.check_resource_method(
             self.error(span, "the method '%s' is not supported yet", name);
             return POISON_TYPE;
     }
-    bool compare = method == SAMPLE_COMPARE || method == SAMPLE_COMPARE_LOD || method == GATHER_COMPARE;
-    if (compare && self.types.flat(self.types.get(receiver).element) != FLOAT_TYPE) {
+
+    if (method.is_comparison() && self.types.flat(self.types.get(receiver).element) != FLOAT_TYPE) {
         self.error(span, "depth comparison needs a texture of 'float', not '%s'", self.types.name(receiver));
         return POISON_TYPE;
     }

@@ -932,7 +932,14 @@ conservative, or unresolved. It also says whether the accesses are
 conditional, whether a run-time index selects in an array of known length
 (bounded), and whether a chain of pointers with run-time indexes reaches the
 member (indirect). An access that the compiler cannot follow is never left
-out: it marks every resource of its binding as used. For this entry point, with `TextureIndex` and `SamplerIndex`
+out: it marks every resource of its binding as used.
+
+For `sample_compare`, `sample_compare_lod` and `gather_compare`, the compiler
+sets `comparison` alongside `sampled` on the texture and the sampler. The flag
+survives a mix of ordinary and comparison reads. The declaration remains
+`@Sampled` and the host can check the comparison requirement separately.
+
+For this entry point, with `TextureIndex` and `SamplerIndex`
 indexes into resource arrays, `source` is `sampled`, `target` is `read` and
 `write`, and `sampler` is `sampled`. `scatter` selects nothing, so it is not
 in the list.

@@ -591,6 +591,34 @@ fn void test_access_hash_and_layout_hash_are_separate() @test {
     assert(base.access_hash == layout.access_hash, "an offset change changed the access hash");
     assert(base.layout_hash == access.layout_hash, "an access change changed the layout hash");
     assert(base.access_hash != access.access_hash, "an access change kept the access hash");
+
+    String normal = string::tformat(INPUTS_SHADER, "first");
+    String depth = normal.treplace("float[<4>] c", "float c").treplace("sample_lod(", "sample_compare_lod(");
+    depth = depth.treplace("}, 0.0f);", "}, 0.25f, 0.0f);");
+    EntryReflection compared = reflect_texts(shared, depth);
+    assert(compared.layout_hash == base.layout_hash && compared.access_hash != base.access_hash);
+    EntryReflection gathered = reflect_texts(shared, normal.treplace("sample_lod(", "gather_compare("));
+    assert(gathered.access_hash == compared.access_hash);
+    foreach (usage : base.resources) assert(!usage.access.comparison);
+    uint mask;
+    foreach (usage : compared.resources) {
+        switch (usage.kind) {
+            case TEXTURE:
+                mask |= 1;
+            case SAMPLER:
+                mask |= 2;
+            default:
+                assert(!usage.access.comparison);
+                continue;
+        }
+
+        assert(usage.access.sampled && usage.access.comparison);
+        DString binding;
+        binding.tinit();
+        c3slc::append_usage(&binding, &usage);
+        assert(binding.str_view().contains(".comparison = true"));
+    }
+    assert(mask == 3);
 }
 
 <* The texture usages of `shader`: the reflection data must keep each one, also past a limit of the analysis. *>

@@ -948,7 +948,7 @@ because each needs its own image. The elements are in the order of `origin`,
 | `member_path`, `offset` | The member in that type, as `cascades[]`, and its offset. An empty path is the binding itself. |
 | `kind` | `BUFFER` for memory and buffer bindings; `TEXTURE`, `STORAGE_IMAGE`, `SAMPLER`, `ACCELERATION_STRUCTURE`, `INPUT_ATTACHMENT`, `UNIFORM_TEXEL_BUFFER`, or `STORAGE_TEXEL_BUFFER` for a resource |
 | `set`, `binding` | The binding of the resource that the member selects |
-| `access` | The modes of all the accesses, as `c3sl::AccessFlags` |
+| `access` | The union of all access flags. A depth comparison sets `sampled` and `comparison` on both the texture and sampler. The access hash includes both flags. |
 | `texel_kind` | A texture, storage image, texel buffer or input attachment has a numeric class of `FLOAT`, `UINT` or `SINT`. Buffers, samplers and acceleration structures have dimension and class `NONE`. Aliases with different classes stay distinct and affect the access hash. |
 | `dimension`, `multisampled`, `format` | These fields describe an image or a texel buffer. `format` is the `@Format` name of a storage image or storage texel buffer, or empty. |
 | `resolution` | `EXACT`, `CONSERVATIVE`, or `UNRESOLVED` |
