@@ -145,7 +145,7 @@ fn uint narrow_part_count(TypeTable* types, TypeId type) {
     TypeInfo* info = types.get(machine_type(types, type));
     switch (info.kind) {
         case STRUCT:
-            return info.member_count;
+            return (uint)info.members.len;
         case ARRAY:
         case VECTOR:
             return info.length;

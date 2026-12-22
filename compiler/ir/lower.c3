@@ -715,7 +715,7 @@ fn ValueId Lowerer.lower_init_list(&self, Expr expr, TypeId type) {
     if (info.kind == MATRIX) return self.lower_matrix_init(elements, type);
     if (info.kind == BITSTRUCT) return self.lower_bitstruct_init(elements, type);
     if (self.needs_stores(elements)) return self.lower_designated_list(elements, type);
-    uint count = info.kind == STRUCT ? info.member_count : info.length;
+    uint count = info.kind == STRUCT ? (uint)info.members.len : info.length;
     List{uint} parts;
     parts.tinit();
     for (uint i = 0; i < count; i++) parts.push((uint)NO_VALUE);

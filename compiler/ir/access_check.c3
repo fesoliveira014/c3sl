@@ -134,7 +134,7 @@ fn Declaration? AccessChecker.declared_member(&self, TypeId type, uint[] steps) 
         if (type == check::POISON_TYPE) break;
         TypeId flat = types.flat(type);
         TypeInfo* info = types.get(flat);
-        if (info.kind == STRUCT && !info.is_gpu_ptr && step < info.member_count) {
+        if (info.kind == STRUCT && !info.is_gpu_ptr && step < (uint)info.members.len) {
             MemberInfo member = types.members_of(flat)[step];
             result = { member.access, member.span, string::tformat("%s.%s", info.name, member.name) };
         }

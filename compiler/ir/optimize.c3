@@ -1107,7 +1107,7 @@ fn uint part_count(TypeTable* types, TypeId type) {
         case MATRIX:
             return info.length;
         case STRUCT:
-            return info.member_count;
+            return (uint)info.members.len;
         default:
             return 0;
     }
