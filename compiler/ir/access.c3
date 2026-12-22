@@ -1135,7 +1135,7 @@ fn void write_steps(Module* program, TypeId type, uint[] steps, DString* text) {
         }
         TypeId flat = types.flat(type);
         TypeInfo* info = types.get(flat);
-        if (info.kind == STRUCT && !info.is_gpu_ptr && step < info.member_count) {
+        if (info.kind == STRUCT && !info.is_gpu_ptr && step < (uint)info.members.len) {
             text.appendf(".%s", types.members_of(flat)[step].name);
         } else if (info.kind == STRUCT) {
             continue;

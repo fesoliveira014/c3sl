@@ -148,8 +148,7 @@ struct TypeInfo {
     DeclRef decl;
     uint args_start;
     uint args_count;
-    uint first_member;
-    uint member_count;
+    MemberInfo[] members;
 }
 
 <* One member of a struct. `access` holds the modes of its access attributes (language, section 7). *>
@@ -164,7 +163,8 @@ struct MemberInfo {
 struct TypeTable {
     Allocator allocator;
     List{TypeInfo} types;
-    List{MemberInfo} members;
+    // The members of each struct, a block of its own: a check walks one while it completes other structs.
+    List{MemberInfo[]} members;
     List{TypeId} args;
     List{String} names;
 }
@@ -195,6 +195,7 @@ fn void destroy_type_table(TypeTable* table) {
     foreach (&name : table.names) name.free(table.allocator);
     table.names.free();
     table.types.free();
+    foreach (block : table.members) alloc::free(table.allocator, block.ptr);
     table.members.free();
     table.args.free();
 }
@@ -230,8 +231,16 @@ fn TypeId[] TypeTable.args_of(&self, TypeId id) {
 }
 
 fn MemberInfo[] TypeTable.members_of(&self, TypeId id) {
-    TypeInfo* info = self.get(id);
-    return self.members.array_view()[info.first_member:info.member_count];
+    return self.get(id).members;
+}
+
+<* Copy the members of a struct to a block that stays where it is until the table is freed. *>
+fn MemberInfo[] TypeTable.keep_members(&self, MemberInfo[] members) {
+    if (!members.len) return {};
+    MemberInfo[] block = alloc::new_array(self.allocator, MemberInfo, members.len);
+    block[..] = members[..];
+    self.members.push(block);
+    return block;
 }
 
 fn TypeId TypeTable.find_composite(&self, TypeKind kind, TypeId element, uint length) {
@@ -292,8 +301,7 @@ fn TypeId TypeTable.atomic(&self, TypeId value) {
         if (info.is_atomic && info.element == value) return (TypeId)index;
     }
     TypeInfo inner = *self.get(value);
-    uint first = (uint)self.members.len();
-    self.members.push({ .name = "data", .type = value });
+    MemberInfo[1] data = { { .name = "data", .type = value } };
     return self.add({
         .kind         = STRUCT,
         .name         = self.own(string::tformat("Atomic{%s}", inner.name)),
@@ -301,8 +309,7 @@ fn TypeId TypeTable.atomic(&self, TypeId value) {
         .alignment    = inner.alignment,
         .state        = DONE,
         .element      = value,
-        .first_member = first,
-        .member_count = 1,
+        .members      = self.keep_members(&data),
         .is_atomic    = true,
     });
 }

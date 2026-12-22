@@ -591,6 +591,9 @@ fn void test_matrix_layout() @test {
     TypeId four = types.matrix(check::FLOAT_TYPE, 4);
     assert(types.std430_problem(four).message.len == 0 && types.get(four).size == 64);
     assert(types.get(types.matrix(check::DOUBLE_TYPE, 4)).alignment == 8);
+    // A check walks the members of one struct while it completes others, so they must not move.
+    for (uint length = 1; length <= 64; length++) types.atomic(types.array(check::UINT_TYPE, length));
+    assert(types.members_of(rec).ptr == members.ptr && members[2].offset == 40);
 }
 
 fn void test_designators_fold_in_order() @test {

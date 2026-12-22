@@ -798,7 +798,7 @@ fn bool Checker.layout_struct(&self, TypeId id) {
             continue;
         }
         AttributeSet member_attributes = self.read_attributes(context, member.attributes);
-        TypeInfo* member_type = self.types.get(type);
+        TypeInfo member_type = *self.types.get(type);
         uint member_alignment = attributes.packed ? 1 : member_type.alignment;
         if (member_attributes.alignment > member_alignment) member_alignment = member_attributes.alignment;
         offset = align_up(offset, member_alignment);
@@ -816,9 +816,7 @@ fn bool Checker.layout_struct(&self, TypeId id) {
     }
     if (attributes.alignment > alignment) alignment = attributes.alignment;
     TypeInfo* result = self.types.get(id);
-    result.first_member = (uint)self.types.members.len();
-    result.member_count = (uint)members.len();
-    foreach (&member : members) self.types.members.push(*member);
+    result.members = self.types.keep_members(members.array_view());
     result.size = align_up(offset, alignment);
     result.alignment = alignment;
     result.state = DONE;

@@ -2662,7 +2662,7 @@ fn bool Checker.fold_designator(&self, uint file, uint slot, TypeId type, ExprId
     Expr item = *tree.expr(id);
     TypeId flat = self.types.flat(type);
     TypeInfo info = *self.types.get(flat);
-    uint count = info.kind == STRUCT ? info.member_count : info.length;
+    uint count = info.kind == STRUCT ? (uint)info.members.len : info.length;
     ConstValue old = self.constants[slot];
     ConstValue list = { .kind = LIST, .list_start = (uint)self.constants.len(), .list_count = count };
     for (uint i = 0; i < count; i++) {

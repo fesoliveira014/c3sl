@@ -272,7 +272,7 @@ fn void place_member(BindingWriter* writer, TypeId type, uint[] steps, c3sl::Res
         if (type == check::POISON_TYPE) break;
         TypeId flat = types.flat(type);
         TypeInfo* info = types.get(flat);
-        if (info.kind == STRUCT && !info.is_gpu_ptr && step < info.member_count) {
+        if (info.kind == STRUCT && !info.is_gpu_ptr && step < (uint)info.members.len) {
             offset += types.members_of(flat)[step].offset;
         } else if ((info.kind == ARRAY || info.kind == VECTOR) && step == ir::DYNAMIC_STEP) {
             usage.array_count = info.length;
