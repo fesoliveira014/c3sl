@@ -10,7 +10,7 @@ with c3slc, with the source lines (-g), and checks the SPIR-V with
 `spirv-val` for Vulkan 1.3 with the scalar block layout. Then it compiles the
 shader again with `--without shaderInt64` (language, section 17.6): the
 SPIR-V must pass `spirv-val` and have no Int64 capability, or the first error
-must name shaderInt64. In that run the template declares the local `l`, a
+must name shaderInt64. Each module must also pass spirv_layout.py. In that run the template declares the local `l`, a
 `long`, only when the body uses it.
 
 A case file line is one of:
@@ -32,6 +32,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+
+import spirv_layout
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SHARED = ROOT / "test" / "shaders" / "doubler.c3i"
@@ -136,6 +138,9 @@ def compile_and_validate(compiler, shader, folder):
             capture_output=True, text=True)
         if check.returncode != 0:
             return (check.stdout + check.stderr).strip().splitlines()[0]
+        found = spirv_layout.problems(file)
+        if found:
+            return "; ".join(found)
     return None
 
 
@@ -178,6 +183,9 @@ def compile_without_int64(compiler, decls, statements, folder):
             capture_output=True, text=True)
         if check.returncode != 0:
             return (check.stdout + check.stderr).strip().splitlines()[0], None
+        found = spirv_layout.problems(file)
+        if found:
+            return "; ".join(found), None
         if has_int64(file):
             return "the SPIR-V declares the Int64 capability", None
     return None, "compiled"

@@ -14,6 +14,9 @@ import std::math; @@ Matrix4x4{float} m; Matrix4f n = m; Mat4 k = n; math::Matri
 import std::math; @@ Matrix4f m; Matrix4f[2] a; a[1] = m; a[0].m30 = a[1].m03;
 import std::math; struct Rec { Matrix3f m; float f; Matrix2f[2] k; } @@ Rec r; r.m.m22 = r.k[1].m11 + r.f;
 import std::math; @@ GpuPtr{Matrix4f} p; p[u] = p[0] * p[1]; p[2].m01 = 1;
+@@ GpuPtr{Mat3f[2]} p; Mat3f[2] whole = p[u]; p[0] = whole; p[1][i] = p[2][1]; fv = whole[1] * fv; p[3][0].m22 = fv.x;
+@@ GpuConstPtr{Mat2f[3][2]} p; fv.xy = p[u][1][i] * fv.xy; Mat2f[3][2] whole = p.load(); GpuPtr{Mat2f} q; q[u] = whole[1][2];
+import std::math; struct Rec { float f; Matrix3f[2] m; } @@ GpuPtr{Rec} p; p[1].m[i] = p[u].m[1]; Rec r = p[2]; p[3] = r; GpuConstPtr{Matrix4} q; d = q[u].m31;
 import std::math; @@ Matrix2f m; Matrix2f n = { 1, 2 };
 import std::math; @@ Matrix2f m = { .m = { 1, 2 } };
 import std::math; @@ Matrix2f m; float x = m.m22;

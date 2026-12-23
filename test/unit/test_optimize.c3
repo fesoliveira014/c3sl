@@ -11,7 +11,7 @@ fn String optimized_text(String text) {
     c3slc::lower_modules(&compilation)!!;
     c3slc::optimize_modules(&compilation);
     foreach (index, &function : compilation.program.functions) {
-        if (function.stage != NONE) spirv::write_entry_point(&compilation.program, (uint)index);
+        if (function.stage != NONE) checked_layout(spirv::write_entry_point(&compilation.program, (uint)index));
     }
     DString dump;
     dump.tinit();
@@ -35,7 +35,7 @@ fn uint[] optimized_spirv(String text, String entry = "compute") {
     c3slc::lower_modules(&compilation)!!;
     c3slc::optimize_modules(&compilation);
     foreach (index, &function : compilation.program.functions) {
-        if (function.name == entry) return spirv::write_entry_point(&compilation.program, (uint)index);
+        if (function.name == entry) return checked_layout(spirv::write_entry_point(&compilation.program, (uint)index));
     }
     unreachable("no entry point");
 }

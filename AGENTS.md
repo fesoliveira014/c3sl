@@ -10,7 +10,7 @@ is [`gpu.c3l`](https://github.com/fesoliveira014/gpu.c3l). The project targets
 
 ## Status
 
-c3sl v0.8.1 (2026-12-21) implements the design: the compute, graphics,
+c3sl v0.8.2 (2026-12-22) implements the design: the compute, graphics,
 mesh, and ray tracing stages, the language breadth, the run-time compile
 (`lib/c3slc.c3l`), the six designed items of language section 17, the
 uniform and storage buffer bindings of language section 9.1, arrays of
@@ -112,6 +112,8 @@ python3 scripts/check_conformance.py  # c3slc and c3c agree on each case; spirv-
                                       # also without shaderInt64 (build c3slc first; spirv-val on PATH)
 python3 scripts/check_layouts.py    # the layout features of uniform and storage buffers agree with spirv-val
                                     # (build c3slc first; spirv-val on PATH)
+python3 scripts/spirv_layout.py <dir>  # each .spv file says where its data in GPU memory is: strides, offsets,
+                                       # Aligned (the three scripts above run it on what they compile)
 python3 scripts/compare_optimizer.py  # the size of the SPIR-V with and without the optimizer and spirv-opt
                                       # (build c3slc first; spirv-opt, spirv-val, spirv-dis on PATH;
                                       # --samples <gpu.c3l-samples> adds its c3sl shaders)

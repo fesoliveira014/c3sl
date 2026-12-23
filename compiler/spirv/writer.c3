@@ -93,6 +93,7 @@ struct Writer {
     List{uint} plain_types;
     List{uint} explicit_types;
     List{uint} read_only_types;
+    List{uint} matrix_structs;
     List{WideConstant} wide_constants;
     uint pair_struct;
     List{PointerType} pointers;
@@ -191,6 +192,7 @@ fn void Writer.init_lists(&self) {
     self.plain_types.tinit();
     self.explicit_types.tinit();
     self.read_only_types.tinit();
+    self.matrix_structs.tinit();
     self.wide_constants.tinit();
     self.record_pointers.tinit();
     self.constants.tinit();
@@ -505,12 +507,37 @@ fn uint Writer.type_id(&self, TypeId type, bool explicit_layout = false) {
 <* A struct member in explicit layout that is a matrix, or an array of them, has `ColMajor` and a
    `MatrixStride` of one column: the C3 layout has no padding between the columns. *>
 fn void Writer.decorate_matrix(&self, uint structure, uint index, TypeId type) {
-    type = self.flat(type);
-    while (self.types.kind(type) == ARRAY) type = self.flat(self.types.get(type).element);
-    if (self.types.kind(type) != MATRIX) return;
-    uint stride = self.types.get(self.types.get(type).element).size;
+    if (!self.is_matrix_data(type)) return;
+    uint stride = self.types.get(self.types.get(self.innermost(type)).element).size;
     emit(&self.decorations, OP_MEMBER_DECORATE, { structure, index, DECORATION_COL_MAJOR });
     emit(&self.decorations, OP_MEMBER_DECORATE, { structure, index, DECORATION_MATRIX_STRIDE, stride });
+}
+
+<* The type of the elements of an array, also of an array of arrays, or `type` itself when it is no array. *>
+fn TypeId Writer.innermost(&self, TypeId type) {
+    type = self.flat(type);
+    while (self.types.kind(type) == ARRAY) type = self.flat(self.types.get(type).element);
+    return type;
+}
+
+<* True for a matrix and for an array of matrices. *>
+fn bool Writer.is_matrix_data(&self, TypeId type) => self.types.kind(self.innermost(type)) == MATRIX;
+
+<* A struct whose one member, at offset 0, is `type`, a matrix or an array of matrices in the C3 layout. SPIR-V
+   puts the `MatrixStride` on a struct member only, so a pointer into GPU memory to such a type goes through this
+   struct (architecture, section 5). *>
+fn uint Writer.matrix_struct(&self, TypeId type) {
+    type = self.flat(type);
+    while (self.matrix_structs.len() <= (sz)type) self.matrix_structs.push(0);
+    if (self.matrix_structs[(sz)type] != 0) return self.matrix_structs[(sz)type];
+    uint member = self.type_id(type, true);
+    uint id = self.new_id();
+    emit(&self.globals, OP_TYPE_STRUCT, { id, member });
+    self.name(id, string::tformat("%s_in_memory", self.types.name(type)));
+    emit(&self.decorations, OP_MEMBER_DECORATE, { id, 0, DECORATION_OFFSET, 0 });
+    self.decorate_matrix(id, 0, type);
+    self.matrix_structs.set((sz)type, id);
+    return id;
 }
 
 <* A pointer type. A pointer into GPU memory adds the capability PhysicalStorageBufferAddresses, which needs the
@@ -934,6 +961,31 @@ fn uint Writer.record_pointer(&self, uint type, uint address) {
     return pointer;
 }
 
+<* A pointer to the part `path` of the `record` at the GPU address `address`. The part has the type `type`; without a
+   path it is the whole record. A record that is a matrix or an array of matrices is the member of its
+   `matrix_struct`. `read_only` is true for a read through a `GpuConstPtr`. *>
+fn uint Writer.gpu_pointer(
+    &self,
+    uint address,
+    TypeId record,
+    TypeId type,
+    uint[] path = {},
+    bool read_only = false
+) {
+    bool in_struct = self.is_matrix_data(record);
+    uint pointee = in_struct ? self.matrix_struct(record)
+        : read_only ? self.read_only_type(record) : self.type_id(record, true);
+    uint record_type = self.pointer_id(STORAGE_CLASS_PHYSICAL_STORAGE_BUFFER, pointee);
+    if (path.len == 0 && !in_struct) return self.address_pointer(record_type, address);
+    List{uint} operands;
+    operands.tinit();
+    operands.push(self.record_pointer(record_type, address));
+    if (in_struct) operands.push(self.uint_constant(0));
+    foreach (step : path) operands.push(self.value((ValueId)step));
+    uint part_type = self.pointer_id(STORAGE_CLASS_PHYSICAL_STORAGE_BUFFER, self.type_id(type, true));
+    return self.op(OP_ACCESS_CHAIN, part_type, operands.array_view());
+}
+
 <* The label of the block that a branch here leaves, or 0 when the block has ended and no branch follows. *>
 fn uint Writer.edge_label(&self) => self.terminated ? 0 : self.current_label;
 
@@ -1112,26 +1164,16 @@ fn void Writer.write_inst(&self, ValueId id) {
             }
         case GPU_LOAD:
             self.note_storage(inst.type, STORAGE_CLASS_PHYSICAL_STORAGE_BUFFER);
-            uint layout = inst.c == 1 ? self.read_only_type(inst.type) : self.type_id(inst.type, true);
-            uint pointer;
-            if (args.len > 0) {
-                self.note_storage(inst.record, STORAGE_CLASS_PHYSICAL_STORAGE_BUFFER);
-                uint record = inst.c == 1 ? self.read_only_type(inst.record) : self.type_id(inst.record, true);
-                uint base = self.record_pointer(
-                    self.pointer_id(STORAGE_CLASS_PHYSICAL_STORAGE_BUFFER, record),
-                    self.value((ValueId)inst.a),
-                );
-                layout = self.type_id(inst.type, true);
-                List{uint} operands;
-                operands.tinit();
-                operands.push(base);
-                foreach (step : args) operands.push(self.value((ValueId)step));
-                uint chain_type = self.pointer_id(STORAGE_CLASS_PHYSICAL_STORAGE_BUFFER, layout);
-                pointer = self.op(OP_ACCESS_CHAIN, chain_type, operands.array_view());
-            } else {
-                uint pointer_type = self.pointer_id(STORAGE_CLASS_PHYSICAL_STORAGE_BUFFER, layout);
-                pointer = self.address_pointer(pointer_type, self.value((ValueId)inst.a));
-            }
+            bool part = args.len > 0;
+            if (part) self.note_storage(inst.record, STORAGE_CLASS_PHYSICAL_STORAGE_BUFFER);
+            uint layout = inst.c == 1 && !part ? self.read_only_type(inst.type) : self.type_id(inst.type, true);
+            uint pointer = self.gpu_pointer(
+                address:   self.value((ValueId)inst.a),
+                record:    part ? inst.record : inst.type,
+                type:      inst.type,
+                path:      args,
+                read_only: inst.c == 1,
+            );
             result = self.op(OP_LOAD, layout, { pointer, MEMORY_ACCESS_ALIGNED, inst.b });
             bool copy = !self.program.optimized || self.whole_uses[(sz)id] || self.composite_extracts[(sz)id];
             if (self.is_composite(inst.type) && copy) {
@@ -1143,8 +1185,7 @@ fn void Writer.write_inst(&self, ValueId id) {
             uint layout = self.type_id(type, true);
             uint value = self.value((ValueId)inst.b);
             if (self.is_composite(type)) value = self.op(OP_COPY_LOGICAL, layout, { value });
-            uint pointer_type = self.pointer_id(STORAGE_CLASS_PHYSICAL_STORAGE_BUFFER, layout);
-            uint pointer = self.address_pointer(pointer_type, self.value((ValueId)inst.a));
+            uint pointer = self.gpu_pointer(address: self.value((ValueId)inst.a), record: type, type: type);
             emit(&self.code, OP_STORE, { pointer, value, MEMORY_ACCESS_ALIGNED, inst.c });
         case ADD:
         case SUB:

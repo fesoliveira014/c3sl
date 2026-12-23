@@ -8,7 +8,7 @@ reads the generated binding: the entry point needs nothing, the feature
 `spirv-val --target-env vulkan1.3` without a layout option, with
 `--uniform-buffer-standard-layout`, and with `--scalar-block-layout`. The first
 run that accepts the SPIR-V gives the answer of spirv-val. The two answers
-must be the same.
+must be the same. The SPIR-V must also pass spirv_layout.py.
 
 Usage: python3 scripts/check_layouts.py [-v]
 -v writes the result of each layout. Build c3slc first; spirv-val must be on PATH.
@@ -18,6 +18,8 @@ import pathlib
 import subprocess
 import sys
 import tempfile
+
+import spirv_layout
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -82,6 +84,9 @@ def check(compiler, folder, kind, name, members):
         ours = "uniform standard"
     else:
         ours = "none"
+    found = spirv_layout.problems(output / "layout_case.compute.spv")
+    if found:
+        return False, "; ".join(found)
     theirs = "rejected"
     for answer, options in VALIDATOR_RUNS:
         run = subprocess.run(["spirv-val", "--target-env", "vulkan1.3", *options, str(output / "layout_case.compute.spv")],

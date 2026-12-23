@@ -1,6 +1,6 @@
 # c3sl architecture
 
-Status: implemented. c3sl v0.8.1 (2026-12-21) implements this design,
+Status: implemented. c3sl v0.8.2 (2026-12-22) implements this design,
 except phase 6 (section 13) and the open decision 17 (section 14).
 The companion document is the [language definition](language.md).
 
@@ -653,10 +653,16 @@ memory and before a store. I checked both facts with `spirv-val` for Vulkan
 
 A matrix type has one form. A struct member in the explicit layout that is a
 matrix, or an array of matrices, has the decorations `ColMajor` and
-`MatrixStride`, with the size of one column as the stride. A pointer to a
-bare matrix in `PhysicalStorageBuffer` needs no decoration: `spirv-val`
-accepts a load and a store through it, with and without the scalar block
-layout.
+`MatrixStride`, with the size of one column as the stride. SPIR-V allows
+these decorations on a struct member only. So a pointer into GPU memory to a
+matrix, or to an array of matrices, points to a struct with that one member
+(`Writer.matrix_struct`), and an access chain selects the member. `glslang`
+writes the same form for a buffer reference. `spirv-val` (SPIRV-Tools
+v2026.3) also accepts a pointer to a bare matrix, but then nothing in the
+module says where the second column is: NVIDIA's driver and Intel's Windows
+driver read the matrix right, and Mesa (25.2.8 on an Intel GPU, and its
+software driver) does not. `scripts/spirv_layout.py` finds such a pointer
+(section 12).
 
 A load or a store in GPU memory converts the address with
 `OpConvertUToPtr`. It has the `Aligned` operand with the alignment that the
@@ -1380,6 +1386,13 @@ when it has code.
   The cases are compute bodies, so a vertex or fragment feature has its test
   shader in `test/shaders`, such as `quad.c3sl`. `subgroups.c3sl` has the
   quad operations in a fragment entry point.
+- **Strides and offsets.** `spirv-val` does not report a matrix without a
+  `MatrixStride` behind a GPU address (section 5). `scripts/spirv_layout.py`
+  follows each pointer into GPU memory, a buffer, and the push block, and
+  reports a matrix or an array without a stride, a member without an `Offset`,
+  and a wrong `Aligned` operand. The three check scripts run it on each module
+  that they compile, and the unit tests check the strides and the offsets of
+  each module that they write (`test/unit/layout_fixture.c3`).
 - **Layout rules of buffers.** `scripts/check_layouts.py` compiles a list of
   struct layouts in a uniform and in a storage buffer. For each one, the
   layout feature in the reflection data (nothing,

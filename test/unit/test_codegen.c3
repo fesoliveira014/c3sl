@@ -22,7 +22,7 @@ fn uint[] spirv_text(String text, String entry = "compute") {
     assert_no_check_errors(&compilation);
     c3slc::lower_modules(&compilation)!!;
     foreach (index, &function : compilation.program.functions) {
-        if (function.name == entry) return spirv::write_entry_point(&compilation.program, (uint)index);
+        if (function.name == entry) return checked_layout(spirv::write_entry_point(&compilation.program, (uint)index));
     }
     unreachable("no entry point");
 }
@@ -35,7 +35,7 @@ fn uint[] spirv_with_lines(String text) {
     c3slc::lower_modules(&compilation)!!;
     foreach (index, &function : compilation.program.functions) {
         if (function.stage != NONE) {
-            return spirv::write_entry_point(&compilation.program, (uint)index, &compilation.sources);
+            return checked_layout(spirv::write_entry_point(&compilation.program, (uint)index, &compilation.sources));
         }
     }
     unreachable("no entry point");
@@ -210,7 +210,7 @@ fn void test_doubler_spirv() @test {
     }
     assert(entry != uint::max, "no entry point");
     @pool() {
-        uint[] words = spirv::write_entry_point(&compilation.program, entry);
+        uint[] words = checked_layout(spirv::write_entry_point(&compilation.program, entry));
         assert(words[0] == spirv::MAGIC && words[1] == spirv::VERSION_1_6);
         uint[] entry_point = find_instruction(words, spirv::OP_ENTRY_POINT);
         assert(entry_point.len >= 3 && entry_point[0] == spirv::EXECUTION_MODEL_GL_COMPUTE);
@@ -334,6 +334,29 @@ fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compu
 }`);
     assert(dump.contains("GPU_STORE") && dump.contains("align 4") && dump.contains("align 8"), "%s", dump);
     assert(dump.contains("CONSTANT ulong 12"), "the offset of 'b' is not 12:\n%s", dump);
+}
+
+<* `spirv_text` and `optimized_spirv` check the layout of each module (checked_layout). *>
+fn void test_matrix_in_gpu_memory_has_a_stride() @test {
+    String[*] bodies = {
+        "GpuPtr{Mat4f} p = { a }; float[<4>] v; v = p[id.x] * v; p[1].m01 = v.x;",
+        "GpuPtr{Mat4f} p = { a }; Mat4f m; p[id.x] = m; p[1] = p[0] * p[id.x];",
+        "GpuConstPtr{Mat3f} p = { a }; float[<3>] v; v = p.load() * v; out[0] = v.x;",
+        "GpuPtr{Mat4f[3]} p = { a }; Mat4f[3] whole = p[id.x]; p[0] = whole;",
+        "GpuPtr{Mat4f[3]} p = { a }; Mat4f[3] whole = p[id.x]; p[0][1] = whole[2];",
+        "GpuConstPtr{Mat2f[3][2]} p = { a }; Mat2f[3][2] whole = p.load(); out[0] = whole[1][2].m01;",
+        "GpuPtr{Bone} p = { a }; p[1].pair[0] = p[id.x].world * p[id.x].pair[id.y];",
+        "GpuPtr{Bone} p = { a }; Bone whole = p.load(); p[1] = whole;",
+    };
+    foreach (body : bodies) {
+        @pool() {
+            String text = string::tformat("struct Bone { uint id; Mat4f world; Mat4f[2] pair; }\n"
+                "fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(1, 1, 1) "
+                "{ GpuPtr{float} out = push.root.load().output; GpuAddress a = out.address; %s }", body);
+            assert(count_instructions(spirv_text(text), spirv::OP_TYPE_MATRIX) == 1, "%s", body);
+            assert(count_instructions(optimized_spirv(text), spirv::OP_TYPE_MATRIX) == 1, "%s", body);
+        };
+    }
 }
 
 fn void test_default_argument_is_lowered() @test {

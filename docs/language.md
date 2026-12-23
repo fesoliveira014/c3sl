@@ -1,6 +1,6 @@
 # c3sl language definition
 
-Status: implemented. c3sl v0.8.1 (2026-12-21) implements this definition,
+Status: implemented. c3sl v0.8.2 (2026-12-22) implements this definition,
 except the proposal at the end of section 5.2.
 The companion document is the [architecture](architecture.md).
 
@@ -319,9 +319,9 @@ These rules apply to a matrix in a shader:
   the support library need no import of `std::math`. A matrix has `float` or
   `double` elements.
 - A matrix is stored column by column, as a GLSL `mat4` is. `c3slc` writes it
-  as a SPIR-V matrix. A matrix member of a struct in GPU memory or in the
-  push block has the decorations `ColMajor` and `MatrixStride`, with the
-  column stride of the table.
+  as a SPIR-V matrix. A matrix in GPU memory or in the push block has the
+  decorations `ColMajor` and `MatrixStride`, with the column stride of the
+  table.
 - The operators are the ones that `std::math` declares. `*` takes a matrix on
   the left and a matrix of the same type, a column vector, or a number on
   the right. `+` and `-` take two matrices of one type. Unary `-`, `==`,
@@ -2855,10 +2855,11 @@ fn GpuConstPtr{Pointee} GpuPtr.to_const(self) @feat(C3SL);
   type with the same members and offsets, and decorates each member
   `NonWritable`. The pointer type points to that struct. `glslang` writes the
   same decoration for a `readonly` buffer reference. `NonWritable` decorates
-  struct members and variables, so a pointer to a scalar or a vector has no
-  decoration. `spirv-val` accepts the decoration on a struct that is not a
-  block. It also accepts a store through such a member, so the decoration
-  only informs the driver, and the C3 checks above give the guarantee.
+  struct members and variables, so a pointer to a scalar, a vector, a matrix,
+  or an array has no such decoration. `spirv-val` accepts the decoration on a
+  struct that is not a block. It also accepts a store through such a member,
+  so the decoration only informs the driver, and the C3 checks above give the
+  guarantee.
 
 The behavior in Vulkan does not change. The name `GpuConstPtr` replaces
 `ConstPtr{Type}` so that it matches `GpuPtr`.
