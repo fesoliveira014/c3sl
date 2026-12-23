@@ -112,6 +112,8 @@ python3 scripts/check_conformance.py  # c3slc and c3c agree on each case; spirv-
                                       # also without shaderInt64 (build c3slc first; spirv-val on PATH)
 python3 scripts/check_layouts.py    # the layout features of uniform and storage buffers agree with spirv-val
                                     # (build c3slc first; spirv-val on PATH)
+python3 scripts/spirv_layout.py <dir>  # each .spv file says where its data in GPU memory is: strides, offsets,
+                                       # Aligned (the three scripts above run it on what they compile)
 python3 scripts/compare_optimizer.py  # the size of the SPIR-V with and without the optimizer and spirv-opt
                                       # (build c3slc first; spirv-opt, spirv-val, spirv-dis on PATH;
                                       # --samples <gpu.c3l-samples> adds its c3sl shaders)

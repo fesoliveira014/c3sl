@@ -10,7 +10,7 @@ bindings with the shared files as host code, without `-D C3SL`. Each shared
 .c3 file is an input of each c3slc run, so a shader can call its functions
 (language, section 10). So the
 layout checks of each binding run, and each `$embed` must find its SPIR-V
-file. A shader that c3slc rejects is listed and not counted. Build c3slc first.
+file. Each SPIR-V file must pass spirv_layout.py. A shader that c3slc rejects is listed and not counted. Build c3slc first.
 
 Usage: python3 scripts/check_shaders.py [directory or file ...]
 Without arguments it checks test/shaders.
@@ -21,6 +21,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+
+import spirv_layout
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DEFAULT_PATHS = [ROOT / "test" / "shaders"]
@@ -92,6 +94,11 @@ def check_bindings(files, shaders):
                 print(f"check_shaders: c3slc rejects {shader.name}; its binding is not checked")
                 continue
             compiled.append(shader)
+        for module in sorted(pathlib.Path(temp).rglob("*.spv")):
+            found = spirv_layout.problems(module)
+            if found:
+                print(f"check_shaders: {module.name} has {'; '.join(found)}")
+                return 1
         bindings = sorted(str(path) for path in pathlib.Path(temp).rglob("*.c3"))
         if not bindings:
             print("check_shaders: no binding to check", file=sys.stderr)
