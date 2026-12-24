@@ -49,7 +49,7 @@ fn float[<4>] fragment(float alpha @Location(0)) @Fragment @EarlyFragmentTests {
 }`, "fragment");
     assert(count_instructions(words, spirv::OP_DEMOTE_TO_HELPER_INVOCATION) == 1);
     assert(count_instructions(words, spirv::OP_IS_HELPER_INVOCATION_EXT) == 1);
-    assert(count_instructions(words, spirv::OP_TERMINATE_INVOCATION) == 0);
+    assert(count_instructions(words, spirv::OP_KILL) == 0);
     assert(has_capability(words, spirv::CAPABILITY_DEMOTE_TO_HELPER_INVOCATION));
     usz index = 5;
     bool early = false;

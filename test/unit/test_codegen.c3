@@ -471,7 +471,7 @@ fn float[<4>] fragment(Varyings input, uint sample @SampleIndex) @Fragment {
     uint[] fragment = spirv_text(TEXT, "fragment");
     assert(find_instruction(fragment, spirv::OP_ENTRY_POINT)[0] == spirv::EXECUTION_MODEL_FRAGMENT);
     assert(find_instruction(fragment, spirv::OP_EXECUTION_MODE)[1] == spirv::EXECUTION_MODE_ORIGIN_UPPER_LEFT);
-    assert(count_instructions(fragment, spirv::OP_TERMINATE_INVOCATION) == 1);
+    assert(count_instructions(fragment, spirv::OP_KILL) == 1);
     assert(count_instructions(fragment, spirv::OP_FWIDTH) == 1);
     assert(count_instructions(fragment, spirv::OP_COMPOSITE_CONSTRUCT) >= 1);
 }
