@@ -275,7 +275,7 @@ fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compu
     root.output[id.x] = root.input[id.x] * 2.0f;
 }`);
         assert(count_instructions(words, spirv::OP_COMPOSITE_CONSTRUCT) == 0, "the push struct is not built");
-        assert(count_instructions(words, spirv::OP_COPY_LOGICAL) == 0, "the members come from the loaded record");
+        assert(count_instructions(words, spirv::OP_COMPOSITE_EXTRACT) <= 4, "the members come from the loaded record");
     };
 }
 
@@ -287,7 +287,10 @@ fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compu
     root.count += id.x;
     push.root.store(root);
 }`);
-        assert(count_instructions(words, spirv::OP_COPY_LOGICAL) >= 1);
+        // The record without the layout for the change; the store then writes its three members, not the whole record.
+        // The other two stores are those of the local variable.
+        assert(count_instructions(words, spirv::OP_COMPOSITE_CONSTRUCT) >= 1 && !count_instructions(words, spirv::OP_COPY_LOGICAL));
+        assert(count_instructions(words, spirv::OP_STORE) == 5);
     };
 }
 

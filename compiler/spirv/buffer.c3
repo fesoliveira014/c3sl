@@ -127,8 +127,7 @@ fn uint Writer.buffer_pointer(&self, uint global, TypeId type, uint[] path, bool
    `NonUniform` when the index is not a constant and does not come from `c3sl::uniform` (`marked`, see
    `ir::mark_uniform_indexes`), and declare the capabilities of the index. *>
 fn void Writer.index_buffers(&self, uint global, uint index, uint pointer, bool marked) {
-    Op op = self.function.inst((ValueId)index).op;
-    if (op == CONSTANT || op == ZERO) return;
+    if (self.is_constant_index(index)) return;
     if (!marked) self.non_uniform(pointer);
     bool uniform = self.program.globals[(sz)global].kind == UNIFORM_BUFFER;
     self.index_descriptors(
@@ -152,7 +151,7 @@ fn void Writer.index_descriptors(&self, uint dynamic, uint non_uniform, bool uni
 }
 
 <* Load the part `path` of a buffer. A struct or an array is loaded in the C3 layout and converted to the type
-   without decorations with `OpCopyLogical`, as a load from GPU memory is. *>
+   without decorations with `without_layout`, as a load from GPU memory is. *>
 fn uint Writer.buffer_load(&self, uint global, TypeId type, uint[] path, bool uniform_index) {
     uint pointer = self.buffer_pointer(
         global:        global,
@@ -161,19 +160,27 @@ fn uint Writer.buffer_load(&self, uint global, TypeId type, uint[] path, bool un
         uniform_index: uniform_index,
     );
     uint value = self.op(OP_LOAD, self.type_id(type, true), { pointer });
-    if (self.is_composite(type)) value = self.op(OP_COPY_LOGICAL, self.type_id(type), { value });
-    return value;
+    return self.without_layout(type, value);
 }
 
 fn void Writer.buffer_store(&self, uint global, TypeId type, uint[] path, uint value, bool uniform_index) {
-    if (self.is_composite(type)) value = self.op(OP_COPY_LOGICAL, self.type_id(type, true), { value });
     uint pointer = self.buffer_pointer(
         global:        global,
         type:          type,
         path:          path,
         uniform_index: uniform_index,
     );
-    emit(&self.code, OP_STORE, { pointer, value });
+    MemoryPlace place = {
+        .storage     = buffer_storage(self.program.globals[(sz)global].kind),
+        .pointer     = pointer,
+        .non_uniform = self.is_buffer_array(global) && !uniform_index && !self.is_constant_index(path[0]),
+    };
+    self.store_parts(place, type, value);
+}
+
+fn bool Writer.is_constant_index(&self, uint index) {
+    Op op = self.function.inst((ValueId)index).op;
+    return op == CONSTANT || op == ZERO;
 }
 
 <* The length of the array without a length of the storage buffer `global`: `OpArrayLength` on the member of
