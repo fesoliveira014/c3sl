@@ -78,6 +78,20 @@ struct PushMember {
     uint offset;
 }
 
+<* A member of a struct or an element of an array, and its offset in the C3 layout. *>
+struct CompositePart {
+    TypeId type;
+    uint   offset;
+}
+
+<* Where a store goes. The alignment is that of an address in GPU memory, and 0 in a buffer. *>
+struct MemoryPlace {
+    uint storage;
+    uint pointer;
+    uint alignment;
+    bool non_uniform;
+}
+
 <* The state of one SPIR-V module: the words of each section, and the ids that it already declared. All
    lists use the temporary allocator. *>
 struct Writer {
@@ -410,6 +424,54 @@ fn uint Writer.read_only_type(&self, TypeId type) {
 fn bool Writer.is_composite(&self, TypeId type) {
     TypeKind kind = self.types.kind(self.flat(type));
     return kind == STRUCT || kind == ARRAY;
+}
+
+<* The part at `index` of a struct or an array. *>
+fn CompositePart Writer.part(&self, TypeId type, uint index) {
+    TypeId flat = self.flat(type);
+    if (self.types.kind(flat) == STRUCT) {
+        MemberInfo member = self.types.members_of(flat)[index];
+        return { member.type, member.offset };
+    }
+    TypeId element = self.types.get(flat).element;
+    return { element, index * self.types.get(element).size };
+}
+
+<* `value`, which was loaded from GPU memory or a block, as a value of the type without decorations: a struct or an
+   array part by part. `OpCopyLogical` does this in one instruction, but AMD's drivers for Windows crash on it
+   (architecture, section 5). *>
+fn uint Writer.without_layout(&self, TypeId type, uint value) {
+    if (!self.is_composite(type)) return value;
+    List{uint} parts;
+    parts.tinit();
+    for (uint i = 0; i < (uint)self.part_count(type); i++) {
+        TypeId part = self.part(type, i).type;
+        parts.push(self.without_layout(part, self.op(OP_COMPOSITE_EXTRACT, self.type_id(part, true), { value, i })));
+    }
+    return self.op(OP_COMPOSITE_CONSTRUCT, self.type_id(type), parts.array_view());
+}
+
+<* Store `value` at `place`, which holds a `type` in the C3 layout: a struct or an array part by part. AMD's drivers
+   for Windows crash on a store of a whole one (architecture, section 5). *>
+fn void Writer.store_parts(&self, MemoryPlace place, TypeId type, uint value) {
+    if (!self.is_composite(type)) {
+        if (place.alignment) {
+            emit(&self.code, OP_STORE, { place.pointer, value, MEMORY_ACCESS_ALIGNED, place.alignment });
+        } else {
+            emit(&self.code, OP_STORE, { place.pointer, value });
+        }
+        return;
+    }
+    for (uint i = 0; i < (uint)self.part_count(type); i++) {
+        CompositePart part = self.part(type, i);
+        uint pointer_type = self.pointer_id(place.storage, self.type_id(part.type, true));
+        MemoryPlace part_place = place;
+        part_place.pointer = self.op(OP_ACCESS_CHAIN, pointer_type, { place.pointer, self.uint_constant(i) });
+        if (place.non_uniform) self.non_uniform(part_place.pointer);
+        // The largest power of two that divides the offset.
+        if (part.offset && place.alignment) part_place.alignment = min(place.alignment, part.offset & (~part.offset + 1));
+        self.store_parts(part_place, part.type, self.op(OP_COMPOSITE_EXTRACT, self.type_id(part.type), { value, i }));
+    }
 }
 
 <* The SPIR-V type of `type`. With `explicit_layout`, a struct or an array has the C3 layout as `Offset` and
@@ -1176,17 +1238,16 @@ fn void Writer.write_inst(&self, ValueId id) {
             );
             result = self.op(OP_LOAD, layout, { pointer, MEMORY_ACCESS_ALIGNED, inst.b });
             bool copy = !self.program.optimized || self.whole_uses[(sz)id] || self.composite_extracts[(sz)id];
-            if (self.is_composite(inst.type) && copy) {
-                result = self.op(OP_COPY_LOGICAL, self.type_id(inst.type), { result });
-            }
+            if (copy) result = self.without_layout(inst.type, result);
         case GPU_STORE:
             TypeId type = f.type_of((ValueId)inst.b);
             self.note_storage(type, STORAGE_CLASS_PHYSICAL_STORAGE_BUFFER);
-            uint layout = self.type_id(type, true);
-            uint value = self.value((ValueId)inst.b);
-            if (self.is_composite(type)) value = self.op(OP_COPY_LOGICAL, layout, { value });
-            uint pointer = self.gpu_pointer(address: self.value((ValueId)inst.a), record: type, type: type);
-            emit(&self.code, OP_STORE, { pointer, value, MEMORY_ACCESS_ALIGNED, inst.c });
+            MemoryPlace place = {
+                .storage   = STORAGE_CLASS_PHYSICAL_STORAGE_BUFFER,
+                .pointer   = self.gpu_pointer(address: self.value((ValueId)inst.a), record: type, type: type),
+                .alignment = inst.c,
+            };
+            self.store_parts(place, type, self.value((ValueId)inst.b));
         case ADD:
         case SUB:
         case MUL:
@@ -2052,9 +2113,7 @@ fn uint Writer.push_value(&self, TypeId type, uint* leaf, ValueId id = ir::NO_VA
     uint layout = self.type_id(type, true);
     uint pointer = self.op(OP_ACCESS_CHAIN, self.pointer_id(STORAGE_CLASS_PUSH_CONSTANT, layout),
         { self.push_variable, self.uint_constant(index) });
-    uint value = self.op(OP_LOAD, layout, { pointer });
-    if (self.is_composite(type)) value = self.op(OP_COPY_LOGICAL, self.type_id(type), { value });
-    return value;
+    return self.without_layout(type, self.op(OP_LOAD, layout, { pointer }));
 }
 
 // --- The module ---

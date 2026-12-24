@@ -12,7 +12,9 @@ storage buffer, the push block, and a GPU address, and reports:
 - a struct member without an Offset, or that overlaps the member before it,
 - a bool, which has no size in memory,
 - a load or a store through a GPU address without the Aligned operand, or
-  with one that is no multiple of the largest scalar of the value.
+  with one that is no multiple of the largest scalar of the value,
+- a store of a whole struct or array, and an OpCopyLogical. Both are valid, but
+  the drivers of AMD for Windows crash on them.
 
 The other check scripts call `problems` for each module that they compile.
 
@@ -28,6 +30,7 @@ OP_TYPE_ARRAY, OP_TYPE_RUNTIME_ARRAY, OP_TYPE_STRUCT, OP_TYPE_POINTER = 28, 29, 
 OP_CONSTANT, OP_VARIABLE, OP_LOAD, OP_STORE = 43, 59, 61, 62
 OP_ACCESS_CHAIN, OP_IN_BOUNDS_ACCESS_CHAIN = 65, 66
 OP_DECORATE, OP_MEMBER_DECORATE, OP_CONVERT_U_TO_PTR, OP_BITCAST = 71, 72, 120, 124
+OP_COPY_LOGICAL = 400
 COL_MAJOR, ARRAY_STRIDE, MATRIX_STRIDE, OFFSET = 5, 6, 7, 35
 UNIFORM, PUSH_CONSTANT, STORAGE_BUFFER, SHADER_RECORD, PHYSICAL_STORAGE_BUFFER = 2, 9, 12, 5343, 5349
 EXPLICIT_LAYOUT = {UNIFORM, PUSH_CONSTANT, STORAGE_BUFFER, SHADER_RECORD, PHYSICAL_STORAGE_BUFFER}
@@ -133,14 +136,19 @@ class Module:
 
     def problems(self):
         found = set()
-        addresses = {}
+        addresses, records = {}, set()
         for op, operands in self.code:
+            if op == OP_COPY_LOGICAL:
+                found.add("an OpCopyLogical, on which AMD's drivers crash")
             if op == OP_VARIABLE:
                 storage, pointee = self.types[operands[0]][1]
                 if storage in EXPLICIT_LAYOUT:
                     found |= self.variable_problems(storage, pointee)
             elif op in (OP_CONVERT_U_TO_PTR, OP_BITCAST, OP_ACCESS_CHAIN, OP_IN_BOUNDS_ACCESS_CHAIN):
                 kind, target = self.types[operands[0]]
+                if kind == OP_TYPE_POINTER and target[0] in EXPLICIT_LAYOUT:
+                    if self.types[target[1]][0] in (OP_TYPE_STRUCT, OP_TYPE_ARRAY):
+                        records.add(operands[1])
                 if kind != OP_TYPE_POINTER or target[0] != PHYSICAL_STORAGE_BUFFER:
                     continue
                 addresses[operands[1]] = target[1]
@@ -148,6 +156,8 @@ class Module:
                     found |= self.layout_problems(target[1])
             elif op in (OP_LOAD, OP_STORE):
                 pointer, access = (operands[2], operands[3:]) if op == OP_LOAD else (operands[0], operands[2:])
+                if op == OP_STORE and pointer in records:
+                    found.add("a store of a whole struct or array, on which AMD's drivers crash")
                 if pointer not in addresses:
                     continue
                 if not access or not access[0] & MEMORY_ACCESS_ALIGNED:

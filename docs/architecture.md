@@ -1,6 +1,6 @@
 # c3sl architecture
 
-Status: implemented. c3sl v0.8.2 (2026-12-22) implements this design,
+Status: implemented. c3sl v0.8.3 (2026-12-23) implements this design,
 except phase 6 (section 13) and the open decision 17 (section 14).
 The companion document is the [language definition](language.md).
 
@@ -567,10 +567,10 @@ after the functions that it calls.
 When the optimizer ran, the writer also writes less. It does not build a
 composite that the code only takes apart with constant extracts, such as
 the push block, a struct input of an entry point, or the struct that an
-entry point returns. Each extract then uses the part. It does not copy a
-record that it loads from GPU memory with `OpCopyLogical` when the code
-only extracts scalars, vectors, and matrices from it, because these types
-are the same with and without the explicit layout. With `-O0` or `-g`, the
+entry point returns. Each extract then uses the part. It does not convert a
+record that it loads from GPU memory to the type without a layout when the
+code only extracts scalars, vectors, and matrices from it, because these
+types are the same with and without the explicit layout. With `-O0` or `-g`, the
 writer builds and copies each value.
 
 No pass moves an instruction. A derivative, a subgroup operation, a barrier,
@@ -647,8 +647,13 @@ on the type of a variable in `Function` storage. `spirv-val` reports
 `VUID-StandaloneSpirv-None-10684` for such a variable. So the writer makes
 two SPIR-V types for each struct and each array: one with the C3 layout for
 GPU memory and the push block, and one without decorations for values and
-local variables. `OpCopyLogical` converts between them after a load from GPU
-memory and before a store. I checked both facts with `spirv-val` for Vulkan
+local variables. After a load from GPU memory and before a store, the writer
+takes them apart: a load converts the value part by part, with
+`OpCompositeExtract` and `OpCompositeConstruct`, and a store writes each
+scalar, vector, and matrix with an `OpStore` of its own. `OpCopyLogical` and
+an `OpStore` of a whole record would be shorter, but the drivers of AMD for
+Windows crash on both (seen in a driver of 2022 for each card up to the
+RX 6000 series, and in 25.8.1 on an RX 570). I checked both facts with `spirv-val` for Vulkan
 1.3 and the scalar block layout.
 
 A matrix type has one form. A struct member in the explicit layout that is a
