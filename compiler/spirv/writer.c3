@@ -1187,7 +1187,7 @@ fn void Writer.write_inst(&self, ValueId id) {
         case SUBGROUP:
             result = self.subgroup(&inst, args);
         case DISCARD:
-            emit(&self.code, OP_TERMINATE_INVOCATION, {});
+            emit(&self.code, OP_KILL, {});
             self.label(self.new_id());
         case DEMOTE:
             self.add_capability(CAPABILITY_DEMOTE_TO_HELPER_INVOCATION);

@@ -147,6 +147,7 @@ const ushort OP_SWITCH = 251;
 const ushort OP_LABEL = 248;
 const ushort OP_BRANCH = 249;
 const ushort OP_BRANCH_CONDITIONAL = 250;
+const ushort OP_KILL = 252;
 const ushort OP_RETURN = 253;
 const ushort OP_RETURN_VALUE = 254;
 const ushort OP_UNREACHABLE = 255;
@@ -232,7 +233,6 @@ const uint MEMORY_SEMANTICS_WORKGROUP_MEMORY = 256;
 const uint MEMORY_SEMANTICS_IMAGE_MEMORY = 2048;
 
 // Graphics stages. The values come from spirv.core.grammar.json of the Vulkan SDK 1.4.357.0.
-const ushort OP_TERMINATE_INVOCATION = 4416;
 const ushort OP_DPDX = 207;
 const ushort OP_DPDY = 208;
 const ushort OP_FWIDTH = 209;

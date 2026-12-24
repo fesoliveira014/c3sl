@@ -1,6 +1,6 @@
 # c3sl language definition
 
-Status: implemented. c3sl v0.8.3 (2026-12-23) implements this definition,
+Status: implemented. c3sl v0.8.4 (2026-12-24) implements this definition,
 except the proposal at the end of section 5.2.
 The companion document is the [architecture](architecture.md).
 
@@ -1079,16 +1079,11 @@ forms (architecture, section 8). The host code selects one of them for each
 pipeline.
 
 `c3sl::discard()` ends the fragment without output. `c3slc` writes it as
-`OpTerminateInvocation`. Vulkan 1.3 lists the feature
-`shaderTerminateInvocation` in its feature requirements (`vk.xml` of the
-Vulkan SDK 1.4.357.0), so each Vulkan 1.3 device has it. The device does not
-need to enable it. `OpTerminateInvocation` is a core instruction of SPIR-V
-1.6, the `spirvextensions` table of `vk.xml` allows
-`SPV_KHR_terminate_invocation` on each Vulkan 1.3 device, and
-`validusage.json` has no rule that asks for the feature. A GPU test of the
-main user, `gpu.c3l`, draws with `discard()` on a device that does not
-enable the feature. The pixels are correct, and the validation layers
-report no error. `ddx(v)`, `ddy(v)`,
+`OpKill`. SPIR-V 1.6 recommends `OpTerminateInvocation` in its place, but it
+keeps `OpKill` valid, and each driver knows it. With `OpTerminateInvocation`
+Mesa's driver for Intel graphics (25.2.8) ends the helper invocations of a
+quad too, also where no fragment takes the discard. Each derivative after it
+is then wrong at the edges of triangles. `ddx(v)`, `ddy(v)`,
 and `fwidth(v)` take a `float` or a vector of `float` and give the same type.
 They are `OpDPdx`, `OpDPdy`, and `OpFwidth`.
 
