@@ -65,7 +65,7 @@ fn bool narrow_round(Module* program, Function* f) {
     bool changed = false;
     foreach (&load : loads) {
         Inst whole = *f.inst(load.load);
-        if (!is_narrow_enough(program.types, whole.type, (uint)load.parts.len())) continue;
+        if (!is_narrow_enough(program.types, whole, (uint)load.parts.len())) continue;
         @find_item(f, f.body, load.load; BlockId block, ItemId item) {
             List{ValueId} narrowed;
             narrowed.tinit();
@@ -154,13 +154,13 @@ fn uint narrow_part_count(TypeTable* types, TypeId type) {
     }
 }
 
-<* True when loading `used` parts one by one is smaller than loading the whole value and extracting them. A struct
-   or an array load becomes a logical copy in SPIR-V, so any unused part makes the narrow loads worth it. A vector
+<* True when loading `used` parts one by one is better than `load`, the load of the whole value. The writer loads a
+   struct or an array from GPU memory part by part in any case, so the parts of a part can become narrower here. From
+   a module variable, it takes the loaded value apart, so any unused part makes the narrow loads worth it. A vector
    load is one instruction, so it is split only for one part. *>
-fn bool is_narrow_enough(TypeTable* types, TypeId type, uint used) {
-    uint count = narrow_part_count(types, type);
-    if (types.get(machine_type(types, type)).kind == VECTOR) return used == 1;
-    return used < count;
+fn bool is_narrow_enough(TypeTable* types, Inst load, uint used) {
+    if (types.get(machine_type(types, load.type)).kind == VECTOR) return used == 1;
+    return load.op == GPU_LOAD || used < narrow_part_count(types, load.type);
 }
 
 <* Run `@body` with the block and the item of the instruction `id`, when an item of `block` or of a nested block holds

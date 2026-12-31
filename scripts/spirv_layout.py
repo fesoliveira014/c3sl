@@ -13,8 +13,8 @@ storage buffer, the push block, and a GPU address, and reports:
 - a bool, which has no size in memory,
 - a load or a store through a GPU address without the Aligned operand, or
   with one that is no multiple of the largest scalar of the value,
-- a store of a whole struct or array, and an OpCopyLogical. Both are valid, but
-  the drivers of AMD for Windows crash on them.
+- a store of a whole struct or array, a load of one through a GPU address, and an
+  OpCopyLogical. All are valid, but the drivers of AMD for Windows crash on them.
 
 The other check scripts call `problems` for each module that they compile.
 
@@ -160,6 +160,8 @@ class Module:
                     found.add("a store of a whole struct or array, on which AMD's drivers crash")
                 if pointer not in addresses:
                     continue
+                if op == OP_LOAD and self.types[addresses[pointer]][0] in (OP_TYPE_STRUCT, OP_TYPE_ARRAY):
+                    found.add("a load of a whole struct or array through an address, on which AMD's drivers crash")
                 if not access or not access[0] & MEMORY_ACCESS_ALIGNED:
                     found.add("an access through a GPU address without Aligned")
                 elif access[1] & (access[1] - 1) or access[1] % max(1, self.largest_scalar(addresses[pointer])):

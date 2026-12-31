@@ -1,6 +1,7 @@
 # Read-only pointers (language, section 17.1). The template declares root (DoublerRoot), u (uint), f (float),
 # and the other locals of check_conformance.py.
 GpuConstPtr{float} p = root.input.to_const(); f = p[u] + p.load() + p.offset(1)[0];
+struct Range { float near; float far; } struct Table { uint count; Range[2] ranges; Mat4f turn; float[5] values; } @@ GpuConstPtr{Table} p = { root.input.address }; Table t = p.load(); f = t.values[u % 5] + t.ranges[i].far + t.turn.m01; Range[2] both = p[u].ranges; f += both[i].near;
 GpuConstPtr{float} p = { root.input.address }; root.output[u] = p[u];
 struct Item { float a; uint b; } @@ GpuConstPtr{Item} p = { root.input.address }; Item item = p[u]; f = item.a + p[0].a + (float)p[1].b;
 struct Item { float[<3>] a; GpuPtr{float} out; } @@ GpuConstPtr{Item} p = { root.input.address }; p[0].out[u] = p[0].a.x;

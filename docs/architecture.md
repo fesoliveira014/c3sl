@@ -524,9 +524,10 @@ after the functions that it calls.
    with a store to a part or a load that pass 2 cannot extract.
 4. **Narrow loads.** A load of a whole struct, array, or vector from GPU
    memory or from a module variable becomes loads of its parts when the
-   code only extracts constant parts of it, and not all of them. A vector
-   is split only when the code reads one component. The new loads are at
-   the place of the old one, so the value is still a copy from that moment
+   code only extracts constant parts of it. A load from a module variable
+   stays whole when the code extracts all the parts. A vector is split only
+   when the code reads one component. The new loads are at the place of the
+   old one, so the value is still a copy from that moment
    (language, section 4.4). A load from GPU memory gets a path: the type of
    the record at the address and the part numbers. The writer makes one
    pointer to the record in each block and an `OpAccessChain` for each part.
@@ -566,12 +567,9 @@ after the functions that it calls.
 
 When the optimizer ran, the writer also writes less. It does not build a
 composite that the code only takes apart with constant extracts, such as
-the push block, a struct input of an entry point, or the struct that an
-entry point returns. Each extract then uses the part. It does not convert a
-record that it loads from GPU memory to the type without a layout when the
-code only extracts scalars, vectors, and matrices from it, because these
-types are the same with and without the explicit layout. With `-O0` or `-g`, the
-writer builds and copies each value.
+the push block, a struct input of an entry point, a record from GPU memory,
+or the struct that an entry point returns. Each extract then uses the part.
+With `-O0` or `-g`, the writer builds each value.
 
 No pass moves an instruction. A derivative, a subgroup operation, a barrier,
 and a read of GPU memory depend on their place in the code.
@@ -617,7 +615,8 @@ whole from GPU memory, with every member used, the writer loads the record
 one time and extracts each member. `spirv-opt` loads each member through an
 `OpAccessChain`. In the samples, this gives 104 more `OpCompositeExtract`
 instructions, and 52 fewer `OpAccessChain` and 22 fewer `OpLoad`
-instructions, than `spirv-opt` gives.
+instructions, than `spirv-opt` gives. From v0.8.5 on, the writer loads each
+member as `spirv-opt` does ("SPIR-V types for GPU memory" says why).
 
 `spirv-opt` gives a function with an early `return` one exit, through a
 switch region on a constant with only a default target (seen in the
@@ -647,14 +646,27 @@ on the type of a variable in `Function` storage. `spirv-val` reports
 `VUID-StandaloneSpirv-None-10684` for such a variable. So the writer makes
 two SPIR-V types for each struct and each array: one with the C3 layout for
 GPU memory and the push block, and one without decorations for values and
-local variables. After a load from GPU memory and before a store, the writer
-takes them apart: a load converts the value part by part, with
-`OpCompositeExtract` and `OpCompositeConstruct`, and a store writes each
-scalar, vector, and matrix with an `OpStore` of its own. `OpCopyLogical` and
-an `OpStore` of a whole record would be shorter, but the drivers of AMD for
-Windows crash on both (seen in a driver of 2022 for each card up to the
-RX 6000 series, and in 25.8.1 on an RX 570). I checked both facts with `spirv-val` for Vulkan
-1.3 and the scalar block layout.
+local variables. The writer goes from one to the other part by part. A load
+through a GPU address reads each scalar, vector, and matrix with an `OpLoad`
+of its own and builds the value with `OpCompositeConstruct`. A load from a
+uniform or a storage buffer or from the push block takes the whole value and
+converts it with `OpCompositeExtract` and `OpCompositeConstruct`. A store
+writes each scalar, vector, and matrix with an `OpStore` of its own.
+I checked both facts with `spirv-val` for Vulkan 1.3 and the scalar block
+layout.
+
+`OpCopyLogical`, and an `OpLoad` or an `OpStore` of a whole record, would be
+shorter and are valid, but the drivers of AMD for Windows crash on records
+that a shader takes whole. On 2026-12-31, I compiled a small shader of each
+form with a driver of May 2022, for cards of the RX 400 to the RX 6000
+series. It crashes on a load or a store of a struct or an array whose
+pointer comes straight from `OpConvertUToPtr`, also when nothing uses the
+loaded value. The same load or store through an `OpAccessChain` or in a
+buffer compiles there, and so does `OpCopyLogical` by itself. A driver of
+December 2026 for the RX 7000 series compiles each form. Version 25.8.1
+crashed on an RX 570 on shaders of v0.8.2, which had `OpCopyLogical` and
+whole stores. So the writer takes no record whole through a GPU address, and
+`scripts/spirv_layout.py` finds a shader that does (section 12).
 
 A matrix type has one form. A struct member in the explicit layout that is a
 matrix, or an array of matrices, has the decorations `ColMajor` and
@@ -1395,9 +1407,11 @@ when it has code.
   `MatrixStride` behind a GPU address (section 5). `scripts/spirv_layout.py`
   follows each pointer into GPU memory, a buffer, and the push block, and
   reports a matrix or an array without a stride, a member without an `Offset`,
-  and a wrong `Aligned` operand. The three check scripts run it on each module
-  that they compile, and the unit tests check the strides and the offsets of
-  each module that they write (`test/unit/layout_fixture.c3`).
+  and a wrong `Aligned` operand. It also reports the forms on which AMD's
+  drivers crash. The three check scripts run it on each module that they
+  compile, and the unit tests check the strides, the offsets, and the loads of
+  whole records of each module that they write
+  (`test/unit/layout_fixture.c3`).
 - **Layout rules of buffers.** `scripts/check_layouts.py` compiles a list of
   struct layouts in a uniform and in a storage buffer. For each one, the
   layout feature in the reflection data (nothing,
@@ -1407,15 +1421,15 @@ when it has code.
 - **Optimizer.** `test/unit/test_optimize.c3` checks the IR after each pass,
   and also the cases that a pass must not change: a slot that a switch
   with a `nextcase` stores, a store to a part of a slot, a call with a
-  `return` inside a loop, a load of a record whose members the code all
-  reads, a value from inside an `if` that the code after the `if` repeats,
-  a division by zero, a shift by the width of the type, and a constant
-  index out of range. The merge tests cover an `if`, a loop counter with
-  `break` and `continue`, a `return` in an `if`, a `do`-`while`, and a
-  switch with `break`, with and without a default body, and count the
-  `OpPhi` instructions. The writer tests check that the push block is not
-  built and a record is not copied when the code only takes them apart,
-  and that a record that the code stores whole is copied. The inlining
+  `return` inside a loop, a value from inside an `if` that the code after
+  the `if` repeats, a division by zero, a shift by the width of the type,
+  and a constant index out of range. The merge tests cover an `if`, a loop
+  counter with `break` and `continue`, a `return` in an `if`, a `do`-`while`,
+  and a switch with `break`, with and without a default body, and count the
+  `OpPhi` instructions. The writer tests check that the push block and a
+  record are not built when the code only takes them apart, that a record
+  that the code stores whole is built, and that the loads of its members come
+  before a later store to the same memory. The inlining
   tests cover a guard `return`, a `return` in a switch at the end of the
   function, and one before its end, which keeps the loop that runs once.
   The other checks run with the optimizer on, because it is the default.
