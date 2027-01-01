@@ -150,8 +150,8 @@ fn void Writer.index_descriptors(&self, uint dynamic, uint non_uniform, bool uni
     self.add_capability(non_uniform);
 }
 
-<* Load the part `path` of a buffer. A struct or an array is loaded in the C3 layout and converted to the type
-   without decorations with `without_layout`, as a load from GPU memory is. *>
+<* Load the part `path` of a buffer. A struct or an array is loaded whole in the C3 layout and converted to the type
+   without decorations with `without_layout`. *>
 fn uint Writer.buffer_load(&self, uint global, TypeId type, uint[] path, bool uniform_index) {
     uint pointer = self.buffer_pointer(
         global:        global,
