@@ -1,5 +1,5 @@
 module c3slc::spirv;
-import std::collections::list;
+import std::collections::list, std::collections::map;
 import c3sl, c3slc, c3slc::check @public, c3slc::ir @public;
 
 <* The most bytes of source text in one OpSource or OpSourceContinued, so that the instruction stays under
@@ -22,11 +22,11 @@ struct PointerType {
     uint id;
 }
 
-struct ConstantEntry {
+<* What a constant of the module is. `bits` is its value, or the place of its elements in `Module.constants`. *>
+struct ConstantKey {
     uint type;
-    ulong bits;
     bool is_null;
-    uint id;
+    ulong bits;
 }
 
 struct FunctionType {
@@ -111,7 +111,7 @@ struct Writer {
     List{WideConstant} wide_constants;
     uint pair_struct;
     List{PointerType} pointers;
-    List{ConstantEntry} constants;
+    HashMap{ConstantKey, uint} constants;
     List{FunctionType} function_types;
     List{uint} function_type_params;
     List{uint} interface_variables;
@@ -161,6 +161,12 @@ struct Writer {
     uint line_number;
     uint line_column;
 }
+
+fn bool ConstantKey.equals(self, ConstantKey other) @operator(==) {
+    return self.type == other.type && self.is_null == other.is_null && self.bits == other.bits;
+}
+
+fn uint ConstantKey.hash(self) => (self.bits ^ ((ulong)self.type << 32)).hash();
 
 <* The SPIR-V module of one entry point: the entry function and the functions that it calls. With `sources`,
    the module also holds the path and the text of each source file of these functions, and the source line
@@ -695,11 +701,10 @@ fn void Writer.note_storage(&self, TypeId type, uint storage) {
 
 // --- Constants ---
 
+<* The id of a constant that the module already has, or 0. An array that the writer takes apart needs a constant for
+   each index, so this must not search all of them. *>
 fn uint Writer.constant_bits(&self, uint type, ulong bits, bool is_null) {
-    foreach (entry : self.constants) {
-        if (entry.type == type && entry.bits == bits && entry.is_null == is_null) return entry.id;
-    }
-    return 0;
+    return self.constants.get({ .type = type, .is_null = is_null, .bits = bits }) ?? 0;
 }
 
 fn uint Writer.uint_constant(&self, uint value) {
@@ -743,7 +748,7 @@ fn uint Writer.constant_id(&self, TypeId type, ConstValue value) {
         }
         emit(&self.globals, OP_CONSTANT, { type_id, id, (uint)word });
     }
-    self.constants.push({ type_id, bits, false, id });
+    self.constants.set({ .type = type_id, .bits = bits }, id);
     return id;
 }
 
@@ -766,7 +771,7 @@ fn uint Writer.composite_constant(&self, TypeId type, ConstValue value) {
     uint id = self.new_id();
     operands[1] = id;
     emit(&self.globals, OP_CONSTANT_COMPOSITE, operands.array_view());
-    self.constants.push({ type_id, value.list_start, false, id });
+    self.constants.set({ .type = type_id, .bits = value.list_start }, id);
     return id;
 }
 
@@ -776,7 +781,7 @@ fn uint Writer.null_id(&self, TypeId type) {
     if (found != 0) return found;
     uint id = self.new_id();
     emit(&self.globals, OP_CONSTANT_NULL, { type_id, id });
-    self.constants.push({ type_id, 0, true, id });
+    self.constants.set({ .type = type_id, .is_null = true }, id);
     return id;
 }
 
