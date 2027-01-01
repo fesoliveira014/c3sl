@@ -55,8 +55,10 @@ fn void assert_type_layout(uint[] words, uint id, bool in_member = false) {
 }
 
 <* The SPIR-V module `words` itself, after a check that each pointer that it makes from a GPU address says where the
-   parts of its target are. `spirv-val` accepts a pointer to a bare matrix, which says nothing (architecture,
-   section 5). scripts/spirv_layout.py has the stricter check, for the shaders that the scripts compile. *>
+   parts of its target are, and that no load from GPU memory takes a whole struct or array. `spirv-val` accepts a
+   pointer to a bare matrix, which says nothing, and AMD's drivers for Windows crash on the load of a whole record
+   (architecture, section 5). scripts/spirv_layout.py has the stricter check, for the shaders that the scripts
+   compile. *>
 fn uint[] checked_layout(uint[] words) {
     usz index = 5;
     while (index < words.len) {
@@ -64,6 +66,11 @@ fn uint[] checked_layout(uint[] words) {
         if (op == spirv::OP_CONVERT_U_TO_PTR || op == spirv::OP_BITCAST) {
             uint[] type = defining_instruction(words, words[index + 1], spirv::OP_TYPE_POINTER, spirv::OP_TYPE_POINTER);
             if (type.len > 0) assert_type_layout(words, type[2]);
+        }
+        // Only a load from GPU memory has a memory operand, `Aligned`.
+        if (op == spirv::OP_LOAD && words[index] >> 16 > 4) {
+            uint[] record = defining_instruction(words, words[index + 1], spirv::OP_TYPE_ARRAY, spirv::OP_TYPE_STRUCT);
+            assert(record.len == 0, "a load takes a whole struct or array from GPU memory");
         }
         index += (usz)(words[index] >> 16);
     }

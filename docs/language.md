@@ -1,6 +1,6 @@
 # c3sl language definition
 
-Status: implemented. c3sl v0.8.4 (2026-12-24) implements this definition,
+Status: implemented. c3sl v0.8.5 (2026-12-31) implements this definition,
 except the proposal at the end of section 5.2.
 The companion document is the [architecture](architecture.md).
 
@@ -454,15 +454,14 @@ beside `store(value)`. The index operators do the indexed access.
   accept a store to `ptr.load().member`.
 - **A full load reads the members that the code uses.** After
   `FrameRoot frame = root.load();`, the optimizer of `c3slc` (architecture,
-  section 5) reads only the members of `frame` that the code uses, when it
-  does not use them all. It reads them at the place of `root.load()`, so
-  `frame` is still a copy from that moment: a later store to GPU memory does
-  not change it. When the code uses `frame` as a whole, such as in a call or
-  a store, it is one load of the whole record. With `-O0` or `-g`, it is
-  always one load of the whole record. An index that is not a constant,
-  such as `frame.weights[i]`, also keeps the whole record: it stays in a
-  local variable. For a record with a large array inside, select the part
-  directly.
+  section 5) reads only the members of `frame` that the code uses. It reads
+  them at the place of `root.load()`, so `frame` is still a copy from that
+  moment: a later store to GPU memory does not change it. When the code uses
+  `frame` as a whole, such as in a call or a store, `c3slc` reads all of its
+  members there. With `-O0` or `-g`, it always reads all of them. An index
+  that is not a constant, such as `frame.weights[i]`, also reads all of them:
+  the record stays in a local variable. For a record with a large array
+  inside, select the part directly.
 - **`&ptr[i]` gives a local pointer.** `&ptr[i]` and `&ptr[i].member` point
   into GPU memory. The result is a local pointer with the limits of section
   4.5: it cannot be stored in a struct or returned. Use it for an atomic

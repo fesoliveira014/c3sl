@@ -217,9 +217,10 @@ fn void test_doubler_spirv() @test {
         assert(entry_point[2] == ('c' | 'o' << 8 | 'm' << 16 | 'p' << 24), "the entry point name is not 'compute'");
         uint[] mode = find_instruction(words, spirv::OP_EXECUTION_MODE);
         assert(mode[1..] == { spirv::EXECUTION_MODE_LOCAL_SIZE, 64, 1, 1 });
-        // AMD's drivers for Windows crash on OpCopyLogical: a record leaves its layout type member by member.
+        // AMD's drivers for Windows crash on OpCopyLogical and on a load of a whole record (checked_layout): the root
+        // record is built from its three members, and so is the push struct from its one.
         assert(!find_instruction(words, spirv::OP_COPY_LOGICAL).len);
-        assert(find_instruction(words, spirv::OP_COMPOSITE_EXTRACT).len >= 4, "the root record is not copied from its layout type");
+        assert(count_instructions(words, spirv::OP_COMPOSITE_CONSTRUCT) == 2, "the root record is not built from its members");
     };
 }
 

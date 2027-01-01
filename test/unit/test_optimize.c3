@@ -229,14 +229,24 @@ fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compu
     };
 }
 
-fn void test_optimizer_keeps_whole_loads_when_the_code_reads_every_member() @test {
+fn void test_optimizer_loads_each_member_when_the_code_reads_them_all() @test {
     @pool() {
         String dump = function_text(optimized_text(`
 fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {
     DoublerRoot root = push.root.load();
     if (id.x < root.count) root.output[id.x] = root.input[id.x] * 2.0f;
 }`), "compute");
-        assert(dump.contains("GPU_LOAD DoublerRoot"), "%s", dump);
+        assert(!dump.contains("GPU_LOAD DoublerRoot"), "%s", dump);
+        assert(dump.count("in DoublerRoot path (") == 3, "%s", dump);
+        String nested = function_text(optimized_text(`
+struct Range { float near; float far; }
+struct View { Range depth; Range width; }
+fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {
+    GpuPtr{View} views = { push.root.load().input.address };
+    View view = views[id.x];
+    push.root.load().output[id.x] = view.depth.near + view.width.far;
+}`), "compute");
+        assert(nested.count("in View path (") == 2, "each member of 'view' has a part that nothing reads: %s", nested);
     };
 }
 
@@ -291,6 +301,30 @@ fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compu
         // The other two stores are those of the local variable.
         assert(count_instructions(words, spirv::OP_COMPOSITE_CONSTRUCT) >= 1 && !count_instructions(words, spirv::OP_COPY_LOGICAL));
         assert(count_instructions(words, spirv::OP_STORE) == 5);
+        // An index that is not a constant keeps the record in a local variable. The loads of its parts, 7 besides the
+        // two of the root record, still see the memory before the first of the two stores.
+        words = optimized_spirv(`
+struct Range { float near; float far; }
+struct Table { uint count; Range range; float[4] values; }
+fn void compute(DoublerPush push @Push, uint[<3>] id @GlobalInvocationId) @Compute @LocalSize(64, 1, 1) {
+    DoublerRoot root = push.root.load();
+    GpuPtr{Table} tables = { root.output.address };
+    Table table = tables.load();
+    tables[0].values[id.x & 3] = 1.0f;
+    root.input[id.x] = table.values[id.x & 3] + table.range.far;
+}`);
+        uint loads, stores;
+        for (usz i = 5; i < words.len; i += (usz)(words[i] >> 16)) {
+            ushort op = (ushort)(words[i] & 0xffff);
+            uint operands = words[i] >> 16;
+            // Only a GPU address needs the operand `Aligned`.
+            if (op == spirv::OP_LOAD && operands > 4) {
+                assert(!stores, "a load of the record comes after the store");
+                loads++;
+            }
+            if (op == spirv::OP_STORE && operands > 3) stores++;
+        }
+        assert(loads == 9 && stores == 2, "%d loads, %d stores", loads, stores);
     };
 }
 

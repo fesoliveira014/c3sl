@@ -1,5 +1,5 @@
 module c3slc::spirv;
-import std::collections::list;
+import std::collections::list, std::collections::map;
 import c3sl, c3slc, c3slc::check @public, c3slc::ir @public;
 
 <* The most bytes of source text in one OpSource or OpSourceContinued, so that the instruction stays under
@@ -22,11 +22,11 @@ struct PointerType {
     uint id;
 }
 
-struct ConstantEntry {
+<* What a constant of the module is. `bits` is its value, or the place of its elements in `Module.constants`. *>
+struct ConstantKey {
     uint type;
-    ulong bits;
     bool is_null;
-    uint id;
+    ulong bits;
 }
 
 struct FunctionType {
@@ -84,7 +84,7 @@ struct CompositePart {
     uint   offset;
 }
 
-<* Where a store goes. The alignment is that of an address in GPU memory, and 0 in a buffer. *>
+<* Where a load or a store goes. The alignment is that of an address in GPU memory, and 0 in a buffer. *>
 struct MemoryPlace {
     uint storage;
     uint pointer;
@@ -111,7 +111,7 @@ struct Writer {
     List{WideConstant} wide_constants;
     uint pair_struct;
     List{PointerType} pointers;
-    List{ConstantEntry} constants;
+    HashMap{ConstantKey, uint} constants;
     List{FunctionType} function_types;
     List{uint} function_type_params;
     List{uint} interface_variables;
@@ -141,7 +141,6 @@ struct Writer {
     List{uint} incoming;
     List{CachedPointer} record_pointers;
     List{bool} whole_uses;
-    List{bool} composite_extracts;
     List{uint} parts_start;
     List{uint} parts;
     List{SwitchLabels} switches;
@@ -162,6 +161,12 @@ struct Writer {
     uint line_number;
     uint line_column;
 }
+
+fn bool ConstantKey.equals(self, ConstantKey other) @operator(==) {
+    return self.type == other.type && self.is_null == other.is_null && self.bits == other.bits;
+}
+
+fn uint ConstantKey.hash(self) => (self.bits ^ ((ulong)self.type << 32)).hash();
 
 <* The SPIR-V module of one entry point: the entry function and the functions that it calls. With `sources`,
    the module also holds the path and the text of each source file of these functions, and the source line
@@ -238,7 +243,6 @@ fn void Writer.init_lists(&self) {
     self.loop_edges.tinit();
     self.incoming.tinit();
     self.whole_uses.tinit();
-    self.composite_extracts.tinit();
     self.parts_start.tinit();
     self.parts.tinit();
     self.switches.tinit();
@@ -437,9 +441,9 @@ fn CompositePart Writer.part(&self, TypeId type, uint index) {
     return { element, index * self.types.get(element).size };
 }
 
-<* `value`, which was loaded from GPU memory or a block, as a value of the type without decorations: a struct or an
-   array part by part. `OpCopyLogical` does this in one instruction, but AMD's drivers for Windows crash on it
-   (architecture, section 5). *>
+<* `value`, which was loaded from a buffer or the push block, as a value of the type without decorations: a struct or an
+   array part by part. `OpCopyLogical` does this in one instruction, but a driver of AMD for Windows crashed on
+   shaders with it (architecture, section 5). *>
 fn uint Writer.without_layout(&self, TypeId type, uint value) {
     if (!self.is_composite(type)) return value;
     List{uint} parts;
@@ -449,6 +453,37 @@ fn uint Writer.without_layout(&self, TypeId type, uint value) {
         parts.push(self.without_layout(part, self.op(OP_COMPOSITE_EXTRACT, self.type_id(part, true), { value, i })));
     }
     return self.op(OP_COMPOSITE_CONSTRUCT, self.type_id(type), parts.array_view());
+}
+
+<* The place of the member or the element `index`, which is `part`, of the struct or the array at `place`. *>
+fn MemoryPlace Writer.part_place(&self, MemoryPlace place, CompositePart part, uint index) {
+    uint pointer_type = self.pointer_id(place.storage, self.type_id(part.type, true));
+    place.pointer = self.op(OP_ACCESS_CHAIN, pointer_type, { place.pointer, self.uint_constant(index) });
+    if (place.non_uniform) self.non_uniform(place.pointer);
+    // The largest power of two that divides the offset.
+    if (part.offset && place.alignment) place.alignment = min(place.alignment, part.offset & (~part.offset + 1));
+    return place;
+}
+
+<* Load the `type` at `place` in GPU memory, which has the C3 layout, as a value of the type without decorations: a
+   struct or an array part by part. AMD's drivers for Windows crash on a load of a whole one (architecture,
+   section 5). *>
+fn uint Writer.load_value(&self, MemoryPlace place, TypeId type) {
+    if (self.is_composite(type)) {
+        return self.op(OP_COMPOSITE_CONSTRUCT, self.type_id(type), self.load_parts(place, type).array_view());
+    }
+    return self.op(OP_LOAD, self.type_id(type), { place.pointer, MEMORY_ACCESS_ALIGNED, place.alignment });
+}
+
+<* The value of each part of the struct or the array `type` at `place` in GPU memory, as load_value loads it. *>
+fn List{uint} Writer.load_parts(&self, MemoryPlace place, TypeId type) {
+    List{uint} values;
+    values.tinit();
+    for (uint i = 0; i < (uint)self.part_count(type); i++) {
+        CompositePart part = self.part(type, i);
+        values.push(self.load_value(self.part_place(place, part, i), part.type));
+    }
+    return values;
 }
 
 <* Store `value` at `place`, which holds a `type` in the C3 layout: a struct or an array part by part. AMD's drivers
@@ -464,12 +499,7 @@ fn void Writer.store_parts(&self, MemoryPlace place, TypeId type, uint value) {
     }
     for (uint i = 0; i < (uint)self.part_count(type); i++) {
         CompositePart part = self.part(type, i);
-        uint pointer_type = self.pointer_id(place.storage, self.type_id(part.type, true));
-        MemoryPlace part_place = place;
-        part_place.pointer = self.op(OP_ACCESS_CHAIN, pointer_type, { place.pointer, self.uint_constant(i) });
-        if (place.non_uniform) self.non_uniform(part_place.pointer);
-        // The largest power of two that divides the offset.
-        if (part.offset && place.alignment) part_place.alignment = min(place.alignment, part.offset & (~part.offset + 1));
+        MemoryPlace part_place = self.part_place(place, part, i);
         self.store_parts(part_place, part.type, self.op(OP_COMPOSITE_EXTRACT, self.type_id(part.type), { value, i }));
     }
 }
@@ -671,11 +701,10 @@ fn void Writer.note_storage(&self, TypeId type, uint storage) {
 
 // --- Constants ---
 
+<* The id of a constant that the module already has, or 0. An array that the writer takes apart needs a constant for
+   each index, so this must not search all of them. *>
 fn uint Writer.constant_bits(&self, uint type, ulong bits, bool is_null) {
-    foreach (entry : self.constants) {
-        if (entry.type == type && entry.bits == bits && entry.is_null == is_null) return entry.id;
-    }
-    return 0;
+    return self.constants.get({ .type = type, .is_null = is_null, .bits = bits }) ?? 0;
 }
 
 fn uint Writer.uint_constant(&self, uint value) {
@@ -719,7 +748,7 @@ fn uint Writer.constant_id(&self, TypeId type, ConstValue value) {
         }
         emit(&self.globals, OP_CONSTANT, { type_id, id, (uint)word });
     }
-    self.constants.push({ type_id, bits, false, id });
+    self.constants.set({ .type = type_id, .bits = bits }, id);
     return id;
 }
 
@@ -742,7 +771,7 @@ fn uint Writer.composite_constant(&self, TypeId type, ConstValue value) {
     uint id = self.new_id();
     operands[1] = id;
     emit(&self.globals, OP_CONSTANT_COMPOSITE, operands.array_view());
-    self.constants.push({ type_id, value.list_start, false, id });
+    self.constants.set({ .type = type_id, .bits = value.list_start }, id);
     return id;
 }
 
@@ -752,7 +781,7 @@ fn uint Writer.null_id(&self, TypeId type) {
     if (found != 0) return found;
     uint id = self.new_id();
     emit(&self.globals, OP_CONSTANT_NULL, { type_id, id });
-    self.constants.push({ type_id, 0, true, id });
+    self.constants.set({ .type = type_id, .is_null = true }, id);
     return id;
 }
 
@@ -1228,17 +1257,20 @@ fn void Writer.write_inst(&self, ValueId id) {
             self.note_storage(inst.type, STORAGE_CLASS_PHYSICAL_STORAGE_BUFFER);
             bool part = args.len > 0;
             if (part) self.note_storage(inst.record, STORAGE_CLASS_PHYSICAL_STORAGE_BUFFER);
-            uint layout = inst.c == 1 && !part ? self.read_only_type(inst.type) : self.type_id(inst.type, true);
-            uint pointer = self.gpu_pointer(
-                address:   self.value((ValueId)inst.a),
-                record:    part ? inst.record : inst.type,
-                type:      inst.type,
-                path:      args,
-                read_only: inst.c == 1,
-            );
-            result = self.op(OP_LOAD, layout, { pointer, MEMORY_ACCESS_ALIGNED, inst.b });
-            bool copy = !self.program.optimized || self.whole_uses[(sz)id] || self.composite_extracts[(sz)id];
-            if (copy) result = self.without_layout(inst.type, result);
+            MemoryPlace place = {
+                .storage   = STORAGE_CLASS_PHYSICAL_STORAGE_BUFFER,
+                .pointer   = self.gpu_pointer(
+                    address:   self.value((ValueId)inst.a),
+                    record:    part ? inst.record : inst.type,
+                    type:      inst.type,
+                    path:      args,
+                    read_only: inst.c == 1,
+                ),
+                .alignment = inst.b,
+            };
+            result = self.is_composite(inst.type)
+                ? self.build(id, inst.type, self.load_parts(place, inst.type).array_view())
+                : self.load_value(place, inst.type);
         case GPU_STORE:
             TypeId type = f.type_of((ValueId)inst.b);
             self.note_storage(type, STORAGE_CLASS_PHYSICAL_STORAGE_BUFFER);
@@ -2018,27 +2050,20 @@ fn usz Writer.part_count(&self, TypeId type) {
     }
 }
 
-<* Mark each value of `f` that a use needs whole, and each value that an EXTRACT takes a struct or an array
-   from. A constant EXTRACT needs only one part, and so does the RETURN of the entry point when each output is
-   one member of the result. *>
+<* Mark each value of `f` that a use needs whole. A constant EXTRACT needs only one part, and so does the RETURN of
+   the entry point when each output is one member of the result. *>
 fn void Writer.find_uses(&self, ir::Function* f, bool entry) {
     self.whole_uses.clear();
-    self.composite_extracts.clear();
     self.parts_start.clear();
     self.parts.clear();
     foreach (i : f.insts) {
         self.whole_uses.push(false);
-        self.composite_extracts.push(false);
         self.parts_start.push(0);
     }
     foreach (&inst : f.insts) {
         if (inst.op == NONE) continue;
         ir::ValueFields fields = ir::value_fields(inst.op);
-        if (inst.op == EXTRACT) {
-            if (self.is_composite(inst.type)) self.composite_extracts.set((sz)inst.a, true);
-        } else if (fields.a) {
-            self.whole_uses.set((sz)inst.a, true);
-        }
+        if (fields.a && inst.op != EXTRACT) self.whole_uses.set((sz)inst.a, true);
         if (fields.b) self.whole_uses.set((sz)inst.b, true);
         if (fields.c) self.whole_uses.set((sz)inst.c, true);
         if (fields.args) foreach (arg : f.args_of(inst)) self.whole_uses.set((sz)arg, true);
